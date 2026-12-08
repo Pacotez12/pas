@@ -321,6 +321,8 @@ fn spawn_terminal_session(
     let r_output = output_tx.clone();
     let r_busy_patterns = Arc::clone(&busy_patterns);
     let r_idle_pending = Arc::clone(&idle_pending);
+    let hooks_active = Arc::new(AtomicBool::new(false));
+    let r_hooks_active = Arc::clone(&hooks_active);
     thread::spawn(move || {
         let mut buf = [0u8; 8192];
         loop {
@@ -343,7 +345,8 @@ fn spawn_terminal_session(
                                     }
                                 });
                             }
-                        } else {
+                        } else if !r_hooks_active.load(Ordering::Acquire) {
+                            // Con hooks, mandan los hooks: un repintado del TUI no es trabajo.
                             r_state.send_if_modified(|s| {
                                 if matches!(s, SessionState::Idle) {
                                     *s = SessionState::Running;
@@ -369,7 +372,6 @@ fn spawn_terminal_session(
         r_state.send_exited(code);
     });
 
-    let hooks_active = Arc::new(AtomicBool::new(false));
     let w_activity = Arc::clone(&last_activity_ms);
     let w_state = state_tx;
     let w_parser = Arc::clone(&parser);
