@@ -1,54 +1,120 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
-  AlertCircle,
+  Columns,
+  Rows,
+  ArrowSquareOut,
+  CaretDown,
+  CaretRight,
   Check,
-  ChevronDown,
-  ChevronRight,
-  Columns2,
-  ExternalLink,
-  GitBranch,
-  Rows2,
-  Square,
+  Clock,
+  FileText,
+  Hand,
+  Plus,
+  WarningCircle,
   X,
-} from "lucide-react";
+} from "@phosphor-icons/react";
+import { SetupProgress } from "./SetupProgress";
 import {
   api,
   type AccountInfo,
   type ChatEvent,
+  type ChatOptions,
+  type CheckpointInfo,
+  type CheckpointRestorePlan,
+  type DiffScope,
   type OpenTarget,
   type PermissionChoice,
+  type ProjectInfo,
   type SessionInfo,
   type WorktreeInfo,
   type WorktreeStatus,
 } from "../api/pas";
+import "../chat.css";
 import { es } from "../i18n/es";
+import type { PlacePortsSnapshot } from "../state/ports";
+import { PortsStrip } from "./PortsStrip";
 import {
   buildVisualSrcDoc,
   createInitialChatState,
+  diffTotals,
+  groupTurns,
   hydrateChatHistory,
+  isChatConnecting,
+  matchToolDiffStats,
   reduceChatEvent,
+  resolveQueuedChatAction,
+  resolveSessionBranch,
+  splitActivityCommand,
+  formatTurnDuration,
+  summarizeTurnActivity,
   type ChatItem,
   type ChatTimelineState,
+  type Turn,
 } from "../state/chat";
+import {
+  getComposerDraft,
+  isComposerSendBlocked,
+  markComposerProgrammaticLoad,
+  markComposerUserEdit,
+  setComposerDraft,
+  subscribeComposer,
+} from "../state/composer";
+import { prependCheckpointNote } from "../state/checkpoints";
+import { ChangesView } from "./ChangesView";
 import type { SplitDir } from "../state/layout";
-import { extractFirstDiffLine, tokenizeText } from "../state/pathDetect";
-import { OpenFolderMenu } from "./OpenFolderMenu";
-import { statusDotClass } from "./Tabs";
+import { extractFirstDiffLine } from "../state/pathDetect";
+import { formatResetTime, sessionChangedAtMs } from "../state/sidebar";
+import { resolveQuotaReset, type ScheduleOption } from "../state/scheduled";
+import { AgentLogo, type AgentLogoKind } from "./AgentLogo";
+import { ChatModeChip, ChatModelChip } from "./ComposerChips";
+import { nextModeForCycle } from "../state/chatOptions";
+import {
+  formatChatElapsed,
+  resolveAgentLogoKind,
+  SessionPaneHeader,
+} from "./SessionPaneHeader";
+import { sessionHasWorked, StateIcon } from "./SessionStateIndicator";
+import { UndoDialog } from "./UndoDialog";
 import {
   WorktreeExitedStrip,
   type WorktreeStripBusy,
 } from "./WorktreeExitedStrip";
+import { FindBar } from "./FindBar";
+import {
+  collectChatMatches,
+  findHitIndexForEventId,
+  type ChatFindWho,
+  type ItemHighlightRange,
+} from "../state/chatFind";
+import {
+  ChatMarkdown,
+  HighlightedText,
+  LinkedText,
+  sliceHighlights,
+} from "./ChatMarkdown";
+import { QuotaOutCard } from "./QuotaOutCard";
+import { SendMenu } from "./SendMenu";
+import { ScheduledPanel } from "./ScheduledPanel";
+import { SendToDialog } from "./SendToDialog";
+import { HandoffRow } from "./HandoffRow";
+import {
+  interleaveTurnsAndHandoffs,
+  selectChildHandoffs,
+} from "../state/handoffs";
 
 interface ChatPaneProps {
   sessionId: string;
   session: SessionInfo | undefined;
   account: AccountInfo | undefined;
   worktreeStatus: WorktreeStatus | null;
+  placePorts?: PlacePortsSnapshot | null;
   isFocused: boolean;
   isVisible: boolean;
   focusTick: number;
   onFocus: () => void;
   onSplit: (dir: SplitDir) => void;
+  onNewSessionForProjectId?: (projectId: string | null) => void;
+  onMoveToNewTab?: () => void;
   onClose: () => void;
   onOpenInTerminal: (session: SessionInfo, command: string[]) => Promise<void>;
   onOpenPath: (path: string, target: OpenTarget, line?: number | null) => void;
@@ -56,57 +122,24 @@ interface ChatPaneProps {
   onCopyPath: (path: string) => void;
   onRemoveExited: () => Promise<void>;
   onReopen: () => Promise<void>;
+  onResumeInterrupted?: () => Promise<string | undefined>;
   onRemoveWorktree: (worktree: WorktreeInfo) => Promise<void>;
   onMergeAndRemoveWorktree: (worktree: WorktreeInfo) => Promise<void>;
-}
-
-function LinkedText({
-  text,
-  onOpenFile,
-  onOpenUrl,
-}: {
-  text: string;
-  onOpenFile: (rawPath: string, line?: number) => void;
-  onOpenUrl: (url: string) => void;
-}) {
-  const tokens = tokenizeText(text);
-  return (
-    <>
-      {tokens.map((tok, i) => {
-        if (tok.kind === "text") {
-          return <span key={i}>{tok.text}</span>;
-        }
-        if (tok.kind === "url") {
-          return (
-            <button
-              key={i}
-              type="button"
-              className="pas-lnkp"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenUrl(tok.url);
-              }}
-            >
-              {tok.text}
-            </button>
-          );
-        }
-        return (
-          <button
-            key={i}
-            type="button"
-            className="pas-lnkp"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenFile(tok.path, tok.line);
-            }}
-          >
-            {tok.text}
-          </button>
-        );
-      })}
-    </>
-  );
+  onOpenQuickTerminal?: () => void;
+  allSessions?: readonly SessionInfo[];
+  accountsById?: ReadonlyMap<string, AccountInfo>;
+  chatBySession?: ReadonlyMap<string, readonly ChatItem[]>;
+  projects?: readonly ProjectInfo[];
+  onSwitchToSession?: (targetSessionId: string) => void;
+  onSchedule?: (at: number | undefined) => void;
+  pendingFind?: {
+    sessionId: string;
+    query: string;
+    itemId: number;
+    seq: number;
+  } | null;
+  onConsumePendingFind?: () => void;
+  fromTerminal?: boolean;
 }
 
 function shortenPath(path: string): string {
@@ -114,11 +147,18 @@ function shortenPath(path: string): string {
   return match ? `~${match[1]}` : path;
 }
 
-function formatAgentLabel(
+function pathBaseName(path: string): string {
+  const trimmed = path.replace(/\/+$/, "");
+  const idx = trimmed.lastIndexOf("/");
+  return idx >= 0 ? trimmed.slice(idx + 1) : trimmed;
+}
+
+export function formatAgentLabel(
   session: SessionInfo | undefined,
   account: AccountInfo | undefined,
 ): string {
   if (account) {
+    if (session?.model?.trim()) return `${session.model.trim()} · ${account.name}`;
     const label =
       account.agent === "claude"
         ? es.newSessionDialog.agents.claude
@@ -141,6 +181,28 @@ function formatAgentLabel(
   return session?.title || "chat";
 }
 
+export async function resumeAndSendChatPrompt(params: {
+  text: string;
+  onResumeInterrupted: () => Promise<string | undefined>;
+  sendPrompt: (targetSessionId: string, text: string) => Promise<void>;
+  onClearOldDraft: () => void;
+}): Promise<boolean> {
+  const newSessionId = await params.onResumeInterrupted();
+  if (!newSessionId) return false;
+  params.onClearOldDraft();
+  await params.sendPrompt(newSessionId, params.text);
+  return true;
+}
+
+export function canUndoTurnCheckpoint(
+  checkpoint: CheckpointInfo | undefined,
+  isTurnRunning: boolean,
+): boolean {
+  return Boolean(
+    checkpoint && checkpoint.state === "ready" && checkpoint.files > 0 && !isTurnRunning,
+  );
+}
+
 function toolStatusText(status: string): string {
   switch (status) {
     case "pending":
@@ -158,18 +220,27 @@ function toolStatusText(status: string): string {
 
 function ToolRow({
   item,
+  diffStats,
   onOpenFile,
   onOpenUrl,
+  highlights,
+  currentHitIndex,
 }: {
   item: Extract<ChatItem, { kind: "tool" }>;
+  diffStats?: { additions: number; deletions: number } | null;
   onOpenFile: (rawPath: string, line?: number) => void;
   onOpenUrl: (url: string) => void;
+  highlights?: readonly ItemHighlightRange[];
+  currentHitIndex?: number;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const isRunningTool = item.status === "in_progress";
+  const rawTitle = item.title || item.id;
+  const cmdParts = splitActivityCommand(rawTitle);
 
   return (
     <div
-      className={`pas-chat-tool${expanded ? " is-expanded" : ""}`}
+      className={`pas-chat-tool${expanded ? " is-expanded" : ""}${isRunningTool ? " is-running" : ""}`}
       data-tool-id={item.id}
     >
       <div
@@ -185,39 +256,118 @@ function ToolRow({
           }
         }}
       >
-        {expanded ? (
-          <ChevronDown size={13} strokeWidth={2} className="pas-chat-tool-chev" />
-        ) : (
-          <ChevronRight size={13} strokeWidth={2} className="pas-chat-tool-chev" />
-        )}
+        {item.status === "failed" && <WarningCircle className="pas-chat-tool-error" size={14} weight="fill" aria-hidden="true" />}
         <span className="pas-chat-tool-title">
-          <LinkedText
-            text={item.title || item.id}
-            onOpenFile={onOpenFile}
-            onOpenUrl={onOpenUrl}
-          />
+          {cmdParts ? (
+            <>
+              <span>
+                <HighlightedText
+                  text={cmdParts.prefix}
+                  ranges={sliceHighlights(highlights, 0, cmdParts.prefix.length)}
+                  currentHitIndex={currentHitIndex}
+                />
+              </span>
+              <code className="pas-act-cmd">
+                <HighlightedText
+                  text={cmdParts.command}
+                  ranges={sliceHighlights(
+                    highlights,
+                    cmdParts.prefix.length,
+                    cmdParts.prefix.length + cmdParts.command.length,
+                  )}
+                  currentHitIndex={currentHitIndex}
+                />
+              </code>
+              {cmdParts.suffix && (
+                <span>
+                  <HighlightedText
+                    text={cmdParts.suffix}
+                    ranges={sliceHighlights(
+                      highlights,
+                      cmdParts.prefix.length + cmdParts.command.length,
+                      rawTitle.length,
+                    )}
+                    currentHitIndex={currentHitIndex}
+                  />
+                </span>
+              )}
+            </>
+          ) : (
+            <LinkedText
+              text={rawTitle}
+              onOpenFile={onOpenFile}
+              onOpenUrl={onOpenUrl}
+              highlights={highlights}
+              currentHitIndex={currentHitIndex}
+            />
+          )}
         </span>
-        <span className="pas-spacer" />
-        <span
-          className={`pas-chat-tool-status${
-            item.status === "failed"
-              ? " is-err"
-              : item.status === "completed"
-                ? " is-ok"
-                : ""
-          }`}
-        >
-          {toolStatusText(item.status)}
-        </span>
+        {isRunningTool && <span className="pas-chat-spin" aria-hidden="true" />}
+        {expanded && <CaretDown className="pas-chat-tool-chev" size={13} aria-hidden="true" />}
+        {diffStats && (
+          <>
+            <span className="pas-plus">+{diffStats.additions}</span>
+            <span className="pas-minus">−{diffStats.deletions}</span>
+          </>
+        )}
+        {item.status === "failed" && (
+          <span className="pas-chat-tool-status is-err">
+            {toolStatusText(item.status)}
+          </span>
+        )}
       </div>
-      {expanded && (
+      {expanded && <div className="pas-chat-tool-body-wrap">
         <div className="pas-chat-tool-body">
-          <span>
-            {es.chat.toolIdLabel}: <code>{item.id}</code>
-          </span>
-          <span>
-            {es.chat.toolStatusLabel}: <code>{item.status}</code>
-          </span>
+          <span>{es.chat.toolIdLabel}: <code>{item.id}</code></span>
+          <span>{es.chat.toolStatusLabel}: <code>{item.status}</code></span>
+        </div>
+      </div>}
+    </div>
+  );
+}
+
+function ActivitySummary({
+  tools,
+  diffs,
+  onOpenFile,
+  onOpenUrl,
+  highlightsByKey,
+  currentHitIndex,
+}: {
+  tools: Extract<ChatItem, { kind: "tool" }>[];
+  diffs: Extract<ChatItem, { kind: "diff" }>[];
+  onOpenFile: (rawPath: string, line?: number) => void;
+  onOpenUrl: (url: string) => void;
+  highlightsByKey?: ReadonlyMap<string, ItemHighlightRange[]>;
+  currentHitIndex?: number;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const summary = summarizeTurnActivity(tools, diffs);
+  if (!summary) return null;
+  return (
+    <div className="pas-chat-activity-summary">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        className="pas-chat-activity-toggle"
+        onClick={() => setExpanded((value) => !value)}
+      >
+        <CaretRight size={11} aria-hidden="true" />
+        <span>{summary}</span>
+      </button>
+      {expanded && (
+        <div className="pas-chat-activity-details">
+          {tools.map((tool) => (
+            <ToolRow
+              key={tool.key}
+              item={tool}
+              diffStats={matchToolDiffStats(tool.title || "", diffs)}
+              onOpenFile={onOpenFile}
+              onOpenUrl={onOpenUrl}
+              highlights={highlightsByKey?.get(tool.key)}
+              currentHitIndex={currentHitIndex}
+            />
+          ))}
         </div>
       )}
     </div>
@@ -292,11 +442,14 @@ function PermissionCard({
       data-permission-id={item.requestId}
       data-resolution={item.resolution ?? "pending"}
     >
-      <div className="pas-chat-perm-title">{item.title}</div>
-      {item.detail && <div className="pas-chat-mono">{item.detail}</div>}
+      <div className="pas-chat-perm-head">
+        {!resolved && <Hand size={16} className="pas-perm-hand" aria-hidden="true" />}
+        <span className="pas-chat-perm-title">{item.title}</span>
+      </div>
+      {item.detail && <div className="pas-chat-mono pas-perm-command"><code>{item.detail}</code></div>}
       {resolved && item.resolution ? (
         <div className="pas-chat-perm-status">
-          <Check size={12} strokeWidth={2.4} />
+          <Check size={12} weight="bold" />
           <span>{es.chat.permissionResolved[item.resolution]}</span>
         </div>
       ) : (
@@ -327,6 +480,98 @@ function PermissionCard({
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+function TaskCard({
+  turn,
+  isTurnRunning,
+  turnClock,
+  checkpoint,
+  onUndoCheckpoint,
+  onOpenFile,
+  onOpenUrl,
+  findHighlightsByKey,
+  findCurrent,
+}: {
+  turn: Turn;
+  isTurnRunning: boolean;
+  turnClock: string;
+  checkpoint?: CheckpointInfo;
+  onUndoCheckpoint?: (checkpoint: CheckpointInfo) => void;
+  onOpenFile: (rawPath: string, line?: number) => void;
+  onOpenUrl: (url: string) => void;
+  findHighlightsByKey?: ReadonlyMap<string, ItemHighlightRange[]>;
+  findCurrent?: number;
+}) {
+  const [showDiff, setShowDiff] = useState(false);
+
+  const plan = turn.plan;
+  const doneCount = plan?.filter((entry) => entry.status === "completed").length ?? 0;
+  const totalCount = plan?.length ?? 0;
+  const hasDiffs = turn.diffs.length > 0;
+  const totals = hasDiffs ? diffTotals(turn.diffs) : null;
+  const hiddenTools = turn.tools.filter((tool) => /^(Leyó|Leyeron|Read|Reading|Buscó|Buscando|Buscado|Searched|Searching)(?:\s|$)/i.test(tool.title.trim()));
+  const fileStats = new Map<string, { additions: number; deletions: number; diff: Extract<ChatItem, { kind: "diff" }> }>();
+  for (const diff of turn.diffs) {
+    const current = fileStats.get(diff.path);
+    fileStats.set(diff.path, {
+      additions: (current?.additions ?? 0) + diff.additions,
+      deletions: (current?.deletions ?? 0) + diff.deletions,
+      diff: current?.diff ?? diff,
+    });
+  }
+  let renderedActivitySummary = false;
+  const renderedFiles = new Set<string>();
+  let renderedPlan = false;
+
+  return (
+    <div className="pas-chat-thread-work" data-turn-index={turn.index}>
+      {turn.items.map((item) => {
+        if (item.kind === "plan") {
+          if (renderedPlan || !plan) return null;
+          renderedPlan = true;
+          return <div key={item.key} className="pas-todo-card">
+            <div className="pas-todo-head"><span>{es.chat.todosTitle}</span><span>{es.chat.todosProgress(doneCount, totalCount)}</span></div>
+            {plan.map((entry, idx) => <div key={idx} className={`pas-todo-row${entry.status === "completed" ? " is-done" : ""}`}>
+              {entry.status === "completed" ? <Check size={14} weight="bold" className="pas-todo-ck" aria-hidden="true" /> : entry.status === "in_progress" ? <span className="pas-chat-spin" aria-hidden="true" /> : <span className="pas-todo-em" aria-hidden="true" />}
+              <span className="pas-todo-text">{entry.content}</span>
+            </div>)}
+          </div>;
+        }
+        if (item.kind === "agent") {
+          return <div key={item.key} className={`pas-chat-ai${item.streaming ? " is-streaming" : ""}`}>
+            <ChatMarkdown text={item.text} onOpenFile={onOpenFile} onOpenUrl={onOpenUrl} highlights={findHighlightsByKey?.get(item.key)} currentHitIndex={findCurrent} />
+          </div>;
+        }
+        if (item.kind === "tool") {
+          const isHidden = hiddenTools.includes(item);
+          if (isHidden) {
+            if (renderedActivitySummary) return null;
+            renderedActivitySummary = true;
+            return <ActivitySummary key={`summary-${item.key}`} tools={hiddenTools} diffs={[]} onOpenFile={onOpenFile} onOpenUrl={onOpenUrl} highlightsByKey={findHighlightsByKey} currentHitIndex={findCurrent} />;
+          }
+          if (matchToolDiffStats(item.title || "", turn.diffs)) return null;
+          return <ToolRow key={item.key} item={item} onOpenFile={onOpenFile} onOpenUrl={onOpenUrl} highlights={findHighlightsByKey?.get(item.key)} currentHitIndex={findCurrent} />;
+        }
+        if (item.kind === "diff") {
+          if (renderedFiles.has(item.path)) return null;
+          renderedFiles.add(item.path);
+          const stats = fileStats.get(item.path)!;
+          return <div key={item.key} className="pas-chat-file-row"><FileText size={14} aria-hidden="true" /><button type="button" className="pas-chat-diff-path pas-lnkp" onClick={() => onOpenFile(item.path, extractFirstDiffLine(stats.diff.unified))}>{item.path}</button><span className="pas-spacer" /><span className="pas-plus">+{stats.additions}</span><span className="pas-minus">−{stats.deletions}</span></div>;
+        }
+        return null;
+      })}
+      {(turn.tools.length > 0 || hasDiffs || plan) && <div className="pas-chat-turn-end">
+        <Check size={14} weight="bold" className="pas-turn-check" aria-hidden="true" />
+        <span>Terminó en {turnClock}</span>
+        {totals && <><span>·</span><span>{totals.files} {totals.files === 1 ? "archivo" : "archivos"} <b className="pas-plus">+{totals.added}</b> <b className="pas-minus">−{totals.removed}</b></span></>}
+        <span className="pas-spacer" />
+        {checkpoint && canUndoTurnCheckpoint(checkpoint, isTurnRunning) && onUndoCheckpoint && <button type="button" className="pas-chat-undo-turn" onClick={() => onUndoCheckpoint(checkpoint)}>Deshacer turno</button>}
+        {hasDiffs && <button type="button" className="pas-chat-view-changes" aria-expanded={showDiff} onClick={() => setShowDiff((value) => !value)}>{showDiff ? "Ocultar cambios" : "Ver cambios"}</button>}
+      </div>}
+      {showDiff && <div className="pas-task-diffs">{Array.from(fileStats.values()).map(({ diff }) => <DiffCard key={diff.key} item={diff} onOpenFile={onOpenFile} />)}</div>}
     </div>
   );
 }
@@ -373,7 +618,7 @@ function VisualCard({
           className="pas-chat-link"
           onClick={() => onOpenExternal(file)}
         >
-          <ExternalLink size={11} strokeWidth={2} />
+          <ArrowSquareOut size={12} />
           <span>{es.chat.openInBrowser}</span>
         </button>
       </div>
@@ -400,11 +645,14 @@ export function ChatPane({
   session,
   account,
   worktreeStatus,
+  placePorts,
   isFocused,
   isVisible,
   focusTick,
   onFocus,
   onSplit,
+  onNewSessionForProjectId,
+  onMoveToNewTab,
   onClose,
   onOpenInTerminal,
   onOpenPath,
@@ -412,14 +660,51 @@ export function ChatPane({
   onCopyPath,
   onRemoveExited,
   onReopen,
+  onResumeInterrupted,
   onRemoveWorktree,
   onMergeAndRemoveWorktree,
+  onOpenQuickTerminal,
+  allSessions = [],
+  accountsById,
+  chatBySession,
+  projects = [],
+  onSwitchToSession,
+  onSchedule,
+  pendingFind,
+  onConsumePendingFind,
+  fromTerminal = false,
 }: ChatPaneProps) {
   const [timeline, setTimeline] = useState<ChatTimelineState>(() =>
     createInitialChatState(),
   );
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(() => getComposerDraft(sessionId));
+  const [changesOpen, setChangesOpen] = useState(false);
+  const [changesScope, setChangesScope] = useState<DiffScope>({
+    kind: "uncommitted",
+  });
+  const [changesTurnLabel, setChangesTurnLabel] = useState<string | undefined>(
+    undefined,
+  );
+  const [scheduledAt, setScheduledAt] = useState<number | undefined>();
+  const [scheduledOpen, setScheduledOpen] = useState(false);
+  const [scheduledItems, setScheduledItems] = useState<import("../api/pas").ScheduledItem[]>([]);
+  const [sendToOpen, setSendToOpen] = useState(false);
+  const [handoffTargets, setHandoffTargets] = useState<import("../api/pas").HandoffTarget[]>([]);
+  const refreshScheduled = useCallback(() => { void api.scheduledList(sessionId).then(setScheduledItems).catch(() => setScheduledItems([])); }, [sessionId]);
+  useEffect(() => { refreshScheduled(); let stop: (() => void) | undefined; void api.onScheduledChanged(() => refreshScheduled()).then((fn) => { stop = fn; }); return () => stop?.(); }, [refreshScheduled]);
+  useEffect(() => {
+    const handler = (event: globalThis.KeyboardEvent) => {
+      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "e") {
+        event.preventDefault();
+        onSchedule?.(undefined);
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [onSchedule]);
+  const [queuedPrompt, setQueuedPrompt] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [resuming, setResuming] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [terminalCmd, setTerminalCmd] = useState<string[] | null>(null);
@@ -428,14 +713,140 @@ export function ChatPane({
   const [busyAction, setBusyAction] = useState<
     "closing" | WorktreeStripBusy
   >(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [projectName, setProjectName] = useState<string | null>(null);
+  const [waitingCount, setWaitingCount] = useState(0);
+  const [headerMenu, setHeaderMenu] = useState<{ left: number; top: number } | null>(null);
+  const [checkpoints, setCheckpoints] = useState<CheckpointInfo[]>([]);
+  const [redoSeq, setRedoSeq] = useState<number | null>(null);
+  const [pendingNoteSeq, setPendingNoteSeq] = useState<number | null>(null);
+  const [undoDialog, setUndoDialog] = useState<{
+    seq: number;
+    plan: CheckpointRestorePlan;
+    isRedo: boolean;
+  } | null>(null);
+  const [undoBusy, setUndoBusy] = useState(false);
+  const [undoError, setUndoError] = useState<string | null>(null);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findWho, setFindWho] = useState<ChatFindWho>("any");
+  const [findCurrent, setFindCurrent] = useState(0);
+  const [findFocusTick, setFindFocusTick] = useState(0);
+  const [findSearching, setFindSearching] = useState(false);
+  const [optimisticChatOptions, setOptimisticChatOptions] = useState<ChatOptions | null>(null);
+
+  useEffect(() => {
+    setOptimisticChatOptions(null);
+  }, [sessionId, session?.chat_options]);
+
+  const effectiveChatOptions = optimisticChatOptions ?? session?.chat_options ?? null;
 
   const feedRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const pinnedToBottomRef = useRef(true);
+  const pendingTargetItemIdRef = useRef<number | null>(null);
+  const lastPendingFindSeqRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (
+      !pendingFind ||
+      pendingFind.sessionId !== sessionId ||
+      pendingFind.seq === lastPendingFindSeqRef.current
+    ) {
+      return;
+    }
+    lastPendingFindSeqRef.current = pendingFind.seq;
+    pendingTargetItemIdRef.current = pendingFind.itemId;
+    setFindWho("any");
+    setFindQuery(pendingFind.query);
+    setFindCurrent(0);
+    setFindOpen(true);
+    setFindFocusTick((n) => n + 1);
+    onConsumePendingFind?.();
+  }, [pendingFind, sessionId, onConsumePendingFind]);
+
+  useEffect(() => {
+    if (!isVisible || !isFocused) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setFindOpen(true);
+        setFindFocusTick((n) => n + 1);
+      } else if (e.key === "Escape" && findOpen) {
+        e.preventDefault();
+        setFindOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [findOpen, isVisible, isFocused]);
+
+  const findMatches = useMemo(
+    () =>
+      findOpen
+        ? collectChatMatches(timeline.items, findQuery, findWho)
+        : { occurrences: [], byItemKey: new Map<string, ItemHighlightRange[]>() },
+    [findOpen, timeline.items, findQuery, findWho],
+  );
+  const findCount = findMatches.occurrences.length;
+
+  useEffect(() => {
+    const q = findQuery.trim();
+    if (!findOpen || !q) {
+      setFindSearching(false);
+      setFindCurrent(0);
+      return;
+    }
+    let cancelled = false;
+    setFindSearching(true);
+    void api
+      .chatSearch(sessionId, q, findWho)
+      .then(() => {
+        if (!cancelled) setFindSearching(false);
+      })
+      .catch(() => {
+        if (!cancelled) setFindSearching(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [findOpen, findQuery, findWho, sessionId]);
+
+  useEffect(() => {
+    if (!findOpen) return;
+    if (pendingTargetItemIdRef.current !== null && findMatches.occurrences.length > 0) {
+      const targetIdx = findHitIndexForEventId(
+        timeline.items,
+        findMatches.occurrences,
+        pendingTargetItemIdRef.current,
+      );
+      pendingTargetItemIdRef.current = null;
+      setFindCurrent(targetIdx);
+      return;
+    }
+    setFindCurrent((prev) => {
+      if (findCount === 0) return 0;
+      return Math.min(prev, findCount - 1);
+    });
+  }, [findOpen, findCount, findMatches.occurrences, timeline.items]);
+
+  useEffect(() => {
+    if (!findOpen || findCount === 0) return;
+    const el = feedRef.current?.querySelector<HTMLElement>("mark.pas-find-hit.is-current");
+    if (el) {
+      pinnedToBottomRef.current = false;
+      el.scrollIntoView({ block: "center" });
+    }
+  }, [findOpen, findCount, findCurrent, findQuery, findWho]);
 
   const stateKind = session?.state.state ?? "idle";
+  const isWaitingPermission =
+    stateKind === "waiting" ||
+    timeline.items.some((item) => item.kind === "permission" && item.resolution === null);
   const isRunning = stateKind === "running" || stateKind === "waiting";
+  const isConnecting = isChatConnecting(session?.state, timeline.items);
   const isExited = stateKind === "exited";
+  const isInterrupted = stateKind === "interrupted";
   const exitedCode =
     session?.state.state === "exited" ? session.state.code : null;
   const activeWorktree =
@@ -443,6 +854,133 @@ export function ChatPane({
       ? session.worktree
       : null;
   const sessionFolder = session?.worktree?.path ?? session?.cwd ?? "";
+  const agentLogoKind = resolveAgentLogoKind(session, account);
+  const agentShortName =
+    agentLogoKind === "claude"
+      ? "Claude"
+      : agentLogoKind === "codex"
+        ? "Codex"
+        : agentLogoKind === "antigravity"
+          ? "Antigravity"
+          : session?.title || "Comando";
+  const agentLabel = formatAgentLabel(session, account);
+  const resolvedProject =
+    projectName || (session?.cwd ? pathBaseName(session.cwd) : "");
+  const sessionBranch = resolveSessionBranch(session);
+  const stateChangedAt = session ? sessionChangedAtMs(session) : nowMs;
+  const turns = groupTurns(timeline.items);
+  const childHandoffs = useMemo(
+    () => selectChildHandoffs(allSessions, sessionId),
+    [allSessions, sessionId],
+  );
+  const hasRunningHandoff = childHandoffs.some((c) => c.state.state === "running");
+  const timelineEntries = interleaveTurnsAndHandoffs(turns, childHandoffs);
+
+  useEffect(() => {
+    let cancelled = false;
+    const projectId = session?.project_id;
+    if (!projectId) {
+      setProjectName(null);
+      return;
+    }
+    void api
+      .listProjects()
+      .then((projects) => {
+        if (cancelled) return;
+        const found = projects.find((p) => p.id === projectId);
+        setProjectName(found?.name ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setProjectName(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.project_id]);
+
+  useEffect(() => {
+    let disposed = false;
+    const states = new Map<string, string>();
+    const recompute = () => {
+      let count = 0;
+      for (const st of states.values()) {
+        if (st === "waiting") count += 1;
+      }
+      setWaitingCount(count);
+    };
+
+    void api
+      .listSessions()
+      .then((list) => {
+        if (disposed) return;
+        for (const s of list) states.set(s.id, s.state.state);
+        recompute();
+      })
+      .catch(() => {});
+
+    let unState: (() => void) | null = null;
+    let unCreated: (() => void) | null = null;
+    let unRemoved: (() => void) | null = null;
+    void (async () => {
+      unState = await api.onState((ev) => {
+        if (disposed) return;
+        states.set(ev.id, ev.state.state);
+        recompute();
+      });
+      unCreated = await api.onCreated((ev) => {
+        if (disposed) return;
+        states.set(ev.info.id, ev.info.state.state);
+        recompute();
+      });
+      unRemoved = await api.onRemoved((ev) => {
+        if (disposed) return;
+        states.delete(ev.id);
+        recompute();
+      });
+    })();
+
+    return () => {
+      disposed = true;
+      unState?.();
+      unCreated?.();
+      unRemoved?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadCheckpoints = async () => {
+      try {
+        const list = await api.checkpointList(sessionId);
+        if (!cancelled) setCheckpoints(list);
+      } catch {
+        // Checkpoints are optional; ignore if session has no repo.
+      }
+    };
+    void loadCheckpoints();
+    let unCp: (() => void) | null = null;
+    void api
+      .onCheckpointChanged((ev) => {
+        if (!cancelled && ev.session_id === sessionId) {
+          void loadCheckpoints();
+        }
+      })
+      .then((unlisten) => {
+        if (cancelled) unlisten();
+        else unCp = unlisten;
+      });
+    return () => {
+      cancelled = true;
+      unCp?.();
+    };
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!isRunning && !hasRunningHandoff) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [isRunning, hasRunningHandoff]);
 
   async function handleOpenFile(rawPath: string, line?: number) {
     if (!sessionFolder) return;
@@ -490,7 +1028,7 @@ export function ChatPane({
           buffered.push(ev.event);
           return;
         }
-        setTimeline((prev) => reduceChatEvent(prev, ev.event));
+        setTimeline((prev) => reduceChatEvent(prev, ev.event, Date.now()));
       });
 
       unlistenConn = await api.onConnection((status) => {
@@ -541,15 +1079,26 @@ export function ChatPane({
     const el = feedRef.current;
     if (!el || !pinnedToBottomRef.current) return;
     el.scrollTop = el.scrollHeight;
-  }, [timeline]);
+  }, [timeline, childHandoffs.length]);
 
   useEffect(() => {
-    if (!isVisible || !isFocused || isExited) return;
+    if (!isVisible || !isFocused || isExited || findOpen) return;
     const frame = window.requestAnimationFrame(() => {
       textareaRef.current?.focus();
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [isVisible, isFocused, focusTick, isExited]);
+  }, [isVisible, isFocused, focusTick, isExited, findOpen]);
+
+  useEffect(() => {
+    setDraft(getComposerDraft(sessionId));
+    return subscribeComposer(sessionId, (next) => {
+      markComposerProgrammaticLoad(sessionId);
+      setDraft(next);
+      window.requestAnimationFrame(() => {
+        textareaRef.current?.focus();
+      });
+    });
+  }, [sessionId]);
 
   useEffect(() => {
     const ta = textareaRef.current;
@@ -558,26 +1107,135 @@ export function ChatPane({
     ta.style.height = `${Math.min(ta.scrollHeight, 160)}px`;
   }, [draft]);
 
-  async function handleSend() {
-    const text = draft.trim();
-    if (!text || sending || isRunning || isExited) return;
+  async function openRestoreDialog(seq: number, isRedo = false) {
+    setUndoError(null);
+    try {
+      const plan = await api.checkpointPlan(sessionId, seq);
+      setUndoDialog({ seq, plan, isRedo });
+    } catch (err) {
+      setLocalError(String(err));
+    }
+  }
+
+  async function confirmRestore() {
+    if (!undoDialog || undoBusy) return;
+    setUndoBusy(true);
+    setUndoError(null);
+    try {
+      const res = await api.checkpointRestore(sessionId, undoDialog.seq);
+      setRedoSeq(undoDialog.isRedo ? null : res.redo_seq);
+      setPendingNoteSeq(undoDialog.isRedo ? null : undoDialog.seq);
+      setUndoDialog(null);
+      const list = await api.checkpointList(sessionId);
+      setCheckpoints(list);
+    } catch (err) {
+      setUndoError(String(err));
+    } finally {
+      setUndoBusy(false);
+    }
+  }
+
+  async function sendPromptText(rawText: string) {
+    if (sending) return;
     setSending(true);
     setLocalError(null);
     pinnedToBottomRef.current = true;
     try {
-      await api.chatPrompt(sessionId, draft);
+      let promptToSend = rawText;
+      if (pendingNoteSeq !== null) {
+        try {
+          const noteRes = await api.checkpointNote(sessionId, pendingNoteSeq);
+          if (noteRes.note) {
+            promptToSend = prependCheckpointNote(rawText, noteRes.note);
+          }
+        } catch {
+          // Ignore checkpoint note errors so prompting never blocks.
+        }
+        setPendingNoteSeq(null);
+      }
+      await api.chatPrompt(sessionId, promptToSend);
+      setRedoSeq(null);
+      setComposerDraft(sessionId, "");
       setDraft("");
     } catch (err) {
+      const msg = String(err);
+      if (timeline.items.length === 0 && /ocupad|conectando|busy/i.test(msg)) {
+        setQueuedPrompt(rawText);
+        return;
+      }
       setLocalError(
-        es.errors.actionFailed(es.errors.actions.sendChatPrompt, String(err)),
+        es.errors.actionFailed(es.errors.actions.sendChatPrompt, msg),
       );
     } finally {
       setSending(false);
     }
   }
 
+  async function handleSend() {
+    if (isComposerSendBlocked(sessionId)) return;
+    const text = draft.trim();
+    if (!text || sending || resuming || isExited) return;
+    if (isInterrupted) {
+      if (!onResumeInterrupted) return;
+      const promptToSend = draft;
+      setResuming(true);
+      setLocalError(null);
+      pinnedToBottomRef.current = true;
+      try {
+        await resumeAndSendChatPrompt({
+          text: promptToSend,
+          onResumeInterrupted,
+          sendPrompt: (targetId, promptText) =>
+            api.chatPrompt(targetId, promptText),
+          onClearOldDraft: () => {
+            setComposerDraft(sessionId, "");
+            setDraft("");
+          },
+        });
+      } catch (err) {
+        setLocalError(
+          es.errors.actionFailed(es.errors.actions.sendChatPrompt, String(err)),
+        );
+      } finally {
+        setResuming(false);
+      }
+      return;
+    }
+    if (isConnecting || !session) {
+      setLocalError(null);
+      setQueuedPrompt(draft);
+      return;
+    }
+    if (isRunning) return;
+    await sendPromptText(draft);
+  }
+
+  useEffect(() => {
+    const decision = resolveQueuedChatAction({
+      state: session?.state,
+      queuedPrompt,
+      items: timeline.items,
+    });
+    if (decision.action === "send") {
+      if (sending) return;
+      setQueuedPrompt(null);
+      void sendPromptText(decision.text);
+    } else if (decision.action === "fail") {
+      setQueuedPrompt(null);
+      const detail =
+        decision.reason === "error"
+          ? decision.message
+          : decision.code !== null
+            ? `el proceso terminó con código ${decision.code}`
+            : "el proceso terminó antes de responder";
+      setLocalError(
+        `No se pudo conectar con ${agentLabel} (${detail}). Tu mensaje sigue en el compositor; revisá que el agente esté instalado y autenticado y probá enviarlo de nuevo.`,
+      );
+    }
+  }, [session?.state, queuedPrompt, timeline.items, sending, agentLabel]);
+
   async function handleCancel() {
-    if (cancelling || !isRunning) return;
+    if (cancelling || !isRunning || isWaitingPermission) return;
     setCancelling(true);
     setLocalError(null);
     try {
@@ -620,11 +1278,85 @@ export function ChatPane({
     }
   }
 
+  async function handleSelectMode(modeId: string) {
+    setLocalError(null);
+    try {
+      const updated = await api.chatSetMode(sessionId, modeId);
+      setOptimisticChatOptions(updated);
+    } catch (err) {
+      setLocalError(
+        es.errors.actionFailed(es.errors.actions.setChatMode, String(err)),
+      );
+    }
+  }
+
+  async function handleSelectModel(value: string) {
+    setLocalError(null);
+    try {
+      const updated = await api.chatSetModel(sessionId, value);
+      setOptimisticChatOptions(updated);
+    } catch (err) {
+      setLocalError(
+        es.errors.actionFailed(es.errors.actions.setChatModel, String(err)),
+      );
+    }
+  }
+
   function handleComposerKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (
+      e.key === "Tab" &&
+      e.shiftKey &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      !e.metaKey &&
+      !e.nativeEvent.isComposing
+    ) {
+      const modes = effectiveChatOptions?.modes;
+      if (
+        modes &&
+        modes.available.length > 0 &&
+        !isConnecting &&
+        !resuming &&
+        !isExited &&
+        !isInterrupted
+      ) {
+        const nextId = nextModeForCycle(modes.available, modes.current);
+        if (nextId && nextId !== modes.current) {
+          e.preventDefault();
+          void handleSelectMode(nextId);
+        }
+      }
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void handleSend();
     }
+  }
+
+  useEffect(() => {
+    if (!headerMenu) return;
+    const close = () => setHeaderMenu(null);
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        close();
+      }
+    };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [headerMenu]);
+
+  function openHeaderMenuAt(x: number, y: number) {
+    const menuWidth = 230;
+    const menuHeight = 200;
+    const left = Math.max(8, Math.min(x, window.innerWidth - menuWidth - 8));
+    const top = Math.max(8, Math.min(y, window.innerHeight - menuHeight - 8));
+    setHeaderMenu({ left, top });
   }
 
   return (
@@ -634,91 +1366,267 @@ export function ChatPane({
       data-session-mode="chat"
       onMouseDown={() => onFocus()}
     >
-      <div className="pas-pane-header">
-        <span className={`pas-dot ${statusDotClass(session?.state)}`} />
-        <span className="pas-pane-agent">
-          {formatAgentLabel(session, account)}
-        </span>
-        {session?.cwd && (
-          <>
-            <span>·</span>
-            <span className="pas-pane-cwd" title={session.cwd}>
-              {shortenPath(session.cwd)}
-            </span>
-          </>
-        )}
-        {session?.worktree?.branch && (
-          <span className="pas-br" title={session.worktree.branch}>
-            <GitBranch size={10} strokeWidth={2.2} />
-            <span>{session.worktree.branch}</span>
-          </span>
-        )}
-        <span className="pas-spacer" />
-        {terminalCmd && session && (
-          <button
-            type="button"
-            className="pas-chat-link"
-            disabled={openingTerminal}
-            onClick={(e) => {
-              e.stopPropagation();
-              setOpeningTerminal(true);
-              void onOpenInTerminal(session, terminalCmd).finally(() =>
-                setOpeningTerminal(false),
-              );
-            }}
-          >
-            {openingTerminal
-              ? es.chat.openingInTerminal
-              : es.chat.openInTerminal}
-          </button>
-        )}
-        <div className="pas-pane-actions">
-          {sessionFolder && (
-            <OpenFolderMenu
-              folderPath={sessionFolder}
-              onOpenPath={(path, target) => onOpenPath(path, target)}
-              onCopyPath={onCopyPath}
+      <SessionPaneHeader
+        account={account}
+        model={session?.model}
+        sessionId={sessionId}
+        sessionMode="chat"
+        agentLogo={agentLogoKind}
+        title={session?.title || agentLabel}
+        projectName={resolvedProject || undefined}
+        branch={sessionBranch}
+        state={session?.state}
+        hasWorked={session ? sessionHasWorked(session) : false}
+        stateChangedAt={stateChangedAt}
+        nowMs={nowMs}
+        waitingCount={waitingCount}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openHeaderMenuAt(e.clientX, e.clientY);
+        }}
+        onOpenQuickTerminal={onOpenQuickTerminal}
+        changesOpen={changesOpen}
+        onToggleChanges={() => {
+          setChangesScope({ kind: "uncommitted" });
+          setChangesTurnLabel(undefined);
+          setChangesOpen((v) => !v);
+        }}
+        compact={allSessions.length < 2}
+        onSplit={onSplit}
+        onClose={onClose}
+        onCommitRename={(nextTitle) => {
+          void api.renameSession(sessionId, nextTitle);
+        }}
+      />
+      {fromTerminal && (
+        <div className="pas-terminal-origin-note" role="status">
+          <span>Esta conversación venía de la terminal. Seguís donde quedaste.</span>
+          <button type="button" onClick={() => { void api.chatTerminalCommand(sessionId).then((command) => { if (command) onOpenInTerminal(session!, command); }); }}>Volver a terminal</button>
+        </div>
+      )}
+
+      {changesOpen ? (
+        <ChangesView
+          sessionId={sessionId}
+          initialScope={changesScope}
+          turnLabel={changesTurnLabel}
+          sessions={allSessions}
+          projects={projects}
+          onFocusSession={(targetId) => {
+            onSwitchToSession?.(targetId);
+          }}
+          onAfterDeliverToCurrentChat={(nextDraft) => {
+            setDraft(nextDraft);
+            markComposerProgrammaticLoad(sessionId);
+            setChangesOpen(false);
+            window.requestAnimationFrame(() => {
+              textareaRef.current?.focus();
+            });
+          }}
+        />
+      ) : (
+        <>
+          {session?.quota_out && (
+            <QuotaOutCard
+              resetLabel={
+                session.quota_out.resets_at
+                  ? formatResetTime(session.quota_out.resets_at)
+                  : undefined
+              }
+              onSchedule={() => {
+                const resolved = resolveQuotaReset(Date.now(), {
+                  resetsAt: session.quota_out?.resets_at ?? null,
+                  accountId: session.quota_out?.account_id ?? session.account_id ?? null,
+                });
+                if (resolved.error) {
+                  setLocalError(resolved.error);
+                  onSchedule?.(undefined);
+                  return;
+                }
+                if (draft.trim().length > 0 && resolved.at !== undefined) {
+                  void api
+                    .scheduledCreate(sessionId, draft, resolved.trigger ?? resolved.at)
+                    .then(() => {
+                      setLocalError(null);
+                      setScheduledAt(resolved.at);
+                      setDraft("");
+                      refreshScheduled();
+                    })
+                    .catch((err) => {
+                      setLocalError(err instanceof Error ? err.message : String(err));
+                    });
+                } else {
+                  textareaRef.current?.focus();
+                }
+                onSchedule?.(resolved.at);
+              }}
             />
+          )}
+          {scheduledItems.length > 0 && (
+            <>
+              <button type="button" className="pas-btn pas-btn-sm" onClick={() => setScheduledOpen((value) => !value)}>Programados</button>
+              {scheduledOpen && <ScheduledPanel items={scheduledItems} onCancel={(id) => { void api.scheduledCancel(id).then(refreshScheduled); }} onSendNow={(id) => { void api.scheduledSendNow(id).then(refreshScheduled); }} />}
+            </>
+          )}
+          <SendToDialog open={sendToOpen} sessions={handoffTargets.filter((target) => target.enabled).map((target) => allSessions.find((item) => item.id === target.session_id)).filter((item): item is SessionInfo => Boolean(item))} onClose={() => setSendToOpen(false)} onSelect={(target) => { void api.handoffSend({ session_id: sessionId, target: { open: { id: target.id } }, context: "message", text: draft, deliver: "send" }).then(() => { setSendToOpen(false); setDraft(""); }); }} />
+
+      {findOpen && (
+        <FindBar
+          query={findQuery}
+          count={findCount}
+          current={findCurrent}
+          who={findWho}
+          agentName={agentShortName}
+          searching={findSearching}
+          focusTick={findFocusTick}
+          onQuery={(q) => {
+            setFindQuery(q);
+            setFindCurrent(0);
+          }}
+          onWho={(nextWho) => {
+            setFindWho(nextWho);
+            setFindCurrent(0);
+          }}
+          onNext={() => setFindCurrent((v) => (findCount ? (v + 1) % findCount : 0))}
+          onPrevious={() => setFindCurrent((v) => (findCount ? (v - 1 + findCount) % findCount : 0))}
+          onClose={() => {
+            setFindOpen(false);
+            setFindQuery("");
+            setFindWho("any");
+            setFindCurrent(0);
+          }}
+        />
+      )}
+
+      <PortsStrip
+        listening={placePorts?.listening ?? []}
+        block={placePorts?.block ?? null}
+        onOpenUrl={onOpenUrl}
+        onFillComposer={(text) => {
+          markComposerProgrammaticLoad(sessionId);
+          setDraft(text);
+        }}
+      />
+
+      {headerMenu && (
+        <div
+          className="pas-menu pas-chat-head-menu"
+          role="menu"
+          style={{ left: headerMenu.left, top: headerMenu.top }}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          {terminalCmd && session && (
+            <button
+              type="button"
+              role="menuitem"
+              className="pas-menu-item"
+              disabled={openingTerminal}
+              onClick={() => {
+                setHeaderMenu(null);
+                setOpeningTerminal(true);
+                void onOpenInTerminal(session, terminalCmd).finally(() =>
+                  setOpeningTerminal(false),
+                );
+              }}
+            >
+              <span>
+                {openingTerminal
+                  ? es.chat.openingInTerminal
+                  : es.chat.openInTerminal}
+              </span>
+            </button>
+          )}
+          {sessionFolder && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                className="pas-menu-item"
+                onClick={() => {
+                  setHeaderMenu(null);
+                  onOpenPath(sessionFolder, "editor");
+                }}
+              >
+                <span>{es.contextMenu.openInEditor}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="pas-menu-item"
+                onClick={() => {
+                  setHeaderMenu(null);
+                  onOpenPath(sessionFolder, "files");
+                }}
+              >
+                <span>{es.contextMenu.openInFiles}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="pas-menu-item"
+                onClick={() => {
+                  setHeaderMenu(null);
+                  onCopyPath(sessionFolder);
+                }}
+              >
+                <span>{es.contextMenu.copyPath}</span>
+              </button>
+            </>
           )}
           <button
             type="button"
-            className="pas-pane-btn"
-            title={es.pane.splitRightTooltip}
-            aria-label={es.pane.splitRightTooltip}
-            onClick={(e) => {
-              e.stopPropagation();
+            role="menuitem"
+            className="pas-menu-item"
+            onClick={() => {
+              setHeaderMenu(null);
+              onMoveToNewTab?.();
+            }}
+          >
+            <span>{es.dock.moveToNewTab}</span>
+          </button>
+          <div className="pas-menu-sep" />
+          <button
+            type="button"
+            role="menuitem"
+            className="pas-menu-item"
+            onClick={() => {
+              setHeaderMenu(null);
               onSplit("row");
             }}
           >
-            <Columns2 size={12} />
+            <Columns size={16} aria-hidden="true" />
+            <span>{es.pane.splitRight}</span>
+            <span className="pas-menu-shortcut">{es.pane.splitRightShortcut}</span>
           </button>
           <button
             type="button"
-            className="pas-pane-btn"
-            title={es.pane.splitDownTooltip}
-            aria-label={es.pane.splitDownTooltip}
-            onClick={(e) => {
-              e.stopPropagation();
+            role="menuitem"
+            className="pas-menu-item"
+            onClick={() => {
+              setHeaderMenu(null);
               onSplit("col");
             }}
           >
-            <Rows2 size={12} />
+            <Rows size={16} aria-hidden="true" />
+            <span>{es.pane.splitDown}</span>
+            <span className="pas-menu-shortcut">{es.pane.splitDownShortcut}</span>
           </button>
           <button
             type="button"
-            className="pas-pane-btn"
-            title={es.pane.closePaneTooltip}
-            aria-label={es.pane.closePaneTooltip}
-            onClick={(e) => {
-              e.stopPropagation();
+            role="menuitem"
+            className="pas-menu-item"
+            onClick={() => {
+              setHeaderMenu(null);
               onClose();
             }}
           >
-            <X size={12} />
+            <span>{es.pane.closePaneTooltip}</span>
           </button>
         </div>
-      </div>
+      )}
 
+      <div className="pas-chat-feed-wrap">
       <div
         ref={feedRef}
         className={`pas-chat-feed${isExited ? " is-exited" : ""}`}
@@ -728,63 +1636,84 @@ export function ChatPane({
             el.scrollHeight - el.scrollTop - el.clientHeight < 36;
         }}
       >
-        {timeline.items.length === 0 ? (
+        {session?.setup &&
+        (!session.setup.finished ||
+          session.setup.error_message ||
+          session.setup.failed_message ||
+          session.setup.trust_required) &&
+        (session.setup.waiting_for_agent ||
+          session.setup.error_message ||
+          session.setup.failed_message ||
+          session.setup.trust_required) ? (
+          <SetupProgress
+            sessionId={sessionId}
+            projectId={session.project_id}
+            setup={session.setup}
+          />
+        ) : timelineEntries.length === 0 ? (
           <div className="pas-chat-empty">
             <p className="pas-chat-empty-title">{es.chat.emptyTitle}</p>
             <p className="pas-chat-empty-body">{es.chat.emptyBody}</p>
           </div>
         ) : (
-          timeline.items.map((item) => {
-            switch (item.kind) {
-              case "user":
-                return (
-                  <div key={item.key} className="pas-chat-me">
-                    {item.text}
-                  </div>
-                );
-              case "agent":
-                return (
-                  <div
-                    key={item.key}
-                    className={`pas-chat-ai${item.streaming ? " is-streaming" : ""}`}
-                  >
-                    <LinkedText
-                      text={item.text}
-                      onOpenFile={(rawPath, line) => void handleOpenFile(rawPath, line)}
-                      onOpenUrl={onOpenUrl}
+          timelineEntries.map((entry) => {
+            if (entry.kind === "handoff") {
+              const child = entry.session;
+              const childAccount = child.account_id
+                ? accountsById?.get(child.account_id)
+                : undefined;
+              return (
+                <HandoffRow
+                  key={`handoff-${child.id}`}
+                  session={child}
+                  account={childAccount}
+                  childChatItems={chatBySession?.get(child.id)}
+                  nowMs={nowMs}
+                  onOpen={(targetId) => onSwitchToSession?.(targetId)}
+                />
+              );
+            }
+            const { turn, turnIdx: idx } = entry;
+            const isLastTurn = idx === turns.length - 1;
+            const hasTaskCard =
+              Boolean(turn.plan) ||
+              turn.tools.length > 0 ||
+              turn.diffs.length > 0;
+            return (
+              <div
+                key={turn.user?.key ?? `turn-${turn.index}`}
+                className="pas-chat-turn"
+              >
+                {turn.user && (
+                  <div className="pas-chat-me">
+                    <HighlightedText
+                      text={turn.user.text}
+                      ranges={findMatches.byItemKey.get(turn.user.key)}
+                      currentHitIndex={findCurrent}
                     />
                   </div>
-                );
-              case "tool":
-                return (
-                  <ToolRow
-                    key={item.key}
-                    item={item}
-                    onOpenFile={(rawPath, line) => void handleOpenFile(rawPath, line)}
-                    onOpenUrl={onOpenUrl}
-                  />
-                );
-              case "diff":
-                return (
-                  <DiffCard
-                    key={item.key}
-                    item={item}
-                    onOpenFile={(rawPath, line) => void handleOpenFile(rawPath, line)}
-                  />
-                );
-              case "permission":
-                return (
-                  <PermissionCard
-                    key={item.key}
-                    item={item}
-                    busy={resolvingId === item.requestId}
-                    onResolve={(reqId, choice) =>
-                      void handlePermission(reqId, choice)
+                )}
+                {hasTaskCard && (
+                  <TaskCard
+                    turn={turn}
+                    isTurnRunning={isLastTurn && stateKind === "running"}
+                    turnClock={formatTurnDuration(turn.createdAtMs ?? stateChangedAt, nowMs)}
+                    checkpoint={checkpoints.find((cp) => cp.seq === turn.index && !cp.is_redo)}
+                    onUndoCheckpoint={(checkpoint) => void openRestoreDialog(checkpoint.seq)}
+                    onOpenFile={(rawPath, line) =>
+                      void handleOpenFile(rawPath, line)
                     }
+                    onOpenUrl={onOpenUrl}
+                    findHighlightsByKey={findMatches.byItemKey}
+                    findCurrent={findCurrent}
                   />
-                );
-              case "visual":
-                return (
+                )}
+                {!hasTaskCard && turn.text.map((item) => (
+                  <div key={item.key} className={`pas-chat-ai${item.streaming ? " is-streaming" : ""}`}>
+                    <ChatMarkdown text={item.text} onOpenFile={(rawPath, line) => void handleOpenFile(rawPath, line)} onOpenUrl={onOpenUrl} highlights={findMatches.byItemKey.get(item.key)} currentHitIndex={findCurrent} />
+                  </div>
+                ))}
+                {turn.visuals.map((item) => (
                   <VisualCard
                     key={item.key}
                     sessionId={sessionId}
@@ -793,22 +1722,69 @@ export function ChatPane({
                       void handleOpenExternalVisual(file)
                     }
                   />
-                );
-              case "error":
-                return (
+                ))}
+                {turn.errors.map((item) => (
                   <div key={item.key} className="pas-chat-error" role="alert">
-                    <AlertCircle size={14} strokeWidth={2} style={{ flex: "none", marginTop: 1 }} />
-                    <span>{item.message}</span>
+                    <WarningCircle
+                      size={16}
+                      style={{ flex: "none", marginTop: 1 }}
+                    />
+                    <span>
+                      <HighlightedText
+                        text={item.message}
+                        ranges={findMatches.byItemKey.get(item.key)}
+                        currentHitIndex={findCurrent}
+                      />
+                    </span>
                   </div>
-                );
-            }
+                ))}
+                {turn.permissions.map((item) => (
+                  <PermissionCard
+                    key={item.key}
+                    item={item}
+                    busy={resolvingId === item.requestId}
+                    onResolve={(reqId, choice) =>
+                      void handlePermission(reqId, choice)
+                    }
+                  />
+                ))}
+              </div>
+            );
           })
         )}
       </div>
+      {findOpen && findMatches.occurrences.length > 0 && (
+        <div className="pas-find-rail" aria-label="Coincidencias en la conversación">
+          {findMatches.occurrences.map((occ, idx) => (
+            <button
+              key={occ.id}
+              type="button"
+              className={`pas-find-rail-mark${idx === findCurrent ? " is-current" : ""}`}
+              style={{ top: `${occ.railPct}%` }}
+              aria-label={`Ir a coincidencia ${idx + 1} de ${findMatches.occurrences.length}`}
+              onClick={() => setFindCurrent(idx)}
+            />
+          ))}
+        </div>
+      )}
+      </div>
+
+      {redoSeq !== null && (
+        <div className="pas-redo-bar">
+          <span>Se deshicieron los cambios de un turno.</span>
+          <button
+            type="button"
+            className="pas-btn pas-btn-sm"
+            onClick={() => void openRestoreDialog(redoSeq, true)}
+          >
+            Rehacer
+          </button>
+        </div>
+      )}
 
       {localError && (
         <div className="pas-chat-inline-error" role="alert">
-          <AlertCircle size={13} strokeWidth={2} />
+          <WarningCircle size={16} />
           <span>{localError}</span>
           <button
             type="button"
@@ -816,7 +1792,7 @@ export function ChatPane({
             aria-label={es.errors.dismiss}
             onClick={() => setLocalError(null)}
           >
-            <X size={12} />
+            <X size={16} />
           </button>
         </div>
       )}
@@ -853,7 +1829,7 @@ export function ChatPane({
           role="status"
           onMouseDown={(e) => e.stopPropagation()}
         >
-          <span className={`pas-dot ${statusDotClass(session?.state)}`} />
+          <StateIcon state={session?.state} hasWorked={session ? sessionHasWorked(session) : false} />
           <span className="pas-pane-exited-msg">
             {es.pane.exitedMessage(exitedCode)}
           </span>
@@ -884,45 +1860,140 @@ export function ChatPane({
           </button>
         </div>
       ) : (
-        <div
-          className="pas-chat-composer"
-          onMouseDown={(e) => e.stopPropagation()}
-        >
-          <textarea
-            ref={textareaRef}
-            className="pas-chat-ta"
-            rows={1}
-            value={draft}
-            placeholder={es.chat.composerPlaceholder}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={handleComposerKeyDown}
-          />
-          <div className="pas-chat-cbar">
-            <span className="pas-chat-hint">{es.chat.composerHint}</span>
-            <span className="pas-spacer" />
-            {isRunning && (
+        <>
+          <div
+            className="pas-chat-composer"
+            onMouseDown={(e) => {
+              e.stopPropagation();
+              setHeaderMenu(null);
+            }}
+          >
+            <textarea
+              ref={textareaRef}
+              className="pas-chat-ta"
+              rows={1}
+              value={draft}
+              title={es.chat.composerHint}
+              placeholder={es.chat.composerPlaceholder}
+              onChange={(e) => {
+                const next = e.target.value;
+                markComposerUserEdit(sessionId);
+                setComposerDraft(sessionId, next);
+                setDraft(next);
+                if (queuedPrompt !== null) {
+                  setQueuedPrompt(next.trim().length > 0 ? next : null);
+                }
+              }}
+              onKeyDown={handleComposerKeyDown}
+            />
+            <div className="pas-chat-cbar">
               <button
                 type="button"
-                className="pas-btn pas-btn-sm pas-btn-inline"
-                disabled={cancelling}
-                onClick={() => void handleCancel()}
+                className="pas-chat-plus-btn"
+                title={es.chat.moreActions}
+                aria-label={es.chat.moreActions}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  openHeaderMenuAt(rect.left, rect.top - 210);
+                }}
               >
-                <Square size={11} strokeWidth={2.2} />
-                <span>
-                  {cancelling ? es.chat.cancelling : es.chat.cancel}
-                </span>
+                <Plus size={16} aria-hidden="true" />
               </button>
-            )}
-            <button
-              type="button"
-              className="pas-btn pas-btn-sm is-primary"
-              disabled={sending || isRunning || draft.trim().length === 0}
-              onClick={() => void handleSend()}
-            >
-              {es.chat.send}
-            </button>
+              <ChatModelChip
+                model={effectiveChatOptions?.model}
+                account={account}
+                agentLogoKind={agentLogoKind}
+                fallbackLabel={agentLabel}
+                disabled={isConnecting || resuming}
+                onSelectModel={(value) => void handleSelectModel(value)}
+                onNewSessionWithOtherAccount={() =>
+                  onNewSessionForProjectId?.(session?.project_id ?? null)
+                }
+              />
+              <ChatModeChip
+                modes={effectiveChatOptions?.modes}
+                disabled={isConnecting || resuming}
+                onSelectMode={(modeId) => void handleSelectMode(modeId)}
+              />
+              {(resuming || isConnecting) && (
+                <span
+                  className="pas-chat-connecting"
+                  style={{ color: "var(--mu)", fontSize: "12px" }}
+                >
+                  {resuming
+                    ? es.chat.resumingConversation
+                    : queuedPrompt
+                      ? `En cola — conectando con ${agentLabel}…`
+                      : `Conectando con ${agentLabel}…`}
+                </span>
+              )}
+              {scheduledAt && (
+                <span className="pas-chat-chip is-scheduled">
+                  <Clock size={12} aria-hidden="true" />
+                  <span>
+                    Programado{" "}
+                    {new Date(scheduledAt).toLocaleTimeString([], {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </span>
+                </span>
+              )}
+              <SendMenu
+                disabled={resuming || sending || draft.trim().length === 0}
+                isRunning={isRunning && !isConnecting}
+                cancelling={cancelling}
+                cancelDisabled={cancelling || isWaitingPermission}
+                quotaOut={Boolean(session?.quota_out)}
+                quotaResetsAt={session?.quota_out?.resets_at ?? null}
+                quotaAccountId={session?.quota_out?.account_id ?? session?.account_id ?? null}
+                onSend={() => void handleSend()}
+                onCancel={() => void handleCancel()}
+                onSendTo={() => { void api.handoffTargets(sessionId).then((result) => { setHandoffTargets(result.open); setSendToOpen(true); }); }}
+                onSchedule={(at, option?: ScheduleOption) => {
+                  if (option?.error) {
+                    setLocalError(option.error);
+                    return;
+                  }
+                  setScheduledAt(at);
+                  if (at !== undefined) {
+                    const target = option?.trigger ?? at;
+                    void api
+                      .scheduledCreate(sessionId, draft, target)
+                      .then(() => {
+                        setLocalError(null);
+                        setScheduledAt(at);
+                        setDraft("");
+                        refreshScheduled();
+                      })
+                      .catch((err) => {
+                        setScheduledAt(undefined);
+                        setLocalError(err instanceof Error ? err.message : String(err));
+                      });
+                  }
+                  onSchedule?.(at);
+                }}
+              />
+            </div>
           </div>
-        </div>
+        </>
+      )}
+      <UndoDialog
+        open={undoDialog !== null}
+        plan={undoDialog?.plan ?? null}
+        isRedo={undoDialog?.isRedo ?? false}
+        submitting={undoBusy}
+        error={undoError}
+        onCancel={() => {
+          if (!undoBusy) {
+            setUndoDialog(null);
+            setUndoError(null);
+          }
+        }}
+        onConfirm={() => void confirmRestore()}
+      />
+        </>
       )}
     </div>
   );

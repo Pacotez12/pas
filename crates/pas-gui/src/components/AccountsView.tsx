@@ -1,20 +1,36 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowLeft, Check, FolderOpen, MoreHorizontal, Plus, Search } from "lucide-react";
+import { Check, DotsThree, Folder, FolderOpen, MagnifyingGlass, Plus, Warning } from "@phosphor-icons/react";
 import {
   api,
   type AccountInfo,
   type AgentKind,
   type DiscoveredAccount,
+  type Quota,
 } from "../api/pas";
 import { es } from "../i18n/es";
-import { hooksTargetInfo, quotaPillLabel } from "../state/accounts";
+import {
+  accountCardQuotaText,
+  accountsSummaryText,
+  accountTokenEmailNote,
+  countAccountsAndAgents,
+  hooksTargetInfo,
+  isQuotaStale,
+  missingHooksAccounts,
+  quotaAgeTooltip,
+  quotaPillLabel,
+} from "../state/accounts";
+import { quotaRing } from "../state/sidebar";
+import { AgentLogo, type AgentLogoKind } from "./AgentLogo";
 import { TextPromptDialog } from "./ProjectDialogs";
+import { canRefreshAgy } from "../state/scheduled";
 
 const VIRTUAL_AGY_ID = "__agy_default__";
+const ACCOUNT_COLORS = ["#6f9bff", "#62d6a0", "#e7b04a", "#f28bb3", "#c9a3ff", "#7dd3fc"];
 
 interface AccountsViewProps {
   accounts: AccountInfo[];
+  quotasByAccountId?: ReadonlyMap<string, Quota | null>;
   defaultAgyDir: string;
   onBack: () => void;
   onAddAccount: (params: {
@@ -27,6 +43,7 @@ interface AccountsViewProps {
   onInstallHooks: (id: string) => Promise<void>;
   onInstallDefaultAgyHooks: (configDir: string) => Promise<void>;
   onUninstallHooks: (id: string) => Promise<void>;
+  onAccountUpdated?: (account: AccountInfo) => void;
 }
 
 interface OverflowMenuState {
@@ -49,6 +66,7 @@ function clampMenu(x: number, y: number, width: number, height: number) {
 
 export function AccountsView({
   accounts,
+  quotasByAccountId,
   defaultAgyDir,
   onBack,
   onAddAccount,
@@ -57,6 +75,7 @@ export function AccountsView({
   onInstallHooks,
   onInstallDefaultAgyHooks,
   onUninstallHooks,
+  onAccountUpdated,
 }: AccountsViewProps) {
   const [addOpen, setAddOpen] = useState(false);
   const [addPrefillDir, setAddPrefillDir] = useState<string | null>(null);
@@ -64,8 +83,21 @@ export function AccountsView({
   const [installTarget, setInstallTarget] = useState<AccountInfo | null>(null);
   const [renameTarget, setRenameTarget] = useState<AccountInfo | null>(null);
   const [removeTarget, setRemoveTarget] = useState<AccountInfo | null>(null);
-  const [uninstallingId, setUninstallingId] = useState<string | null>(null);
+  const [installingAll, setInstallingAll] = useState(false);
+  const [batchError, setBatchError] = useState<string | null>(null);
   const [overflowMenu, setOverflowMenu] = useState<OverflowMenuState | null>(null);
+  const [notifyAvailable, setNotifyAvailable] = useState(true);
+  const [groupByAgent, setGroupByAgent] = useState(true);
+  const [agyRefreshedAt, setAgyRefreshedAt] = useState<number | null>(null);
+  const [accountEdits, setAccountEdits] = useState<Record<string, AccountInfo>>({});
+  const [colorPickerAccountId, setColorPickerAccountId] = useState<string | null>(null);
+  const [emailEditingId, setEmailEditingId] = useState<string | null>(null);
+  const [emailDraft, setEmailDraft] = useState("");
+  void onUninstallHooks;
+
+  useEffect(() => {
+    void api.notifyStatus().then(setNotifyAvailable).catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!overflowMenu) return;
@@ -82,13 +114,29 @@ export function AccountsView({
   }, [overflowMenu]);
 
   useEffect(() => {
+    if (!colorPickerAccountId) return;
+    const close = () => setColorPickerAccountId(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [colorPickerAccountId]);
+
+  useEffect(() => {
     const anyModal =
       addOpen ||
       discoverOpen ||
       installTarget !== null ||
       renameTarget !== null ||
       removeTarget !== null ||
-      overflowMenu !== null;
+      overflowMenu !== null ||
+      colorPickerAccountId !== null ||
+      emailEditingId !== null;
     if (anyModal) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -98,68 +146,188 @@ export function AccountsView({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [addOpen, discoverOpen, installTarget, renameTarget, removeTarget, overflowMenu, onBack]);
+  }, [
+    addOpen,
+    discoverOpen,
+    installTarget,
+    renameTarget,
+    removeTarget,
+    overflowMenu,
+    colorPickerAccountId,
+    emailEditingId,
+    onBack,
+  ]);
 
   const claudeAccounts = accounts.filter((a) => a.agent === "claude");
   const codexAccounts = accounts.filter((a) => a.agent === "codex");
   const agyAccounts = accounts.filter((a) => a.agent === "agy");
+  const virtualAgyAccount: AccountInfo = {
+    id: VIRTUAL_AGY_ID,
+    agent: "agy",
+    name: es.accounts.agyDefaultName,
+    config_dir: defaultAgyDir,
+    owned: false,
+    created_at: 0,
+    hooks_installed: false,
+    identity: null,
+    color: "#6f9bff",
+  };
+  const visibleAgyAccounts = agyAccounts.length > 0 ? agyAccounts : [virtualAgyAccount];
+  const allVisibleAccounts = [...claudeAccounts, ...codexAccounts, ...visibleAgyAccounts];
+  const missingHooks = missingHooksAccounts(allVisibleAccounts);
+  const { accountCount: totalCount, agentCount: activeAgentCount } =
+    countAccountsAndAgents(allVisibleAccounts);
 
-  function renderAccountCard(account: AccountInfo, opts?: { isAgy?: boolean }) {
-    const sourceLabel = account.owned
-      ? es.accounts.sourceOwned
-      : es.accounts.sourceExisting;
-    const subtitle = opts?.isAgy
-      ? es.accounts.agySubtitle
-      : `${shortenPath(account.config_dir)} · ${sourceLabel}`;
-    const isUninstalling = uninstallingId === account.id;
+  async function handleUpdateAccountField(
+    target: AccountInfo,
+    patch: { color?: string; email?: string },
+  ) {
+    const persisted =
+      target.id === VIRTUAL_AGY_ID
+        ? await api.addAccount({
+            agent: "agy",
+            name: target.name,
+            configDir: target.config_dir,
+          })
+        : target;
+    const updated = await api.updateAccount(persisted.id, patch);
+    setAccountEdits((previous) => ({
+      ...previous,
+      [target.id]: updated,
+      [updated.id]: updated,
+    }));
+    onAccountUpdated?.(updated);
+  }
+
+  async function handleInstallAllMissing() {
+    if (installingAll || missingHooks.length === 0) return;
+    setInstallingAll(true);
+    setBatchError(null);
+    const failures: string[] = [];
+    for (const acc of missingHooks) {
+      try {
+        if (acc.id === VIRTUAL_AGY_ID) {
+          await onInstallDefaultAgyHooks(acc.config_dir);
+        } else {
+          await onInstallHooks(acc.id);
+        }
+      } catch (err) {
+        failures.push(`${acc.name} (${String(err)})`);
+      }
+    }
+    setInstallingAll(false);
+    if (failures.length > 0) {
+      setBatchError(
+        `No se pudieron instalar los hooks en ${failures.join(", ")}. Revisá que la carpeta de configuración exista y tenga permisos de escritura.`,
+      );
+    }
+  }
+
+  function renderAccountCard(account: AccountInfo) {
+    const current = accountEdits[account.id] ?? account;
+    const logoAgent = current.agent === "agy" ? "antigravity" : current.agent;
+    const quota = quotasByAccountId?.get(account.id);
+    const ring = quotaRing(quota, 80);
+    const quotaLine = accountCardQuotaText(current.agent, quota);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const stale = quota ? isQuotaStale(quota.updated_at, nowSec) : false;
+    const staleTitle = stale && quota ? quotaAgeTooltip(quota.updated_at, nowSec) : undefined;
+    const tokenNote = !current.identity?.email ? accountTokenEmailNote(current.agent) : null;
+    const canEditEmail = current.agent === "codex" || current.agent === "agy";
+    const isColorPickerOpen = colorPickerAccountId === current.id;
+    const isEditingEmail = emailEditingId === current.id;
 
     return (
-      <div
+      <article
         key={account.id}
         className="pas-acc-card"
+        data-testid="account-card"
         data-account-id={account.id}
       >
-        <div className="pas-acc-info">
-          <b>{account.name}</b>
-          <small title={account.config_dir}>{subtitle}</small>
-        </div>
-
-        <span className={`pas-tag${account.hooks_installed ? " is-ok" : ""}`}>
-          {account.hooks_installed
-            ? es.accounts.hooksInstalled
-            : es.accounts.noHooks}
-        </span>
-
-        {account.hooks_installed ? (
+        <div className="pas-acc-top">
           <button
             type="button"
-            className="pas-btn pas-btn-sm"
-            disabled={isUninstalling}
-            onClick={() => {
-              setUninstallingId(account.id);
-              void onUninstallHooks(account.id).finally(() =>
-                setUninstallingId((cur) => (cur === account.id ? null : cur)),
-              );
-            }}
-          >
-            {isUninstalling
-              ? es.accounts.uninstallingHooks
-              : es.accounts.uninstallHooks}
-          </button>
-        ) : (
+            className="pas-acc-swatch"
+            data-testid="account-color-button"
+            style={{ backgroundColor: current.color }}
+            title="Cambiar color"
+            aria-label={`Cambiar color de ${current.name}`}
+            aria-expanded={isColorPickerOpen}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={() =>
+              setColorPickerAccountId((cur) => (cur === current.id ? null : current.id))
+            }
+          />
+          <AgentLogo agent={logoAgent} size={20} />
+          <div className="pas-acc-id">
+            <div className="pas-acc-l1">
+              <b className="pas-acc-name" data-testid="account-name">
+                {current.name}
+              </b>
+              {current.identity?.plan && (
+                <span className="pas-acc-plan">{current.identity.plan}</span>
+              )}
+            </div>
+            {(current.identity?.email || canEditEmail) && (
+              <div className="pas-acc-l2">
+                {current.identity?.email ? (
+                  <span
+                    className="pas-acc-mail"
+                    data-testid="account-email"
+                    title={current.identity.email}
+                  >
+                    {current.identity.email}
+                  </span>
+                ) : isEditingEmail ? (
+                  <input
+                    className="pas-account-email-input"
+                    data-testid="account-email-input"
+                    type="email"
+                    autoFocus
+                    value={emailDraft}
+                    aria-label={`Correo de ${current.name}`}
+                    placeholder="correo@ejemplo.com"
+                    onChange={(e) => setEmailDraft(e.target.value)}
+                    onBlur={() => {
+                      if (!emailDraft.trim()) setEmailEditingId(null);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") {
+                        event.preventDefault();
+                        setEmailEditingId(null);
+                        return;
+                      }
+                      if (event.key !== "Enter") return;
+                      event.preventDefault();
+                      const email = emailDraft.trim();
+                      setEmailEditingId(null);
+                      if (!email) return;
+                      void handleUpdateAccountField(current, { email });
+                    }}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className="pas-acc-link"
+                    data-testid="account-email-add"
+                    onClick={() => {
+                      setEmailDraft("");
+                      setEmailEditingId(current.id);
+                    }}
+                  >
+                    <Plus size={12} aria-hidden="true" />
+                    <span>Agregar correo</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          <span className={`pas-acc-q-number ${ring.level === "warn" ? "is-warn" : ring.level === "err" ? "is-err" : ""}`} title={staleTitle}>
+            {ring.percent !== null ? `${ring.percent} %` : "—"}
+          </span>
           <button
             type="button"
-            className="pas-btn pas-btn-sm is-primary"
-            onClick={() => setInstallTarget(account)}
-          >
-            {es.accounts.installHooks}
-          </button>
-        )}
-
-        {!opts?.isAgy && (
-          <button
-            type="button"
-            className="pas-btn pas-btn-icon"
+            className="pas-acc-lk"
             title={es.accounts.moreActions}
             aria-label={es.accounts.moreActions}
             aria-haspopup="menu"
@@ -167,7 +335,7 @@ export function AccountsView({
             onClick={(e) => {
               e.stopPropagation();
               const rect = e.currentTarget.getBoundingClientRect();
-              const pos = clampMenu(rect.right - 180, rect.bottom + 4, 180, 90);
+              const pos = clampMenu(rect.right - 196, rect.bottom + 4, 196, 130);
               setOverflowMenu((cur) =>
                 cur?.account.id === account.id
                   ? null
@@ -175,9 +343,91 @@ export function AccountsView({
               );
             }}
           >
-            <MoreHorizontal size={14} strokeWidth={2} />
+            <DotsThree size={16} />
           </button>
+        </div>
+
+        <div className="pas-acc-meta">
+          <span className="pas-acc-q">{quotaLine}</span>
+          <span className="pas-acc-dot" aria-hidden="true">·</span>
+          {account.hooks_installed ? (
+            <span className="pas-acc-hooks is-ok">
+              <Check size={13} aria-hidden="true" />
+              <span>hooks al día</span>
+            </span>
+          ) : (
+            <>
+              <span className="pas-acc-hooks is-bad">
+                <Warning size={13} aria-hidden="true" />
+                <span>faltan los hooks</span>
+              </span>
+              <button
+                type="button"
+                className="pas-acc-link"
+                onClick={() => setInstallTarget(account)}
+              >
+                Instalar
+              </button>
+            </>
+          )}
+        </div>
+
+        <div className="pas-acc-path" title={current.config_dir}>
+          <Folder size={12} aria-hidden="true" />
+          <span data-testid="account-path">{shortenPath(current.config_dir)}</span>
+        </div>
+
+        {tokenNote && <p className="pas-acc-note">{tokenNote}</p>}
+
+        {isColorPickerOpen && (
+          <div
+            className="pas-acc-picker"
+            role="dialog"
+            aria-label="Color de la cuenta"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <b>Color de la cuenta</b>
+            <div className="pas-acc-picker-dots">
+              {ACCOUNT_COLORS.map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  data-testid="account-color"
+                  data-color={color}
+                  aria-label={`Elegir color ${color}`}
+                  aria-pressed={current.color === color}
+                  className={`pas-acc-picker-dot${current.color === color ? " is-selected" : ""}`}
+                  style={{ backgroundColor: color }}
+                  onClick={() => {
+                    setColorPickerAccountId(null);
+                    void handleUpdateAccountField(current, { color });
+                  }}
+                />
+              ))}
+            </div>
+          </div>
         )}
+      </article>
+    );
+  }
+
+  function renderAgentSection(
+    agentKey: AgentLogoKind,
+    label: string,
+    items: AccountInfo[],
+    extra?: ReactNode,
+  ) {
+    return (
+      <div className="pas-agsec" data-agent-group={agentKey === "antigravity" ? "agy" : agentKey}>
+        <div className="pas-agsec-hd">
+          <AgentLogo agent={agentKey} size={16} />
+          <span>{label}</span>
+          <small>{items.length}</small>
+        </div>
+        <div className="pas-acs">
+          {items.map((acc) => renderAccountCard(acc))}
+          {extra}
+        </div>
       </div>
     );
   }
@@ -186,78 +436,148 @@ export function AccountsView({
     <section className="pas-accounts-view" aria-label={es.accounts.title}>
       <div className="pas-accounts-inner">
         <div className="pas-accounts-header">
-          <h2>{es.accounts.title}</h2>
-          <button
-            type="button"
-            className="pas-btn pas-btn-sm pas-btn-inline"
-            onClick={onBack}
-          >
-            <ArrowLeft size={13} strokeWidth={2.2} />
-            <span>{es.accounts.back}</span>
-          </button>
+          <h1>{es.accounts.title}</h1>
+          <span className="pas-ac-sum">
+            {accountsSummaryText(totalCount, activeAgentCount)}
+          </span>
+          <div className="pas-ac-right">
+            <div className="pas-ov-seg" role="group" aria-label="Ordenar cuentas">
+              <button
+                type="button"
+                className={groupByAgent ? "is-active" : ""}
+                aria-pressed={groupByAgent}
+                onClick={() => setGroupByAgent(true)}
+              >
+                Ordenar por agente
+              </button>
+              <button
+                type="button"
+                className={!groupByAgent ? "is-active" : ""}
+                aria-pressed={!groupByAgent}
+                onClick={() => setGroupByAgent(false)}
+              >
+                Todas juntas
+              </button>
+            </div>
+            <button
+              type="button"
+              className="pas-ac-btn"
+              onClick={() => setDiscoverOpen(true)}
+            >
+              <MagnifyingGlass size={16} />
+              <span>{es.accounts.detectAccounts}</span>
+            </button>
+            <button
+              type="button"
+              className="pas-ac-btn"
+              data-testid="accounts-add"
+              onClick={() => {
+                setAddPrefillDir(null);
+                setAddOpen(true);
+              }}
+            >
+              <Plus size={16} />
+              <span>{es.accounts.addAccount}</span>
+            </button>
+          </div>
         </div>
 
-        <div className="pas-acc-group">
-          <div className="pas-acc-group-title">{es.newSessionDialog.agents.claude}</div>
-          {claudeAccounts.length === 0 ? (
-            <p className="pas-acc-empty">
-              {es.accounts.emptyAgent(es.newSessionDialog.agents.claude)}
-            </p>
-          ) : (
-            claudeAccounts.map((acc) => renderAccountCard(acc))
-          )}
-        </div>
+        {!notifyAvailable && (
+          <div className="pas-acc-warn" role="status">
+            <span className="pas-dot is-need" aria-hidden="true" />
+            <div className="pas-acc-warn-tx">
+              <b>Sin servicio de avisos de escritorio</b>
+              <span>
+                Tu escritorio no tiene servicio de avisos, así que pas no puede mostrar notificaciones. Los estados igual se ven en la barra lateral y en Todos.
+              </span>
+            </div>
+          </div>
+        )}
 
-        <div className="pas-acc-group">
-          <div className="pas-acc-group-title">{es.newSessionDialog.agents.codex}</div>
-          {codexAccounts.length === 0 ? (
-            <p className="pas-acc-empty">
-              {es.accounts.emptyAgent(es.newSessionDialog.agents.codex)}
-            </p>
-          ) : (
-            codexAccounts.map((acc) => renderAccountCard(acc))
-          )}
-        </div>
+        {(missingHooks.length > 0 || batchError) && (
+          <div className="pas-acc-warn" role="status">
+            <span className="pas-dot is-need" aria-hidden="true" />
+            <div className="pas-acc-warn-tx">
+              <b>
+                {missingHooks.length === 1
+                  ? "1 cuenta no tiene los hooks de pas"
+                  : `${missingHooks.length} cuentas no tienen los hooks de pas`}
+              </b>
+              <span>
+                Sin hooks, pas no se entera cuando el agente te necesita o termina. Se instalan en la config de cada cuenta; no tocan nada más.
+              </span>
+              {batchError && <span className="pas-acc-warn-err">{batchError}</span>}
+            </div>
+            {missingHooks.length > 0 && (
+              <button
+                type="button"
+                className="pas-acc-warn-btn"
+                disabled={installingAll}
+                onClick={() => void handleInstallAllMissing()}
+              >
+                {installingAll
+                  ? "Instalando..."
+                  : missingHooks.length === 1
+                    ? "Instalar en la 1"
+                    : `Instalar en las ${missingHooks.length}`}
+              </button>
+            )}
+          </div>
+        )}
 
-        <div className="pas-acc-group" data-agent-group="agy">
-          <div className="pas-acc-group-title">{es.newSessionDialog.agents.agy}</div>
-          {agyAccounts.length > 0
-            ? agyAccounts.map((acc) => renderAccountCard(acc, { isAgy: true }))
-            : renderAccountCard(
-                {
-                  id: VIRTUAL_AGY_ID,
-                  agent: "agy",
-                  name: es.accounts.agyDefaultName,
-                  config_dir: defaultAgyDir,
-                  owned: false,
-                  created_at: 0,
-                  hooks_installed: false,
-                },
-                { isAgy: true },
-              )}
-        </div>
+        {!groupByAgent ? (
+          <div className="pas-agsec" data-agent-group="contexto">
+            <div className="pas-agsec-hd"><span>Todas las cuentas</span><small>{allVisibleAccounts.length}</small></div>
+            <div className="pas-acs">{allVisibleAccounts.map((account) => renderAccountCard(account))}</div>
+          </div>
+        ) : (
+          <>
+            {renderAgentSection(
+              "claude",
+              "Claude",
+              claudeAccounts,
+              claudeAccounts.length === 0 ? (
+                <button
+                  type="button"
+                  className="pas-acc-add is-clickable"
+                  onClick={() => {
+                    setAddPrefillDir(null);
+                    setAddOpen(true);
+                  }}
+                >
+                  <Plus size={16} />
+                  <span>Agregar cuenta de Claude</span>
+                </button>
+              ) : undefined,
+            )}
 
-        <div className="pas-accounts-footer">
-          <button
-            type="button"
-            className="pas-btn pas-btn-inline"
-            onClick={() => {
-              setAddPrefillDir(null);
-              setAddOpen(true);
-            }}
-          >
-            <Plus size={14} strokeWidth={2.2} />
-            <span>{es.accounts.addAccount}</span>
-          </button>
-          <button
-            type="button"
-            className="pas-btn pas-btn-inline"
-            onClick={() => setDiscoverOpen(true)}
-          >
-            <Search size={14} strokeWidth={2} />
-            <span>{es.accounts.detectAccounts}</span>
-          </button>
-        </div>
+            {renderAgentSection(
+              "codex",
+              es.newSessionDialog.agents.codex,
+              codexAccounts,
+              codexAccounts.length === 0 ? (
+                <button
+                  type="button"
+                  className="pas-acc-add is-clickable"
+                  onClick={() => {
+                    setAddPrefillDir(null);
+                    setAddOpen(true);
+                  }}
+                >
+                  <Plus size={16} />
+                  <span>Agregar cuenta de Codex</span>
+                </button>
+              ) : undefined,
+            )}
+
+            {renderAgentSection(
+              "antigravity",
+              es.newSessionDialog.agents.agy,
+              visibleAgyAccounts,
+              <p className="pas-acc-lim">agy usa una sola cuenta por ahora.</p>,
+            )}
+          </>
+        )}
       </div>
 
       {overflowMenu && (
@@ -274,24 +594,45 @@ export function AccountsView({
             onClick={() => {
               const target = overflowMenu.account;
               setOverflowMenu(null);
-              setRenameTarget(target);
+              setInstallTarget(target);
             }}
           >
-            {es.accounts.rename}
+            {overflowMenu.account.hooks_installed ? "Reinstalar hooks" : es.accounts.installHooks}
           </button>
-          <div className="pas-menu-sep" />
-          <button
-            type="button"
-            role="menuitem"
-            className="pas-menu-item is-danger"
-            onClick={() => {
-              const target = overflowMenu.account;
-              setOverflowMenu(null);
-              setRemoveTarget(target);
-            }}
-          >
-            {es.accounts.remove}
-          </button>
+          {overflowMenu.account.id !== VIRTUAL_AGY_ID && (
+            <>
+              <div className="pas-menu-sep" />
+              <button
+                type="button"
+                role="menuitem"
+                className="pas-menu-item"
+                onClick={() => {
+                  const target = overflowMenu.account;
+                  setOverflowMenu(null);
+                  setRenameTarget(target);
+                }}
+              >
+                {es.accounts.rename}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="pas-menu-item is-danger"
+                onClick={() => {
+                  const target = overflowMenu.account;
+                  setOverflowMenu(null);
+                  setRemoveTarget(target);
+                }}
+              >
+                {es.accounts.remove}
+              </button>
+            </>
+          )}
+          {overflowMenu.account.agent === "agy" && (
+            <button type="button" role="menuitem" className="pas-menu-item" disabled={!canRefreshAgy(agyRefreshedAt, Date.now())} onClick={() => { setAgyRefreshedAt(Date.now()); setOverflowMenu(null); void api.quotaRefresh(); }}>
+              Actualizar{agyRefreshedAt !== null && !canRefreshAgy(agyRefreshedAt, Date.now()) ? " (en 5 min)" : ""}
+            </button>
+          )}
         </div>
       )}
 
@@ -448,7 +789,7 @@ function AddAccountDialog({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <form className="pas-dialog-card is-wide" onSubmit={handleSubmit}>
+    <form className="pas-dialog-card is-wide" onSubmit={handleSubmit}>
         <h4 id="add-account-title">{es.accounts.addDialog.title}</h4>
 
         <div className="pas-field">
@@ -525,7 +866,7 @@ function AddAccountDialog({
                 className="pas-btn pas-btn-inline"
                 onClick={() => void handleChooseDir()}
               >
-                <FolderOpen size={13} strokeWidth={2} />
+                <FolderOpen size={16} />
                 <span>{es.accounts.chooseFolder}</span>
               </button>
             </div>
@@ -717,7 +1058,7 @@ function DiscoverAccountsDialog({
                   <span
                     className={`pas-sug-box${selected ? " is-checked" : ""}`}
                   >
-                    {selected && <Check size={10} strokeWidth={3} />}
+                    {selected && <Check size={12} weight="bold" />}
                   </span>
                   <span className="pas-sug-name">
                     <b className="pas-sug-agent">{agentLabel(item.agent)}</b>
@@ -745,7 +1086,7 @@ function DiscoverAccountsDialog({
             className="pas-btn pas-btn-inline"
             onClick={() => void handleChooseFolder()}
           >
-            <FolderOpen size={13} strokeWidth={2} />
+            <FolderOpen size={16} />
             <span>{es.accounts.discoverDialog.chooseFolder}</span>
           </button>
           <span className="pas-spacer" />

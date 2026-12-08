@@ -91,6 +91,41 @@ pub async fn list_sessions(bridge: State<'_, Bridge>) -> Result<Vec<SessionInfo>
 }
 
 #[tauri::command]
+pub async fn quick_open(
+    bridge: State<'_, Bridge>,
+    project_id: String,
+    worktree_id: Option<String>,
+) -> Result<pas_core::protocol::QuickOpenResult, String> {
+    bridge
+        .quick_open(project_id, worktree_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn quick_new(
+    bridge: State<'_, Bridge>,
+    project_id: String,
+    worktree_id: Option<String>,
+) -> Result<pas_core::protocol::QuickOpenResult, String> {
+    bridge
+        .quick_new(project_id, worktree_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn quick_list(
+    bridge: State<'_, Bridge>,
+    project_id: String,
+) -> Result<Vec<pas_core::protocol::QuickInfo>, String> {
+    bridge
+        .quick_list(project_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn create_session(
     bridge: State<'_, Bridge>,
@@ -116,7 +151,34 @@ pub async fn create_session(
             account_id,
             mode: mode.unwrap_or(Mode::Terminal),
             worktree,
+            parent_id: None,
+            auto_close: false,
         })
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn trust_get(
+    bridge: State<'_, Bridge>,
+    project_id: String,
+    agent: AgentKind,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .trust_get(project_id, agent)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn trust_set(
+    bridge: State<'_, Bridge>,
+    project_id: String,
+    agent: AgentKind,
+    granted: bool,
+) -> Result<(), String> {
+    bridge
+        .trust_set(project_id, agent, granted)
         .await
         .map_err(|e| e.to_string())
 }
@@ -129,6 +191,33 @@ pub async fn kill_session(bridge: State<'_, Bridge>, id: String) -> Result<(), S
 #[tauri::command]
 pub async fn remove_session(bridge: State<'_, Bridge>, id: String) -> Result<(), String> {
     bridge.remove_session(id).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn keep_session(bridge: State<'_, Bridge>, id: String) -> Result<(), String> {
+    bridge.keep_session(id).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn gui_focus(
+    bridge: State<'_, Bridge>,
+    focused: bool,
+    session_id: Option<String>,
+) -> Result<(), String> {
+    bridge
+        .gui_focus(focused, session_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn quota_refresh(bridge: State<'_, Bridge>) -> Result<(), String> {
+    bridge.quota_refresh().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn notify_status(bridge: State<'_, Bridge>) -> Result<bool, String> {
+    bridge.notify_status().await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -265,6 +354,36 @@ pub async fn chat_history(bridge: State<'_, Bridge>, id: String) -> Result<Vec<C
 }
 
 #[tauri::command]
+pub async fn chat_search(
+    bridge: State<'_, Bridge>,
+    id: String,
+    q: String,
+    who: String,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .chat_search(id, q, who)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn search_global(
+    bridge: State<'_, Bridge>,
+    q: String,
+    limit: usize,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .search_global(q, limit)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn search_reset_index(bridge: State<'_, Bridge>) -> Result<(), String> {
+    bridge.reset_search_index().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn chat_terminal_command(
     bridge: State<'_, Bridge>,
     id: String,
@@ -391,7 +510,7 @@ pub async fn discover_accounts(
     bridge.discover_accounts().await.map_err(|e| e.to_string())
 }
 
-fn pas_data_dir_path() -> Result<PathBuf, String> {
+pub(crate) fn pas_data_dir_path() -> Result<PathBuf, String> {
     if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
         return Ok(PathBuf::from(xdg).join("pas"));
     }
@@ -560,4 +679,532 @@ pub fn save_layout(json: String) -> Result<(), String> {
     }
     std::fs::write(&path, json)
         .map_err(|err| format!("No se pudo guardar el layout en {}: {err}", path.display()))
+}
+
+#[tauri::command]
+pub async fn terminal_settings(bridge: State<'_, Bridge>) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json("terminal.settings", serde_json::json!({}))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn terminal_import_preview(
+    bridge: State<'_, Bridge>,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json("terminal.import_preview", serde_json::json!({}))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn terminal_import_apply(
+    bridge: State<'_, Bridge>,
+    with_colors: bool,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json(
+            "terminal.import_apply",
+            serde_json::json!({ "with_colors": with_colors }),
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn agents_versions(bridge: State<'_, Bridge>) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json("agents.versions", serde_json::json!({}))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn agents_update(
+    bridge: State<'_, Bridge>,
+    agent: AgentKind,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json("agents.update", serde_json::json!({ "agent": agent }))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn read_keybindings(bridge: State<'_, Bridge>) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json("config.read_keybindings", serde_json::json!({}))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn write_keybindings(bridge: State<'_, Bridge>, json: String) -> Result<(), String> {
+    bridge
+        .call_json(
+            "config.write_keybindings",
+            serde_json::json!({ "json": json }),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn rename_session(
+    bridge: State<'_, Bridge>,
+    id: String,
+    title: String,
+) -> Result<SessionInfo, String> {
+    let val = bridge
+        .call_json(
+            "session.rename",
+            serde_json::json!({ "id": id, "title": title }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    serde_json::from_value(val).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn ports_get(
+    bridge: State<'_, Bridge>,
+    project_id: String,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json("ports.get", serde_json::json!({ "project_id": project_id }))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn ports_set(
+    bridge: State<'_, Bridge>,
+    project_id: String,
+    base: u16,
+    size: u16,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json(
+            "ports.set",
+            serde_json::json!({ "project_id": project_id, "base": base, "size": size }),
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn ports_watch(
+    bridge: State<'_, Bridge>,
+    project_id: String,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json(
+            "ports.watch",
+            serde_json::json!({ "project_id": project_id }),
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn ports_unwatch(bridge: State<'_, Bridge>, watcher_id: u64) -> Result<(), String> {
+    bridge
+        .call_json(
+            "ports.unwatch",
+            serde_json::json!({ "watcher_id": watcher_id }),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn setup_get(
+    bridge: State<'_, Bridge>,
+    project_id: String,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json("setup.get", serde_json::json!({ "project_id": project_id }))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn setup_save(
+    bridge: State<'_, Bridge>,
+    project_id: String,
+    target: String,
+    config: serde_json::Value,
+) -> Result<(), String> {
+    bridge
+        .call_json(
+            "setup.save",
+            serde_json::json!({ "project_id": project_id, "target": target, "config": config }),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn setup_trust(
+    bridge: State<'_, Bridge>,
+    project_id: String,
+    hash: String,
+) -> Result<(), String> {
+    bridge
+        .call_json(
+            "setup.trust",
+            serde_json::json!({ "project_id": project_id, "hash": hash }),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn setup_convert_orca_yaml(
+    bridge: State<'_, Bridge>,
+    project_id: String,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json(
+            "setup.convert_orca_yaml",
+            serde_json::json!({ "project_id": project_id }),
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn setup_retry(
+    bridge: State<'_, Bridge>,
+    session_id: String,
+    from_step: usize,
+) -> Result<(), String> {
+    bridge
+        .call_json(
+            "setup.retry",
+            serde_json::json!({ "session_id": session_id, "from_step": from_step }),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn setup_skip_and_start(
+    bridge: State<'_, Bridge>,
+    session_id: String,
+) -> Result<(), String> {
+    bridge
+        .call_json(
+            "setup.skip_and_start",
+            serde_json::json!({ "session_id": session_id }),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn setup_cancel(bridge: State<'_, Bridge>, session_id: String) -> Result<(), String> {
+    bridge
+        .call_json(
+            "setup.cancel",
+            serde_json::json!({ "session_id": session_id }),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn setup_test(
+    bridge: State<'_, Bridge>,
+    project_id: String,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json(
+            "setup.test",
+            serde_json::json!({ "project_id": project_id }),
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn checkpoint_list(
+    bridge: State<'_, Bridge>,
+    session_id: String,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json(
+            "checkpoint.list",
+            serde_json::json!({ "session_id": session_id }),
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn checkpoint_plan(
+    bridge: State<'_, Bridge>,
+    session_id: String,
+    seq: u32,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json(
+            "checkpoint.plan",
+            serde_json::json!({ "session_id": session_id, "seq": seq }),
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn checkpoint_restore(
+    bridge: State<'_, Bridge>,
+    session_id: String,
+    seq: u32,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json(
+            "checkpoint.restore",
+            serde_json::json!({ "session_id": session_id, "seq": seq }),
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn checkpoint_note(
+    bridge: State<'_, Bridge>,
+    session_id: String,
+    seq: u32,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json(
+            "checkpoint.note",
+            serde_json::json!({ "session_id": session_id, "seq": seq }),
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn session_send(
+    bridge: State<'_, Bridge>,
+    id: String,
+    text: String,
+    enter: bool,
+) -> Result<(), String> {
+    bridge
+        .call_json(
+            "session.send",
+            serde_json::json!({ "id": id, "text": text, "enter": enter }),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn pas_rpc(
+    bridge: State<'_, Bridge>,
+    method: String,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json(&method, params)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn pr_request(
+    bridge: State<'_, Bridge>,
+    method: String,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    match method.as_str() {
+        "pr.prepare" | "pr.create" | "pr.refresh" | "pr.send_failure" | "pr.failure_log"
+        | "pr.send_comment" | "git.rules.get" | "git.rules.set" => {}
+        _ => return Err("No conozco esa acción del PR. Volvé a intentar.".into()),
+    }
+    bridge
+        .call_json(&method, params)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn diff_get(
+    bridge: State<'_, Bridge>,
+    session_id: String,
+    scope: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json(
+            "diff.get",
+            serde_json::json!({ "session_id": session_id, "scope": scope }),
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn notes_list(
+    bridge: State<'_, Bridge>,
+    session_id: String,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json(
+            "notes.list",
+            serde_json::json!({ "session_id": session_id }),
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn notes_create(
+    bridge: State<'_, Bridge>,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json("notes.create", params)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn notes_update(
+    bridge: State<'_, Bridge>,
+    id: i64,
+    body: String,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json(
+            "notes.update",
+            serde_json::json!({ "id": id, "body": body }),
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn notes_delete(bridge: State<'_, Bridge>, id: i64) -> Result<(), String> {
+    bridge
+        .call_json("notes.delete", serde_json::json!({ "id": id }))
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn notes_delete_sent(
+    bridge: State<'_, Bridge>,
+    session_id: String,
+) -> Result<(), String> {
+    bridge
+        .call_json(
+            "notes.delete_sent",
+            serde_json::json!({ "session_id": session_id }),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn notes_mark_sent(bridge: State<'_, Bridge>, ids: Vec<i64>) -> Result<(), String> {
+    bridge
+        .call_json("notes.mark_sent", serde_json::json!({ "ids": ids }))
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn app_icon_set(
+    app: tauri::AppHandle,
+    bridge: State<'_, Bridge>,
+    variant: String,
+    custom_path: Option<String>,
+) -> Result<(), String> {
+    let icons_root = crate::app_icon::hicolor_icons_root()?;
+    let data_dir = pas_data_dir_path()?;
+    let custom_dest = crate::app_icon::custom_icon_path(&data_dir);
+    let custom_ref = custom_path.as_deref().map(Path::new);
+
+    let icon = crate::app_icon::prepare_and_apply_icon(
+        &variant,
+        custom_ref,
+        &icons_root,
+        &custom_dest,
+    )?;
+
+    let current = bridge
+        .call_json("config.appearance_get", serde_json::json!({}))
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut settings = current
+        .get("settings")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({}));
+    if let Some(obj) = settings.as_object_mut() {
+        obj.insert("app_icon".to_string(), serde_json::Value::String(variant));
+    } else {
+        settings = serde_json::json!({ "app_icon": variant });
+    }
+    bridge
+        .call_json("config.appearance_set", settings)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    for win in tauri::Manager::webview_windows(&app).values() {
+        let _ = win.set_icon(icon.clone());
+    }
+    Ok(())
+}
+
+pub(crate) async fn apply_saved_icon_to_window(app: tauri::AppHandle, label: Option<String>) {
+    let Some(bridge) = tauri::Manager::try_state::<Bridge>(&app) else {
+        return;
+    };
+    let Ok(res) = bridge
+        .call_json("config.appearance_get", serde_json::json!({}))
+        .await
+    else {
+        return;
+    };
+    let Some(variant) = res
+        .get("settings")
+        .and_then(|s| s.get("app_icon"))
+        .and_then(|v| v.as_str())
+    else {
+        return;
+    };
+    let Ok(data_dir) = pas_data_dir_path() else {
+        return;
+    };
+    let Ok(icon) = crate::app_icon::saved_window_icon(variant, &data_dir) else {
+        return;
+    };
+    match label {
+        Some(target) => {
+            if let Some(win) = tauri::Manager::get_webview_window(&app, &target) {
+                let _ = win.set_icon(icon);
+            }
+        }
+        None => {
+            for win in tauri::Manager::webview_windows(&app).values() {
+                let _ = win.set_icon(icon.clone());
+            }
+        }
+    }
 }

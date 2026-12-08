@@ -10,27 +10,32 @@ use pas_core::protocol::{
     AccountAddParams, AccountInfo, AccountQuota, AccountRemoveParams, AccountRenameParams,
     AcpAdapterStatus, AcpInstallParams, AgentKind, ChatEvent, ChatPermissionParams,
     ChatPromptParams, ClaudeConversation, ClaudeConversationsParams, CreateParams, CreateResult,
-    DiscoveredAccount, DiscoveredProject, ERR_SESSION_NOT_FOUND, EVENT_CHAT_EVENT,
-    EVENT_QUOTA_CHANGED, EVENT_QUOTA_WARNING, EVENT_SESSION_CREATED, EVENT_SESSION_FOCUS_REQUEST,
-    EVENT_SESSION_OUTPUT, EVENT_SESSION_REMOVED, EVENT_SESSION_STATE, GroupCreateParams, GroupInfo,
-    GroupRenameParams, IdParams, InputParams, METHOD_ACCOUNT_ADD, METHOD_ACCOUNT_DISCOVER,
-    METHOD_ACCOUNT_INSTALL_HOOKS, METHOD_ACCOUNT_LIST, METHOD_ACCOUNT_REMOVE,
-    METHOD_ACCOUNT_RENAME, METHOD_ACCOUNT_UNINSTALL_HOOKS, METHOD_ACP_INSTALL, METHOD_ACP_STATUS,
-    METHOD_CHAT_CANCEL, METHOD_CHAT_HISTORY, METHOD_CHAT_PERMISSION, METHOD_CHAT_PROMPT,
-    METHOD_CHAT_TERMINAL_COMMAND, METHOD_CLAUDE_CONVERSATIONS, METHOD_GROUP_CREATE,
-    METHOD_GROUP_LIST, METHOD_GROUP_RENAME, METHOD_OPEN_EXISTS, METHOD_OPEN_PATH,
+    DiscoveredAccount, DiscoveredProject, ERR_SESSION_NOT_FOUND, EVENT_AGENTS_UPDATE_OUTPUT,
+    EVENT_CHAT_EVENT, EVENT_CHECKPOINT_CHANGED, EVENT_NOTES_CHANGED, EVENT_PORTS_CHANGED,
+    EVENT_QUOTA_CHANGED, EVENT_QUOTA_WARNING, EVENT_RECURRING_CHANGED, EVENT_RESYNC, EVENT_SESSION_CREATED,
+    EVENT_SESSION_FOCUS_REQUEST, EVENT_SESSION_OUTPUT, EVENT_SESSION_REMOVED, EVENT_SESSION_STATE,
+    EVENT_SSH_PROMPT, EVENT_SSH_STATE, EVENT_SSH_TUNNELS,
+    GroupCreateParams, GroupInfo, GroupRenameParams, GuiFocusParams, IdParams, InputParams,
+    METHOD_ACCOUNT_ADD, METHOD_ACCOUNT_DISCOVER, METHOD_ACCOUNT_INSTALL_HOOKS, METHOD_ACCOUNT_LIST,
+    METHOD_ACCOUNT_REMOVE, METHOD_ACCOUNT_RENAME, METHOD_ACCOUNT_UNINSTALL_HOOKS,
+    METHOD_ACP_INSTALL, METHOD_ACP_STATUS, METHOD_CHAT_CANCEL, METHOD_CHAT_HISTORY,
+    METHOD_CHAT_PERMISSION, METHOD_CHAT_PROMPT, METHOD_CHAT_TERMINAL_COMMAND,
+    METHOD_CLAUDE_CONVERSATIONS, METHOD_GROUP_CREATE, METHOD_GROUP_LIST, METHOD_GROUP_RENAME,
+    METHOD_GUI_FOCUS, METHOD_NOTIFY_STATUS, METHOD_OPEN_EXISTS, METHOD_OPEN_PATH,
     METHOD_PROJECT_ADD, METHOD_PROJECT_DISCOVER, METHOD_PROJECT_LIST, METHOD_PROJECT_MOVE,
-    METHOD_PROJECT_REMOVE, METHOD_PROJECT_RENAME, METHOD_PROJECT_UNPIN, METHOD_QUOTA_LIST,
-    METHOD_SESSION_CREATE, METHOD_SESSION_INPUT, METHOD_SESSION_KILL, METHOD_SESSION_LIST,
-    METHOD_SESSION_REMOVE, METHOD_SESSION_RESIZE, METHOD_SESSION_SNAPSHOT,
+    METHOD_PROJECT_REMOVE, METHOD_PROJECT_RENAME, METHOD_PROJECT_UNPIN, METHOD_QUICK_LIST,
+    METHOD_QUICK_NEW, METHOD_QUICK_OPEN, METHOD_QUOTA_LIST, METHOD_QUOTA_REFRESH,
+    METHOD_SESSION_CREATE, METHOD_SESSION_INPUT, METHOD_SESSION_KEEP, METHOD_SESSION_KILL,
+    METHOD_SESSION_LIST, METHOD_SESSION_REMOVE, METHOD_SESSION_RESIZE, METHOD_SESSION_SNAPSHOT,
     METHOD_SESSION_SUBSCRIBE, METHOD_SESSION_SUBSCRIBE_ALL, METHOD_SESSION_UNSUBSCRIBE,
     METHOD_WORKTREE_BRANCHES, METHOD_WORKTREE_CREATE, METHOD_WORKTREE_LIST, METHOD_WORKTREE_MERGE,
     METHOD_WORKTREE_REMOVE, METHOD_WORKTREE_SUGGEST_BRANCH, Notification, OpenExistsParams,
     OpenExistsResult, OpenPathParams, OpenTarget, PermissionChoice, ProjectAddParams, ProjectInfo,
-    ProjectMoveParams, ProjectRenameParams, ResizeParams, SessionInfo, SessionRemovedEvent,
-    SnapshotResult, WorktreeBranchesParams, WorktreeBranchesResult, WorktreeCreateParams,
-    WorktreeInfo, WorktreeListItem, WorktreeListParams, WorktreeRemoveParams,
-    WorktreeSuggestBranchParams, WorktreeSuggestBranchResult,
+    ProjectMoveParams, ProjectRenameParams, QuickInfo, QuickListParams, QuickOpenResult,
+    QuickPlaceParams, ResizeParams, SessionInfo, SessionRemovedEvent, SnapshotResult,
+    WorktreeBranchesParams, WorktreeBranchesResult, WorktreeCreateParams, WorktreeInfo,
+    WorktreeListItem, WorktreeListParams, WorktreeRemoveParams, WorktreeSuggestBranchParams,
+    WorktreeSuggestBranchResult,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -47,6 +52,16 @@ pub const FRONTEND_EVENT_FOCUS_REQUEST: &str = "pas://focus_request";
 pub const FRONTEND_EVENT_QUOTA_CHANGED: &str = "pas://quota_changed";
 pub const FRONTEND_EVENT_QUOTA_WARNING: &str = "pas://quota_warning";
 pub const FRONTEND_EVENT_CHAT: &str = "pas://chat_event";
+pub const FRONTEND_EVENT_RESYNC: &str = "pas://resync";
+pub const FRONTEND_EVENT_AGENTS_UPDATE_OUTPUT: &str = "pas://agents_update_output";
+pub const FRONTEND_EVENT_PORTS_CHANGED: &str = "pas://ports_changed";
+pub const FRONTEND_EVENT_CHECKPOINT_CHANGED: &str = "pas://checkpoint_changed";
+pub const FRONTEND_EVENT_NOTES_CHANGED: &str = "pas://notes_changed";
+pub const FRONTEND_EVENT_SCHEDULED_CHANGED: &str = "pas://scheduled_changed";
+pub const FRONTEND_EVENT_RECURRING_CHANGED: &str = "pas://recurring_changed";
+pub const FRONTEND_EVENT_SSH_PROMPT: &str = "pas://ssh_prompt";
+pub const FRONTEND_EVENT_SSH_STATE: &str = "pas://ssh_state";
+pub const FRONTEND_EVENT_SSH_TUNNELS: &str = "pas://ssh_tunnels";
 pub const FRONTEND_EVENT_CONNECTION: &str = "pas://connection";
 
 const BACKOFF_MS: &[u64] = &[250, 500, 1_000, 2_000, 5_000];
@@ -86,6 +101,10 @@ impl Bridge {
             sub_tx,
             event_task: std::sync::Mutex::new(Some(event_task)),
         }
+    }
+
+    pub async fn call_json(&self, method: &str, params: Value) -> Result<Value, CoreError> {
+        self.call(method, params).await
     }
 
     async fn call<P: Serialize + Clone, R: DeserializeOwned>(
@@ -179,8 +198,70 @@ impl Bridge {
         self.call(METHOD_SESSION_LIST, json!({})).await
     }
 
+    pub async fn quick_open(
+        &self,
+        project_id: String,
+        worktree_id: Option<String>,
+    ) -> Result<QuickOpenResult, CoreError> {
+        self.call(
+            METHOD_QUICK_OPEN,
+            QuickPlaceParams {
+                project_id,
+                worktree_id,
+            },
+        )
+        .await
+    }
+
+    pub async fn quick_new(
+        &self,
+        project_id: String,
+        worktree_id: Option<String>,
+    ) -> Result<QuickOpenResult, CoreError> {
+        self.call(
+            METHOD_QUICK_NEW,
+            QuickPlaceParams {
+                project_id,
+                worktree_id,
+            },
+        )
+        .await
+    }
+
+    pub async fn quick_list(&self, project_id: String) -> Result<Vec<QuickInfo>, CoreError> {
+        self.call(METHOD_QUICK_LIST, QuickListParams { project_id })
+            .await
+    }
+
     pub async fn create_session(&self, params: CreateParams) -> Result<CreateResult, CoreError> {
         self.call(METHOD_SESSION_CREATE, params).await
+    }
+
+    pub async fn trust_get(
+        &self,
+        project_id: String,
+        agent: AgentKind,
+    ) -> Result<Value, CoreError> {
+        self.call(
+            "trust.get",
+            json!({ "project_id": project_id, "agent": agent }),
+        )
+        .await
+    }
+
+    pub async fn trust_set(
+        &self,
+        project_id: String,
+        agent: AgentKind,
+        granted: bool,
+    ) -> Result<(), CoreError> {
+        let _: Value = self
+            .call(
+                "trust.set",
+                json!({ "project_id": project_id, "agent": agent, "granted": granted }),
+            )
+            .await?;
+        Ok(())
     }
 
     pub async fn kill_session(&self, id: String) -> Result<(), CoreError> {
@@ -191,6 +272,39 @@ impl Bridge {
     pub async fn remove_session(&self, id: String) -> Result<(), CoreError> {
         let _: Value = self.call(METHOD_SESSION_REMOVE, IdParams { id }).await?;
         Ok(())
+    }
+
+    pub async fn keep_session(&self, id: String) -> Result<(), CoreError> {
+        let _: Value = self.call(METHOD_SESSION_KEEP, IdParams { id }).await?;
+        Ok(())
+    }
+
+    pub async fn gui_focus(
+        &self,
+        focused: bool,
+        session_id: Option<String>,
+    ) -> Result<(), CoreError> {
+        let _: Value = self
+            .call(
+                METHOD_GUI_FOCUS,
+                GuiFocusParams {
+                    focused,
+                    session_id,
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn quota_refresh(&self) -> Result<(), CoreError> {
+        let _: Value = self.call(METHOD_QUOTA_REFRESH, json!({})).await?;
+        Ok(())
+    }
+
+    pub async fn notify_status(&self) -> Result<bool, CoreError> {
+        let v: pas_core::protocol::NotifyStatusResult =
+            self.call(METHOD_NOTIFY_STATUS, json!({})).await?;
+        Ok(v.available)
     }
 
     pub async fn claude_conversations(
@@ -297,6 +411,26 @@ impl Bridge {
 
     pub async fn chat_history(&self, id: String) -> Result<Vec<ChatEvent>, CoreError> {
         self.call(METHOD_CHAT_HISTORY, IdParams { id }).await
+    }
+
+    pub async fn chat_search(
+        &self,
+        id: String,
+        q: String,
+        who: String,
+    ) -> Result<Value, CoreError> {
+        self.call("chat.search", json!({ "id": id, "q": q, "who": who }))
+            .await
+    }
+
+    pub async fn search_global(&self, q: String, limit: usize) -> Result<Value, CoreError> {
+        self.call("search.global", json!({ "q": q, "limit": limit }))
+            .await
+    }
+
+    pub async fn reset_search_index(&self) -> Result<(), CoreError> {
+        let _: Value = self.call("search.reset_index", json!({})).await?;
+        Ok(())
     }
 
     pub async fn chat_terminal_command(
@@ -647,6 +781,18 @@ fn forward_notification(
         EVENT_QUOTA_CHANGED => sink.emit(FRONTEND_EVENT_QUOTA_CHANGED, notif.params),
         EVENT_QUOTA_WARNING => sink.emit(FRONTEND_EVENT_QUOTA_WARNING, notif.params),
         EVENT_CHAT_EVENT => sink.emit(FRONTEND_EVENT_CHAT, notif.params),
+        EVENT_RESYNC => sink.emit(FRONTEND_EVENT_RESYNC, notif.params),
+        EVENT_AGENTS_UPDATE_OUTPUT => sink.emit(FRONTEND_EVENT_AGENTS_UPDATE_OUTPUT, notif.params),
+        EVENT_PORTS_CHANGED => sink.emit(FRONTEND_EVENT_PORTS_CHANGED, notif.params),
+        EVENT_CHECKPOINT_CHANGED => sink.emit(FRONTEND_EVENT_CHECKPOINT_CHANGED, notif.params),
+        EVENT_NOTES_CHANGED => sink.emit(FRONTEND_EVENT_NOTES_CHANGED, notif.params),
+        "scheduled.changed" => sink.emit(FRONTEND_EVENT_SCHEDULED_CHANGED, notif.params),
+        EVENT_RECURRING_CHANGED => sink.emit(FRONTEND_EVENT_RECURRING_CHANGED, notif.params),
+        EVENT_SSH_PROMPT => sink.emit(FRONTEND_EVENT_SSH_PROMPT, notif.params),
+        EVENT_SSH_STATE => sink.emit(FRONTEND_EVENT_SSH_STATE, notif.params),
+        EVENT_SSH_TUNNELS => sink.emit(FRONTEND_EVENT_SSH_TUNNELS, notif.params),
+        "pr.changed" => sink.emit("pas://pr_changed", notif.params),
+        "pr.queue_warning" => sink.emit("pas://pr_queue_warning", notif.params),
         other => {
             tracing::debug!("notificación desconocida de pasd: {other}");
         }

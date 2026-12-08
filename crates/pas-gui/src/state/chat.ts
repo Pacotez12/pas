@@ -1,9 +1,9 @@
-import type { ChatEvent, PermissionChoice } from "../api/pas";
+import type { ChatEvent, PermissionChoice, PlanEntry, SessionInfo, SessionState } from "../api/pas";
 
 export type ChatItem =
-  | { kind: "user"; key: string; text: string }
-  | { kind: "agent"; key: string; text: string; streaming: boolean }
-  | { kind: "tool"; key: string; id: string; title: string; status: string }
+  | { kind: "user"; key: string; text: string; eventIds?: number[]; createdAtMs?: number }
+  | { kind: "agent"; key: string; text: string; streaming: boolean; eventIds?: number[]; createdAtMs?: number }
+  | { kind: "tool"; key: string; id: string; title: string; status: string; eventIds?: number[]; createdAtMs?: number }
   | {
       kind: "diff";
       key: string;
@@ -11,6 +11,8 @@ export type ChatItem =
       unified: string;
       additions: number;
       deletions: number;
+      eventIds?: number[];
+      createdAtMs?: number;
     }
   | {
       kind: "permission";
@@ -19,9 +21,12 @@ export type ChatItem =
       title: string;
       detail: string | null;
       resolution: PermissionChoice | null;
+      eventIds?: number[];
+      createdAtMs?: number;
     }
-  | { kind: "visual"; key: string; file: string }
-  | { kind: "error"; key: string; message: string };
+  | { kind: "visual"; key: string; file: string; eventIds?: number[]; createdAtMs?: number }
+  | { kind: "plan"; key: string; entries: PlanEntry[]; eventIds?: number[]; createdAtMs?: number }
+  | { kind: "error"; key: string; message: string; eventIds?: number[]; createdAtMs?: number };
 
 export interface ChatTimelineState {
   items: ChatItem[];
@@ -60,8 +65,11 @@ function countDiffChanges(unified: string): {
 export function reduceChatEvent(
   state: ChatTimelineState,
   event: ChatEvent,
+  nowMs?: number,
 ): ChatTimelineState {
+  const eventIndex = state.seq;
   const nextSeq = state.seq + 1;
+  const ts = nowMs !== undefined ? { createdAtMs: nowMs } : {};
 
   switch (event.type) {
     case "user_message": {
@@ -70,7 +78,7 @@ export function reduceChatEvent(
         seq: nextSeq,
         items: [
           ...items,
-          { kind: "user", key: `u-${nextSeq}`, text: event.text },
+          { kind: "user", key: `u-${nextSeq}`, text: event.text, eventIds: [eventIndex], ...ts },
         ],
       };
     }
@@ -85,7 +93,11 @@ export function reduceChatEvent(
           seq: nextSeq,
           items: [
             ...state.items.slice(0, -1),
-            { ...last, text: last.text + event.text },
+            {
+              ...last,
+              text: last.text + event.text,
+              eventIds: [...(last.eventIds ?? []), eventIndex],
+            },
           ],
         };
       }
@@ -98,6 +110,8 @@ export function reduceChatEvent(
             key: `a-${nextSeq}`,
             text: event.text,
             streaming: true,
+            eventIds: [eventIndex],
+            ...ts,
           },
         ],
       };
@@ -122,6 +136,7 @@ export function reduceChatEvent(
             ...existing,
             title: event.title || existing.title,
             status: event.status,
+            eventIds: [...(existing.eventIds ?? []), eventIndex],
           };
           return {
             seq: nextSeq,
@@ -143,6 +158,8 @@ export function reduceChatEvent(
             id: event.id,
             title: event.title,
             status: event.status,
+            eventIds: [eventIndex],
+            ...ts,
           },
         ],
       };
@@ -162,6 +179,7 @@ export function reduceChatEvent(
             unified: event.unified,
             additions,
             deletions,
+            ...ts,
           },
         ],
       };
@@ -187,6 +205,7 @@ export function reduceChatEvent(
             title: event.title,
             detail: event.detail ?? null,
             resolution: null,
+            ...ts,
           },
         ],
       };
@@ -226,7 +245,18 @@ export function reduceChatEvent(
         seq: nextSeq,
         items: [
           ...items,
-          { kind: "visual", key: `v-${event.file}`, file: event.file },
+          { kind: "visual", key: `v-${event.file}`, file: event.file, ...ts },
+        ],
+      };
+    }
+
+    case "plan": {
+      const items = closeOpenAgentMessage(state.items);
+      return {
+        seq: nextSeq,
+        items: [
+          ...items,
+          { kind: "plan", key: `pl-${nextSeq}`, entries: event.entries, ...ts },
         ],
       };
     }
@@ -237,11 +267,175 @@ export function reduceChatEvent(
         seq: nextSeq,
         items: [
           ...items,
-          { kind: "error", key: `e-${nextSeq}`, message: event.message },
+          { kind: "error", key: `e-${nextSeq}`, message: event.message, eventIds: [eventIndex], ...ts },
         ],
       };
     }
   }
+}
+
+export interface Turn {
+  index: number;
+  createdAtMs?: number;
+  items: ChatItem[];
+  user?: Extract<ChatItem, { kind: "user" }>;
+  plan?: PlanEntry[];
+  tools: Extract<ChatItem, { kind: "tool" }>[];
+  diffs: Extract<ChatItem, { kind: "diff" }>[];
+  text: Extract<ChatItem, { kind: "agent" }>[];
+  visuals: Extract<ChatItem, { kind: "visual" }>[];
+  errors: Extract<ChatItem, { kind: "error" }>[];
+  permissions: Extract<ChatItem, { kind: "permission" }>[];
+}
+
+function emptyTurn(index: number, user?: Extract<ChatItem, { kind: "user" }>): Turn {
+  return {
+    index,
+    createdAtMs: user?.createdAtMs,
+    items: [],
+    user,
+    tools: [],
+    diffs: [],
+    text: [],
+    visuals: [],
+    errors: [],
+    permissions: [],
+  };
+}
+
+export function groupTurns(items: readonly ChatItem[]): Turn[] {
+  const turns: Turn[] = [];
+  let current: Turn | null = null;
+
+  const ensureTurn = (createdAtMs?: number): Turn => {
+    if (!current) {
+      current = emptyTurn(turns.length + 1);
+      current.createdAtMs = createdAtMs;
+      turns.push(current);
+    } else if (current.createdAtMs === undefined && createdAtMs !== undefined) {
+      current.createdAtMs = createdAtMs;
+    }
+    return current;
+  };
+
+  for (const item of items) {
+    if (item.kind === "user") {
+      current = emptyTurn(turns.length + 1, item);
+      turns.push(current);
+      continue;
+    }
+    const turn = ensureTurn(item.createdAtMs);
+    turn.items.push(item);
+    switch (item.kind) {
+      case "plan":
+        turn.plan = item.entries;
+        break;
+      case "tool":
+        turn.tools.push(item);
+        break;
+      case "diff":
+        turn.diffs.push(item);
+        break;
+      case "agent":
+        turn.text.push(item);
+        break;
+      case "visual":
+        turn.visuals.push(item);
+        break;
+      case "error":
+        turn.errors.push(item);
+        break;
+      case "permission":
+        turn.permissions.push(item);
+        break;
+    }
+  }
+  return turns;
+}
+
+export function resolveSessionBranch(
+  session: SessionInfo | undefined,
+): string | null {
+  return session?.worktree?.branch || session?.branch || null;
+}
+
+const ACTIVITY_CMD_RE = /^(Corrió|Ejecutó|Corriendo|Ejecutando|Ran|Running)\s+(.+)$/;
+
+export function splitActivityCommand(title: string): {
+  prefix: string;
+  command: string;
+  suffix: string;
+} | null {
+  const m = ACTIVITY_CMD_RE.exec(title);
+  if (!m) return null;
+  const prefix = `${m[1]} `;
+  const rest = m[2];
+  const sepIdx = rest.indexOf(" · ");
+  if (sepIdx >= 0) {
+    return {
+      prefix,
+      command: rest.slice(0, sepIdx),
+      suffix: rest.slice(sepIdx),
+    };
+  }
+  return { prefix, command: rest, suffix: "" };
+}
+
+export function diffTotals(
+  diffs: readonly Extract<ChatItem, { kind: "diff" }>[],
+): { files: number; added: number; removed: number } {
+  const uniquePaths = new Set<string>();
+  let added = 0;
+  let removed = 0;
+  for (const diff of diffs) {
+    uniquePaths.add(diff.path);
+    added += diff.additions;
+    removed += diff.deletions;
+  }
+  return { files: uniquePaths.size, added, removed };
+}
+
+const READ_RE = /^(Leyó|Leyeron|Read|Reading)(?:\s|$)/i;
+const SEARCH_RE = /^(Buscó|Buscando|Buscado|Searched|Searching)(?:\s|$)/i;
+const EDIT_RE = /^(Editó|Editando|Escribió|Escribiendo|Creó|Creando|Modificó|Modificando|Actualizó|Actualizando|Borró|Borrando|Eliminó|Eliminando|Edit|Editing|Write|Writing|Create|Creating|Modify|Modifying|Update|Updating|Patch|Patching|Delete|Deleting)(?:\s|$)/i;
+
+function countLabel(count: number, singular: string, plural: string): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+export function summarizeTurnActivity(
+  tools: readonly Pick<Extract<ChatItem, { kind: "tool" }>, "title">[],
+  diffs: readonly Pick<Extract<ChatItem, { kind: "diff" }>, "path">[] = [],
+): string {
+  const reads = tools.filter((tool) => READ_RE.test(tool.title.trim())).length;
+  const searches = tools.filter((tool) => SEARCH_RE.test(tool.title.trim())).length;
+  const parts: string[] = [];
+  if (reads > 0) parts.push(`Leyó ${countLabel(reads, "archivo", "archivos")}`);
+  if (searches > 0) parts.push(`buscó ${countLabel(searches, "vez", "veces")}`);
+  return parts.join(" · ");
+}
+
+export function formatTurnDuration(startMs: number, endMs: number): string {
+  const seconds = Math.max(0, Math.round((endMs - startMs) / 1000));
+  const minutes = Math.floor(seconds / 60);
+  const remaining = seconds % 60;
+  if (minutes > 0) return `${minutes} min ${remaining} s`;
+  return `${remaining} s`;
+}
+
+const EDIT_TOOL_RE =
+  /^(Editó|Editando|Escribió|Escribiendo|Creó|Creando|Modificó|Modificando|Actualizó|Actualizando|Borró|Borrando|Eliminó|Eliminando|Edit|Editing|Write|Writing|Create|Creating|Modify|Modifying|Update|Updating|Patch|Patching|Delete|Deleting)(?:\s|$)/i;
+
+export function matchToolDiffStats(
+  toolTitle: string,
+  diffs: readonly Extract<ChatItem, { kind: "diff" }>[],
+): { additions: number; deletions: number } | null {
+  const trimmed = toolTitle.trim();
+  if (!trimmed || !EDIT_TOOL_RE.test(trimmed)) return null;
+  const matched = diffs.find((d) => toolTitle.includes(d.path));
+  return matched
+    ? { additions: matched.additions, deletions: matched.deletions }
+    : null;
 }
 
 function chatEventEquals(a: ChatEvent, b: ChatEvent): boolean {
@@ -294,4 +488,48 @@ export function buildVisualSrcDoc(html: string): string {
     return `${html.slice(0, insertAt)}${VISUAL_CSP_META}${html.slice(insertAt)}`;
   }
   return `<!doctype html><html><head><meta charset="utf-8">${VISUAL_CSP_META}</head><body>${html}</body></html>`;
+}
+
+export function isChatConnecting(
+  state: SessionState | undefined,
+  items: readonly ChatItem[],
+): boolean {
+  return state?.state === "starting" || (state?.state === "running" && items.length === 0);
+}
+
+export type QueuedChatAction =
+  | { action: "none" }
+  | { action: "wait" }
+  | { action: "send"; text: string }
+  | { action: "fail"; reason: "exited"; code: number | null }
+  | { action: "fail"; reason: "error"; message: string };
+
+export function resolveQueuedChatAction(input: {
+  state: SessionState | undefined;
+  queuedPrompt: string | null;
+  items: readonly ChatItem[];
+}): QueuedChatAction {
+  const { state, queuedPrompt, items } = input;
+  if (queuedPrompt === null) return { action: "none" };
+  const errItem = items.find(
+    (item): item is Extract<ChatItem, { kind: "error" }> => item.kind === "error",
+  );
+  if (errItem) {
+    return { action: "fail", reason: "error", message: errItem.message };
+  }
+  if (state?.state === "exited") {
+    return { action: "fail", reason: "exited", code: state.code };
+  }
+  if (state?.state === "idle") {
+    return { action: "send", text: queuedPrompt };
+  }
+  return { action: "wait" };
+}
+
+export function mergeCreatedSessions(
+  prev: readonly SessionInfo[],
+  refreshed: readonly SessionInfo[],
+): SessionInfo[] {
+  const byId = new Map(prev.map((s) => [s.id, s]));
+  return refreshed.map((r) => byId.get(r.id) ?? r);
 }

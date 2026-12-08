@@ -1,4 +1,5 @@
 export type SplitDir = "row" | "col";
+export type DockSide = "left" | "right" | "top" | "bottom";
 
 export type LayoutNode =
   | { kind: "pane"; sessionId: string }
@@ -70,7 +71,8 @@ function splitNode(
   node: LayoutNode,
   targetSessionId: string,
   dir: SplitDir,
-  newSessionId: string,
+  newNode: LayoutNode,
+  before = false,
 ): { node: LayoutNode; inserted: boolean } {
   if (node.kind === "pane") {
     if (node.sessionId === targetSessionId) {
@@ -78,7 +80,7 @@ function splitNode(
         node: {
           kind: "split",
           dir,
-          children: [node, { kind: "pane", sessionId: newSessionId }],
+          children: before ? [newNode, node] : [node, newNode],
           sizes: [50, 50],
         },
         inserted: true,
@@ -90,7 +92,7 @@ function splitNode(
   let inserted = false;
   const children = node.children.map((child) => {
     if (inserted) return child;
-    const res = splitNode(child, targetSessionId, dir, newSessionId);
+    const res = splitNode(child, targetSessionId, dir, newNode, before);
     if (res.inserted) inserted = true;
     return res.node;
   });
@@ -112,7 +114,10 @@ export function splitPane(
 
   const tabs = layout.tabs.map((tab) => {
     if (didInsert) return tab;
-    const res = splitNode(tab.root, targetSessionId, dir, newSessionId);
+    const res = splitNode(tab.root, targetSessionId, dir, {
+      kind: "pane",
+      sessionId: newSessionId,
+    });
     if (res.inserted) {
       didInsert = true;
       targetTabId = tab.id;
@@ -220,6 +225,46 @@ export function closePane(layout: GuiLayout, sessionId: string): GuiLayout {
   }
 
   return { tabs: nextTabs, activeTabId };
+}
+
+export function dockTab(
+  layout: GuiLayout,
+  tabId: string,
+  targetSessionId: string,
+  side: DockSide,
+): GuiLayout {
+  const sourceTab = layout.tabs.find((tab) => tab.id === tabId);
+  const targetTab = layout.tabs.find((tab) =>
+    listTabSessions(tab.root).includes(targetSessionId),
+  );
+  if (!sourceTab || !targetTab || sourceTab.id === targetTab.id) return layout;
+
+  const dir: SplitDir = side === "left" || side === "right" ? "row" : "col";
+  const split = splitNode(
+    targetTab.root,
+    targetSessionId,
+    dir,
+    sourceTab.root,
+    side === "left" || side === "top",
+  );
+  if (!split.inserted) return layout;
+
+  const tabs = layout.tabs
+    .filter((tab) => tab.id !== sourceTab.id)
+    .map((tab) =>
+      tab.id === targetTab.id
+        ? { ...tab, root: split.node, focusedSessionId: sourceTab.focusedSessionId }
+        : tab,
+    );
+  return { tabs, activeTabId: targetTab.id };
+}
+
+export function undockPane(layout: GuiLayout, sessionId: string): GuiLayout {
+  const tab = findTabBySession(layout, sessionId);
+  if (!tab || listTabSessions(tab.root).length <= 1) return layout;
+
+  const withoutPane = closePane(layout, sessionId);
+  return openSessionTab(withoutPane, sessionId);
 }
 
 export function closeTab(layout: GuiLayout, tabId: string): GuiLayout {
@@ -416,4 +461,42 @@ export function restoreLayout(
       : tabs[0].id;
 
   return { tabs, activeTabId };
+}
+
+export interface SidebarLayoutPrefs {
+  sidebarMode?: "state" | "project";
+  sidebarCollapsed?: boolean;
+  sidebarCompact?: boolean;
+}
+
+export function serializeLayoutWithPrefs(
+  layout: GuiLayout,
+  prefs: SidebarLayoutPrefs,
+): string {
+  return JSON.stringify({
+    ...layout,
+    ...(prefs.sidebarMode ? { sidebarMode: prefs.sidebarMode } : {}),
+    ...(typeof prefs.sidebarCollapsed === "boolean"
+      ? { sidebarCollapsed: prefs.sidebarCollapsed }
+      : {}),
+    ...(typeof prefs.sidebarCompact === "boolean"
+      ? { sidebarCompact: prefs.sidebarCompact }
+      : {}),
+  });
+}
+
+export function restoreSidebarLayoutPrefs(saved: unknown): SidebarLayoutPrefs {
+  if (!saved || typeof saved !== "object") return {};
+  const obj = saved as Record<string, unknown>;
+  const prefs: SidebarLayoutPrefs = {};
+  if (obj.sidebarMode === "state" || obj.sidebarMode === "project") {
+    prefs.sidebarMode = obj.sidebarMode;
+  }
+  if (typeof obj.sidebarCollapsed === "boolean") {
+    prefs.sidebarCollapsed = obj.sidebarCollapsed;
+  }
+  if (typeof obj.sidebarCompact === "boolean") {
+    prefs.sidebarCompact = obj.sidebarCompact;
+  }
+  return prefs;
 }

@@ -1,13 +1,41 @@
 import { describe, expect, it } from "vitest";
-import type { ChatEvent } from "../api/pas";
+import type { ChatEvent, SessionInfo } from "../api/pas";
 import {
   buildVisualSrcDoc,
   createInitialChatState,
+  diffTotals,
+  groupTurns,
   hydrateChatHistory,
+  isChatConnecting,
+  matchToolDiffStats,
+  mergeCreatedSessions,
   reduceChatEvent,
+  resolveQueuedChatAction,
+  resolveSessionBranch,
+  formatTurnDuration,
+  summarizeTurnActivity,
+  splitActivityCommand,
 } from "./chat";
 
 describe("state/chat", () => {
+  it("resume las lecturas, búsquedas y ediciones del turno", () => {
+    const tools = [
+      { title: "Leyó lib/uno.dart" },
+      { title: "Leyó lib/dos.dart" },
+      { title: "Buscó categoría" },
+      { title: "Editó lib/resumen.dart" },
+    ] as never;
+
+    expect(summarizeTurnActivity(tools, [
+      { path: "lib/resumen.dart" },
+    ] as never)).toBe("Leyó 2 archivos · buscó 1 vez");
+  });
+
+  it("formatea la duración terminada del turno", () => {
+    expect(formatTurnDuration(0, 72_000)).toBe("1 min 12 s");
+    expect(formatTurnDuration(0, 8_000)).toBe("8 s");
+  });
+
   it("une chunks de agente consecutivos en un solo mensaje hasta agent_message_end", () => {
     let state = createInitialChatState();
     state = reduceChatEvent(state, { type: "user_message", text: "Hola" });
@@ -160,5 +188,277 @@ describe("state/chat", () => {
     const fragment = buildVisualSrcDoc("<div>Sin head</div>");
     expect(fragment).toContain("default-src 'none'");
     expect(fragment).toContain("<div>Sin head</div>");
+  });
+
+  it("avanza seq sin agregar ítems al recibir un evento plan", () => {
+    const initial = createInitialChatState();
+    const next = reduceChatEvent(initial, {
+      type: "plan",
+      entries: [{ content: "Paso 1", status: "in_progress" }],
+    });
+    expect(next.seq).toBe(1);
+    expect(next.items.some((i) => i.kind === "plan")).toBe(true);
+  });
+
+  it("groupTurns corta turnos en cada mensaje de usuario", () => {
+    let state = createInitialChatState();
+    state = reduceChatEvent(state, { type: "user_message", text: "Turno 1" });
+    state = reduceChatEvent(state, { type: "agent_chunk", text: "Respuesta 1" });
+    state = reduceChatEvent(state, { type: "agent_message_end" });
+    state = reduceChatEvent(state, { type: "user_message", text: "Turno 2" });
+    state = reduceChatEvent(state, {
+      type: "tool_call",
+      id: "tc-1",
+      title: "Leyó app.ts",
+      status: "completed",
+    });
+
+    const turns = groupTurns(state.items);
+    expect(turns).toHaveLength(2);
+    expect(turns[0].index).toBe(1);
+    expect(turns[0].user?.text).toBe("Turno 1");
+    expect(turns[0].text).toHaveLength(1);
+    expect(turns[1].index).toBe(2);
+    expect(turns[1].user?.text).toBe("Turno 2");
+    expect(turns[1].tools).toHaveLength(1);
+  });
+
+  it("conserva el orden cronológico de los items dentro del turno", () => {
+    let state = createInitialChatState();
+    state = reduceChatEvent(state, { type: "user_message", text: "Ordená" });
+    state = reduceChatEvent(state, { type: "agent_chunk", text: "Primero" });
+    state = reduceChatEvent(state, {
+      type: "tool_call",
+      id: "read-1",
+      title: "Leyó lib/a.dart",
+      status: "completed",
+    });
+    state = reduceChatEvent(state, { type: "agent_message_end" });
+    state = reduceChatEvent(state, {
+      type: "diff",
+      path: "lib/a.dart",
+      unified: "@@\n-old\n+new\n",
+    });
+
+    expect(groupTurns(state.items)[0].items.map((item) => item.kind)).toEqual([
+      "agent",
+      "tool",
+      "diff",
+    ]);
+  });
+
+  it("el último plan del turno reemplaza a los anteriores", () => {
+    let state = createInitialChatState();
+    state = reduceChatEvent(state, { type: "user_message", text: "Hacé algo" });
+    state = reduceChatEvent(state, {
+      type: "plan",
+      entries: [
+        { content: "Paso A", status: "in_progress" },
+        { content: "Paso B", status: "pending" },
+      ],
+    });
+    state = reduceChatEvent(state, {
+      type: "plan",
+      entries: [
+        { content: "Paso A", status: "completed" },
+        { content: "Paso B", status: "in_progress" },
+      ],
+    });
+
+    const turns = groupTurns(state.items);
+    expect(turns).toHaveLength(1);
+    expect(turns[0].plan).toEqual([
+      { content: "Paso A", status: "completed" },
+      { content: "Paso B", status: "in_progress" },
+    ]);
+  });
+
+  it("diffTotals cuenta archivos únicos y suma +/−", () => {
+    let state = createInitialChatState();
+    state = reduceChatEvent(state, {
+      type: "diff",
+      path: "src/a.ts",
+      unified: "@@ -1,1 +1,2 @@\n-old\n+new1\n+new2\n",
+    });
+    state = reduceChatEvent(state, {
+      type: "diff",
+      path: "src/a.ts",
+      unified: "@@ -1,1 +1,2 @@\n+new3\n",
+    });
+    state = reduceChatEvent(state, {
+      type: "diff",
+      path: "src/b.ts",
+      unified: "@@ -1,2 +1,1 @@\n-del1\n-del2\n",
+    });
+
+    const turns = groupTurns(state.items);
+    expect(diffTotals(turns[0].diffs)).toEqual({
+      files: 2,
+      added: 3,
+      removed: 3,
+    });
+  });
+
+  it("turno sin plan sale con plan indefinido", () => {
+    let state = createInitialChatState();
+    state = reduceChatEvent(state, { type: "user_message", text: "Sin plan" });
+    state = reduceChatEvent(state, {
+      type: "tool_call",
+      id: "tc-1",
+      title: "Corrió test",
+      status: "completed",
+    });
+
+    const turns = groupTurns(state.items);
+    expect(turns).toHaveLength(1);
+    expect(turns[0].plan).toBeUndefined();
+  });
+
+  it("resolveSessionBranch usa worktree.branch o session.branch", () => {
+    const base: SessionInfo = {
+      id: "s1",
+      title: "test",
+      cwd: "/tmp/repo",
+      command: ["claude"],
+      state: { state: "idle" },
+      created_at: 1,
+      project_id: null,
+      account_id: null,
+      mode: "chat",
+    };
+    expect(resolveSessionBranch(undefined)).toBeNull();
+    expect(resolveSessionBranch(base)).toBeNull();
+    expect(resolveSessionBranch({ ...base, branch: "main" })).toBe("main");
+    expect(
+      resolveSessionBranch({
+        ...base,
+        branch: "main",
+        worktree: {
+          id: "w1",
+          project_id: "p1",
+          branch: "wt-feat",
+          base: "main",
+          path: "/tmp/wt",
+          session_id: "s1",
+          state: "active",
+          created_at: 1,
+        },
+      }),
+    ).toBe("wt-feat");
+  });
+
+  it("splitActivityCommand separa el comando de pasos Corrió/Ejecutó", () => {
+    expect(splitActivityCommand("Corrió npm test")).toEqual({
+      prefix: "Corrió ",
+      command: "npm test",
+      suffix: "",
+    });
+    expect(splitActivityCommand("Corrió cargo test · 0 errores · 18 s")).toEqual({
+      prefix: "Corrió ",
+      command: "cargo test",
+      suffix: " · 0 errores · 18 s",
+    });
+    expect(splitActivityCommand("Ejecutó git status")).toEqual({
+      prefix: "Ejecutó ",
+      command: "git status",
+      suffix: "",
+    });
+    expect(splitActivityCommand("Leyó crates/pasd/src/rpc.rs")).toBeNull();
+  });
+
+  it("isChatConnecting es true solo durante el handshake inicial (running sin ítems)", () => {
+    expect(isChatConnecting({ state: "running" }, [])).toBe(true);
+    expect(isChatConnecting({ state: "idle" }, [])).toBe(false);
+    expect(isChatConnecting({ state: "exited", code: 1 }, [])).toBe(false);
+    expect(
+      isChatConnecting({ state: "running" }, [
+        { kind: "user", key: "u-1", text: "Hola" },
+      ]),
+    ).toBe(false);
+    expect(isChatConnecting(undefined, [])).toBe(false);
+  });
+
+  it("resolveQueuedChatAction espera en running, envía en idle y falla en exited o error", () => {
+    expect(
+      resolveQueuedChatAction({
+        state: { state: "running" },
+        queuedPrompt: null,
+        items: [],
+      }),
+    ).toEqual({ action: "none" });
+
+    expect(
+      resolveQueuedChatAction({
+        state: { state: "running" },
+        queuedPrompt: "Corré los tests",
+        items: [],
+      }),
+    ).toEqual({ action: "wait" });
+
+    expect(
+      resolveQueuedChatAction({
+        state: { state: "idle" },
+        queuedPrompt: "Corré los tests",
+        items: [],
+      }),
+    ).toEqual({ action: "send", text: "Corré los tests" });
+
+    expect(
+      resolveQueuedChatAction({
+        state: { state: "exited", code: 1 },
+        queuedPrompt: "Corré los tests",
+        items: [],
+      }),
+    ).toEqual({ action: "fail", reason: "exited", code: 1 });
+
+    expect(
+      resolveQueuedChatAction({
+        state: { state: "running" },
+        queuedPrompt: "Corré los tests",
+        items: [{ kind: "error", key: "e-1", message: "falló auth" }],
+      }),
+    ).toEqual({ action: "fail", reason: "error", message: "falló auth" });
+  });
+
+  it("mergeCreatedSessions no pisa el estado idle recibido por onState con un listSessions viejo en running", () => {
+    const base = {
+      id: "s1",
+      title: "Chat",
+      cwd: "/tmp/repo",
+      command: ["claude"],
+      created_at: 100,
+      project_id: null,
+      account_id: null,
+      mode: "chat" as const,
+    };
+    const prev = [{ ...base, state: { state: "idle" as const } }];
+    const staleRefreshed = [{ ...base, state: { state: "running" as const } }];
+    const merged = mergeCreatedSessions(prev, staleRefreshed);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].state).toEqual({ state: "idle" });
+  });
+
+  it("matchToolDiffStats muestra conteo solo en ediciones, nunca en lecturas ni comandos", () => {
+    const diffs = [
+      {
+        kind: "diff" as const,
+        key: "d-1",
+        path: "lib/gastos/form.dart",
+        unified: "-a\n-b\n+c\n+d\n+e\n",
+        additions: 3,
+        deletions: 2,
+      },
+    ];
+    expect(matchToolDiffStats("Leyó lib/gastos/form.dart", diffs)).toBeNull();
+    expect(matchToolDiffStats("Read lib/gastos/form.dart", diffs)).toBeNull();
+    expect(matchToolDiffStats("Corrió flutter test lib/gastos/form.dart", diffs)).toBeNull();
+    expect(matchToolDiffStats("Editó lib/gastos/form.dart", diffs)).toEqual({
+      additions: 3,
+      deletions: 2,
+    });
+    expect(matchToolDiffStats("Escribió lib/gastos/form.dart", diffs)).toEqual({
+      additions: 3,
+      deletions: 2,
+    });
   });
 });

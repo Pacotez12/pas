@@ -1,5 +1,6 @@
 import type { AccountInfo, AgentKind, Quota } from "../api/pas";
 import type { AgentPreset } from "./sessionCommand";
+import { formatResetTime } from "./sidebar";
 
 export type QuotaLevel = "normal" | "warn" | "high";
 
@@ -56,6 +57,21 @@ export function formatQuotaInline(
   return formatted.windows.map((w) => w.text).join(" · ");
 }
 
+export function formatAccountChoiceQuota(
+  quota: Quota | null | undefined,
+  noDataLabel: string,
+): string {
+  if (!quota) return noDataLabel;
+  const parts: string[] = [];
+  if (quota.five_h) {
+    parts.push(`5 h ${Math.round(quota.five_h.used_percent)} %`);
+  }
+  if (quota.week) {
+    parts.push(`7 d ${Math.round(quota.week.used_percent)} %`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : noDataLabel;
+}
+
 const AGENT_SHORT_LABEL: Record<AgentKind, string> = {
   claude: "Claude",
   codex: "Codex",
@@ -86,7 +102,7 @@ export interface HooksTargetInfo {
   wrapsStatusline: boolean;
 }
 
-function formatUtcYyyymmdd(date: Date): string {
+export function formatUtcYyyymmdd(date: Date): string {
   const y = String(date.getUTCFullYear()).padStart(4, "0");
   const m = String(date.getUTCMonth() + 1).padStart(2, "0");
   const d = String(date.getUTCDate()).padStart(2, "0");
@@ -120,4 +136,69 @@ export function hooksTargetInfo(
     backupName: `hooks.json.bak-pas-${yyyymmdd}`,
     wrapsStatusline: true,
   };
+}
+
+export function missingHooksAccounts(accounts: readonly AccountInfo[]): AccountInfo[] {
+  return accounts.filter((a) => !a.hooks_installed);
+}
+
+export function accountsSummaryText(accountCount: number, agentCount: number): string {
+  const accWord = accountCount === 1 ? "cuenta" : "cuentas";
+  const agWord = agentCount === 1 ? "agente" : "agentes";
+  return `${accountCount} ${accWord} · ${agentCount} ${agWord}`;
+}
+
+export function countAccountsAndAgents(accounts: readonly AccountInfo[]): {
+  accountCount: number;
+  agentCount: number;
+} {
+  const agents = new Set<AgentKind>();
+  for (const acc of accounts) {
+    agents.add(acc.agent);
+  }
+  return { accountCount: accounts.length, agentCount: agents.size };
+}
+
+export function accountCardQuotaText(
+  agent: AgentKind,
+  quota: Quota | null | undefined,
+  nowMs = Date.now(),
+): string {
+  const win = quota?.five_h ?? quota?.week ?? null;
+  if (!win) {
+    return agent === "agy"
+      ? "uso: abrí agy y escribí /usage"
+      : "sin datos de cuota todavía";
+  }
+  const label = quota?.five_h ? "5 h" : "7 d";
+  const pct = Math.max(0, Math.min(100, Math.round(win.used_percent)));
+  if (win.resets_at > 0) {
+    return `${label}: ${pct} % · ${formatResetTime(win.resets_at, nowMs)}`;
+  }
+  if (quota?.five_h && quota.week) {
+    const weekPct = Math.max(0, Math.min(100, Math.round(quota.week.used_percent)));
+    return `5 h: ${pct} % · 7 d: ${weekPct} %`;
+  }
+  return `${label}: ${pct} %`;
+}
+
+export function accountTokenEmailNote(agent: AgentKind): string | null {
+  if (agent === "codex") {
+    return "Codex guarda el correo solo dentro de sus tokens y pas no los lee. Si querés verlo acá, escribilo una vez.";
+  }
+  if (agent === "agy") {
+    return "agy guarda el correo solo dentro de los tokens y pas no los lee. Si querés verlo acá, escribilo una vez.";
+  }
+  return null;
+}
+
+export const QUOTA_STALE_SECS = 15 * 60;
+
+export function isQuotaStale(updatedAtSec: number, nowSec: number): boolean {
+  return nowSec - updatedAtSec > QUOTA_STALE_SECS;
+}
+
+export function quotaAgeTooltip(updatedAtSec: number, nowSec: number): string {
+  const mins = Math.max(1, Math.floor((nowSec - updatedAtSec) / 60));
+  return `Último dato hace ${mins} min`;
 }

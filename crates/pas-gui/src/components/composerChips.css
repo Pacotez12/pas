@@ -1,0 +1,202 @@
+.pas-chat-chip.is-interactive {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  transition: transform 140ms var(--ease-out), background-color 120ms ease, color 120ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pas-chat-chip.is-interactive:hover:not(:disabled) {
+    background: var(--surf2);
+    color: var(--tx);
+  }
+}
+
+.pas-chat-chip.is-interactive:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.pas-chat-chip.is-interactive.is-open {
+  background: var(--surf2);
+  color: var(--tx);
+}
+
+.pas-chat-chip.is-interactive:disabled {
+  opacity: 0.55;
+  cursor: default;
+  transform: none;
+}
+
+.pas-chat-chip-caret {
+  color: var(--faint);
+  margin-left: 2px;
+  flex: none;
+}
+
+.pas-chat-chip.is-perm.is-tone-ask {
+  color: var(--mu);
+}
+
+.pas-chat-chip.is-perm.is-tone-edit {
+  color: var(--acc2);
+}
+
+:root[data-theme="claro"] .pas-chat-chip.is-perm.is-tone-edit {
+  color: var(--acc);
+}
+
+.pas-chat-chip.is-perm.is-tone-plan {
+  color: var(--warn, var(--term-ansi-3));
+}
+
+.pas-chat-chip.is-perm.is-tone-all {
+  color: var(--need);
+}
+
+.pas-chat-chip.is-perm.is-tone-other {
+  color: var(--tx);
+}
+
+.pas-composer-menu {
+  padding: 6px;
+  border-radius: 10px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+  z-index: 80;
+  transform-origin: bottom left;
+  transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out);
+}
+
+@starting-style {
+  .pas-composer-menu {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+}
+
+.pas-composer-menu-head {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--faint);
+  padding: 6px 10px 4px;
+  letter-spacing: 0.02em;
+}
+
+.pas-composer-menu-opt {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  color: var(--tx);
+  text-align: left;
+  transition: background-color 100ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pas-composer-menu-opt:hover:not(:disabled):not(.is-selected) {
+    background: var(--panel-hover);
+  }
+}
+
+.pas-composer-menu-opt.is-selected {
+  background: var(--acc);
+  color: var(--acc-ink);
+}
+
+.pas-composer-menu-ic {
+  width: 18px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--mu);
+  padding-top: 1px;
+}
+
+.pas-composer-menu-opt.is-danger-ic .pas-composer-menu-ic {
+  color: var(--need);
+}
+
+.pas-composer-menu-opt.is-selected .pas-composer-menu-ic {
+  color: var(--acc-ink);
+}
+
+.pas-composer-menu-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pas-composer-menu-text b {
+  font-weight: 500;
+  display: block;
+}
+
+.pas-composer-menu-text small {
+  color: var(--mu);
+  font-size: 11.5px;
+  display: block;
+  line-height: 1.35;
+}
+
+.pas-composer-menu-opt.is-selected .pas-composer-menu-text small {
+  color: color-mix(in srgb, var(--acc-ink) 80%, transparent);
+}
+
+.pas-composer-menu-ck {
+  margin-left: auto;
+  align-self: center;
+  flex: none;
+}
+
+.pas-composer-menu-kbd {
+  margin-left: auto;
+  align-self: center;
+  flex: none;
+  font: 11px var(--font-mono);
+  color: var(--faint);
+  background: var(--surf3);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+.pas-composer-menu-opt.is-selected .pas-composer-menu-kbd {
+  background: color-mix(in srgb, var(--acc-ink) 18%, transparent);
+  color: var(--acc-ink);
+}
+
+.pas-composer-menu-acct {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  color: var(--mu);
+  font-size: 12px;
+}
+
+.pas-composer-menu-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--acc);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pas-chat-chip.is-interactive,
+  .pas-composer-menu {
+    transition: none;
+  }
+  .pas-chat-chip.is-interactive:active:not(:disabled),
+  .pas-composer-menu {
+    transform: none;
+  }
+}
+
+html.pas-reduced-motion .pas-chat-chip.is-interactive,
+html.pas-reduced-motion .pas-composer-menu {
+  transition: none;
+  transform: none;
+}

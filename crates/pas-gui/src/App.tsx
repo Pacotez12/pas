@@ -1,17 +1,22 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { openUrl as openExternalUrl } from "@tauri-apps/plugin-opener";
-import { AlertCircle, Plus, Search, Settings, X } from "lucide-react";
+import { Plus, WarningCircle, X } from "@phosphor-icons/react";
 import pasMarkUrl from "./assets/pas-mark-sin-broche.svg";
 import {
   api,
   type AccountInfo,
   type AgentKind,
+  type AppearanceSettings,
   type ConnectionStatus,
   type GroupInfo,
   type OpenTarget,
+  type PermissionChoice,
   type ProjectInfo,
+  type QuickInfo,
   type Quota,
+  type RecurringTask,
   type SessionInfo,
+  type TerminalCfg,
   type WorktreeInfo,
   type WorktreeListItem,
   type WorktreeStatus,
@@ -22,8 +27,20 @@ import {
   NewSessionDialog,
   type NewSessionFormResult,
 } from "./components/NewSessionDialog";
+import { Overview } from "./components/Overview";
+import { PortsSettings } from "./components/PortsSettings";
+import { ProjectSetupView } from "./components/ProjectSetupView";
 import { AddProjectDialog, TextPromptDialog } from "./components/ProjectDialogs";
 import { Sidebar } from "./components/Sidebar";
+import { SshHostSettings } from "./components/SshHostSettings";
+import { SshPromptDialog } from "./components/SshPromptDialog";
+import { StatusBar } from "./components/StatusBar";
+import { SettingsView } from "./components/SettingsView";
+import { UsageView } from "./components/usage/UsageView";
+import { RecurringView } from "./components/recurring/RecurringView";
+import { TrustDialog } from "./components/TrustDialog";
+import { ExtView } from "./components/ExtView";
+import { QuickTerminal } from "./components/QuickTerminal";
 import { SplitLayout } from "./components/SplitLayout";
 import { Tabs } from "./components/Tabs";
 import {
@@ -32,51 +49,192 @@ import {
   WorktreesDialog,
 } from "./components/WorktreeDialogs";
 import { es } from "./i18n/es";
-import { formatQuotaWindows, quotaPillLabel } from "./state/accounts";
+import {
+  mergeCreatedSessions,
+  reduceChatEvent,
+  type ChatItem,
+  type ChatTimelineState,
+} from "./state/chat";
 import {
   closeDialog,
   initialDialogState,
   openDialog,
 } from "./state/dialog";
+import { greetingFor, welcomeSubtitle } from "./state/greeting";
+import type { PlacePortsSnapshot } from "./state/ports";
+import {
+  defaultBindingsMap,
+  formatBindingText,
+  loadKeybindings,
+  matchesBinding,
+  serializeKeybindingsDiff,
+  type KeyBinding,
+} from "./state/keybindings";
 import {
   closePane,
   closeTab,
   cycleTab,
+  dockTab,
   focusSession,
   openSessionTab,
   replacePaneSession,
   resizeSplit,
   restoreLayout,
+  restoreSidebarLayoutPrefs,
+  serializeLayoutWithPrefs,
   splitPane,
+  undockPane,
+  type DockSide,
   type GuiLayout,
   type SplitDir,
 } from "./state/layout";
+import {
+  loadSeen,
+  markAllSeen,
+  markSeen,
+  OVERVIEW_SEEN_KEY,
+} from "./state/overview";
+import {
+  applySessionStateEvent,
+  extractLastChatActivity,
+  groupByState,
+  loadMutedSessionIds,
+  loadSidebarCollapsed,
+  loadSidebarCompact,
+  loadSidebarViewMode,
+  nextWaitingSessionId,
+  saveMutedSessionIds,
+  saveSidebarCollapsed,
+  saveSidebarCompact,
+  saveSidebarViewMode,
+  toggleMutedSessionId,
+  type SidebarViewMode,
+} from "./state/sidebar";
+import { shortcutTogglesQuickTerminal } from "./state/quickTerminal";
+import { setScheduledMorning } from "./state/scheduled";
+import {
+  DEFAULT_APPEARANCE,
+  applyAppearance,
+  subscribeSystemColorScheme,
+} from "./state/appearance";
 import { buildReopenCommand } from "./state/sessionCommand";
+import { sshErrorMessage, type SshHostView, type SshPromptEvent } from "./state/ssh";
 import { isConfirmLossError, worktreeHasLoss } from "./state/worktree";
 
 type TextPromptState =
   | { kind: "rename-project"; project: ProjectInfo }
   | { kind: "rename-group"; group: GroupInfo }
+  | { kind: "rename-session"; session: SessionInfo }
   | { kind: "new-group-and-move"; project: ProjectInfo };
+
+async function sessionIsGone(sessionId: string): Promise<boolean> {
+  try {
+    return !(await api.listSessions()).some((session) => session.id === sessionId);
+  } catch {
+    return false;
+  }
+}
 
 export function App() {
   const [groups, setGroups] = useState<GroupInfo[]>([]);
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
+  const [terminalOriginChatIds, setTerminalOriginChatIds] = useState<Set<string>>(() => new Set());
   const [accounts, setAccounts] = useState<AccountInfo[]>([]);
   const [quotasByAccountId, setQuotasByAccountId] = useState<Map<string, Quota | null>>(
     () => new Map(),
   );
   const [accountsViewOpen, setAccountsViewOpen] = useState(false);
+  const [settingsViewOpen, setSettingsViewOpen] = useState(false);
+  const [usageViewOpen, setUsageViewOpen] = useState(false);
+  const [recurringViewOpen, setRecurringViewOpen] = useState(false);
+  const [recurringTasks, setRecurringTasks] = useState<RecurringTask[]>([]);
+  const [extensionsViewOpen, setExtensionsViewOpen] = useState(false);
+  const [terminalSettings, setTerminalSettings] = useState<TerminalCfg | undefined>(undefined);
+  const [appearanceSettings, setAppearanceSettings] = useState<AppearanceSettings>(DEFAULT_APPEARANCE);
+  const [keybindings, setKeybindings] = useState<Record<string, KeyBinding | null>>(() =>
+    defaultBindingsMap(),
+  );
+  const [keybindingsWarning, setKeybindingsWarning] = useState<string | null>(null);
   const [defaultAgyDir, setDefaultAgyDir] = useState("~/.gemini");
   const [layout, setLayout] = useState<GuiLayout>({ tabs: [], activeTabId: null });
+  const [dockPreview, setDockPreview] = useState<{ sessionId: string; side: DockSide } | null>(null);
   const [layoutLoaded, setLayoutLoaded] = useState(false);
+  const [sidebarViewMode, setSidebarViewMode] = useState<SidebarViewMode>(() =>
+    loadSidebarViewMode(),
+  );
+  const [sidebarCompact, setSidebarCompact] = useState<boolean>(() =>
+    loadSidebarCompact(),
+  );
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
+    loadSidebarCollapsed(),
+  );
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+  const layoutLoadedRef = useRef(layoutLoaded);
+  layoutLoadedRef.current = layoutLoaded;
+  const sidebarViewModeRef = useRef(sidebarViewMode);
+  sidebarViewModeRef.current = sidebarViewMode;
+  const sidebarCompactRef = useRef(sidebarCompact);
+  sidebarCompactRef.current = sidebarCompact;
+  const sidebarCollapsedRef = useRef(sidebarCollapsed);
+  sidebarCollapsedRef.current = sidebarCollapsed;
+  const sidebarCompactTouchedRef = useRef(false);
+  const sidebarCollapsedTouchedRef = useRef(false);
+  const paneDragRef = useRef<{ sessionId: string; x: number; y: number; moved: boolean } | null>(null);
+
+  useEffect(() => {
+    const onPointerDown = (event: globalThis.PointerEvent) => {
+      const target = event.target instanceof Element
+        ? event.target.closest<HTMLElement>(".pas-pane-header")
+        : null;
+      const sessionId = target?.closest<HTMLElement>(".pas-pane")?.dataset.sessionId;
+      if (event.button === 0 && target && sessionId) {
+        paneDragRef.current = { sessionId, x: event.clientX, y: event.clientY, moved: false };
+      }
+    };
+    const onPointerMove = (event: globalThis.PointerEvent) => {
+      const drag = paneDragRef.current;
+      if (!drag) return;
+      drag.moved = drag.moved || Math.hypot(event.clientX - drag.x, event.clientY - drag.y) >= 6;
+    };
+    const onPointerUp = (event: globalThis.PointerEvent) => {
+      const drag = paneDragRef.current;
+      paneDragRef.current = null;
+      if (!drag?.moved) return;
+      const overTabs = event.target instanceof Element && event.target.closest(".pas-tabs");
+      if (overTabs) setLayout((prev) => undockPane(prev, drag.sessionId));
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("pointermove", onPointerMove);
+    document.addEventListener("pointerup", onPointerUp);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("pointermove", onPointerMove);
+      document.removeEventListener("pointerup", onPointerUp);
+    };
+  }, []);
+  const [mutedSessionIds, setMutedSessionIds] = useState<Set<string>>(() =>
+    loadMutedSessionIds(),
+  );
+  const [lastActivityBySessionId, setLastActivityBySessionId] = useState<
+    Map<string, string>
+  >(() => new Map());
 
   const [connection, setConnection] = useState<ConnectionStatus>("connected");
   const [retryCountdown, setRetryCountdown] = useState<number>(2);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [quickList, setQuickList] = useState<QuickInfo[]>([]);
+  const [quickSessionId, setQuickSessionId] = useState<string | null>(null);
+  const [quickVisible, setQuickVisible] = useState(false);
 
   const [newSessionDialog, setNewSessionDialog] = useState(initialDialogState);
+  const [pendingTrust, setPendingTrust] = useState<{
+    form: NewSessionFormResult;
+    project: string;
+    projectId: string;
+    agent: AgentKind;
+  } | null>(null);
   const [newSessionSplit, setNewSessionSplit] = useState<{
     enabled: boolean;
     dir: SplitDir;
@@ -85,6 +243,24 @@ export function App() {
   const [addProjectOpen, setAddProjectOpen] = useState(false);
   const [addProjectFromNewSession, setAddProjectFromNewSession] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [pendingFind, setPendingFind] = useState<{
+    sessionId: string;
+    query: string;
+    itemId: number;
+    seq: number;
+  } | null>(null);
+  const [overviewOpen, setOverviewOpenRaw] = useState(false);
+  // Toda navegación (Todos, sesiones, Cuentas, Ajustes) pasa por acá: también cierra Skills y MCP.
+  const setOverviewOpen = useCallback((v: SetStateAction<boolean>) => {
+    setExtensionsViewOpen(false);
+    setOverviewOpenRaw(v);
+  }, []);
+  const [seenAt, setSeenAt] = useState<Record<string, number>>(() => loadSeen());
+  const chatTimelinesRef = useRef<Map<string, ChatTimelineState>>(new Map());
+  const hydratedChatIdsRef = useRef<Set<string>>(new Set());
+  const [chatBySession, setChatBySession] = useState<Map<string, ChatItem[]>>(
+    () => new Map(),
+  );
   const [pendingNewSessionProjectId, setPendingNewSessionProjectId] = useState<string | null>(
     null,
   );
@@ -95,6 +271,13 @@ export function App() {
   const [worktreesDialogProjectId, setWorktreesDialogProjectId] = useState<
     string | null
   >(null);
+  const [portsSettingsProjectId, setPortsSettingsProjectId] = useState<
+    string | null
+  >(null);
+  const [setupProject, setSetupProject] = useState<ProjectInfo | null>(null);
+  const [portsByProject, setPortsByProject] = useState<
+    Map<string, PlacePortsSnapshot[]>
+  >(() => new Map());
   const [worktreesLoading, setWorktreesLoading] = useState(false);
   const [worktreeBusyId, setWorktreeBusyId] = useState<string | null>(null);
   const [confirmRemoveTarget, setConfirmRemoveTarget] = useState<{
@@ -105,12 +288,20 @@ export function App() {
   const [confirmRemoveError, setConfirmRemoveError] = useState<string | null>(
     null,
   );
+  const [confirmRemoveQuickItems, setConfirmRemoveQuickItems] = useState<QuickInfo[]>([]);
   const [mergeErrorTarget, setMergeErrorTarget] = useState<{
     worktree: WorktreeInfo;
     message: string;
   } | null>(null);
   const [newSessionExistingWorktree, setNewSessionExistingWorktree] =
     useState<WorktreeInfo | null>(null);
+  const [sshHosts, setSshHosts] = useState<SshHostView[]>([]);
+  const [sshPrompts, setSshPrompts] = useState<SshPromptEvent[]>([]);
+  const [sshSettingsState, setSshSettingsState] = useState<{
+    open: boolean;
+    mode: "edit" | "add";
+    hostId: string | null;
+  }>({ open: false, mode: "edit", hostId: null });
   const [extraFocusTick, setExtraFocusTick] = useState(0);
   const focusTick = newSessionDialog.focusTick + extraFocusTick;
   const reopeningIdsRef = useRef<Set<string>>(new Set());
@@ -119,10 +310,29 @@ export function App() {
     () => new Map(sessions.map((s) => [s.id, s])),
     [sessions],
   );
+  const projectsById = useMemo(
+    () => new Map(projects.map((p) => [p.id, p])),
+    [projects],
+  );
   const accountsById = useMemo(
     () => new Map(accounts.map((a) => [a.id, a])),
     [accounts],
   );
+  const sshHostsById = useMemo(
+    () => new Map(sshHosts.map((h) => [h.id, h])),
+    [sshHosts],
+  );
+  const sshHostBySessionId = useMemo(() => {
+    const map = new Map<string, SshHostView>();
+    for (const host of sshHosts) {
+      for (const sid of host.terminal_session_ids) {
+        map.set(sid, host);
+      }
+    }
+    return map;
+  }, [sshHosts]);
+  const accountsByIdRef = useRef(accountsById);
+  accountsByIdRef.current = accountsById;
   const worktreeStatusById = useMemo(() => {
     const map = new Map<string, WorktreeStatus>();
     for (const list of worktreesByProject.values()) {
@@ -139,6 +349,86 @@ export function App() {
         : null,
     [projects, worktreesDialogProjectId],
   );
+  const portsSettingsProject = useMemo(
+    () =>
+      portsSettingsProjectId
+        ? projects.find((p) => p.id === portsSettingsProjectId) ?? null
+        : null,
+    [projects, portsSettingsProjectId],
+  );
+
+  const watchedPortProjectIdsKey = useMemo(() => {
+    const ids = new Set<string>();
+    for (const s of sessions) {
+      if (s.project_id) ids.add(s.project_id);
+    }
+    if (portsSettingsProjectId) ids.add(portsSettingsProjectId);
+    return Array.from(ids).sort().join("\0");
+  }, [sessions, portsSettingsProjectId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | null = null;
+    void api
+      .onPortsChanged((ev) => {
+        if (cancelled) return;
+        setPortsByProject((prev) => {
+          const next = new Map(prev);
+          next.set(ev.project_id, ev.places);
+          return next;
+        });
+      })
+      .then((fn) => {
+        if (cancelled) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!watchedPortProjectIdsKey) return;
+    const projectIds = watchedPortProjectIdsKey.split("\0").filter(Boolean);
+    let cancelled = false;
+    const watcherIds: number[] = [];
+
+    for (const pid of projectIds) {
+      void api
+        .portsGet(pid)
+        .then((res) => {
+          if (cancelled) return;
+          setPortsByProject((prev) => {
+            const next = new Map(prev);
+            next.set(pid, res.places);
+            return next;
+          });
+        })
+        .catch(() => {});
+
+      void api
+        .portsWatch(pid)
+        .then((res) => {
+          if (cancelled) {
+            void api.portsUnwatch(res.watcher_id).catch(() => {});
+          } else {
+            watcherIds.push(res.watcher_id);
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      cancelled = true;
+      for (const wid of watcherIds) {
+        void api.portsUnwatch(wid).catch(() => {});
+      }
+    };
+  }, [watchedPortProjectIdsKey]);
 
   const refreshProjectWorktrees = useCallback(async (projectId: string) => {
     const list = await api.worktreeList(projectId);
@@ -177,9 +467,87 @@ export function App() {
     [layout],
   );
   const activeSessionId = activeTab?.focusedSessionId ?? null;
+  const activeSessionIdRef = useRef<string | null>(activeSessionId);
+  activeSessionIdRef.current = activeSessionId;
+
+  useEffect(() => {
+    const onFocus = () => {
+      void api.guiFocus(true, activeSessionIdRef.current);
+      void api.quotaRefresh();
+    };
+    const onBlur = () => {
+      void api.guiFocus(false, activeSessionIdRef.current);
+    };
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
+    if (typeof document !== "undefined" && document.hasFocus()) {
+      onFocus();
+    }
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof document !== "undefined" && document.hasFocus()) {
+      void api.guiFocus(true, activeSessionId);
+    }
+  }, [activeSessionId]);
   const activeSession = activeSessionId
     ? sessionsById.get(activeSessionId) ?? null
     : null;
+
+  const refreshQuickList = useCallback(async (projectId: string) => {
+    const next = await api.quickList(projectId);
+    setQuickList(next);
+    return next;
+  }, []);
+
+  const openQuickTerminal = useCallback(async (newTerminal = false) => {
+    if (!activeSession?.project_id) return;
+    const worktreeId = activeSession.worktree?.id ?? null;
+    const result = newTerminal
+      ? await api.quickNew(activeSession.project_id, worktreeId)
+      : await api.quickOpen(activeSession.project_id, worktreeId);
+    const next = await refreshQuickList(activeSession.project_id);
+    setQuickSessionId(next.some((item) => item.session_id === result.session_id)
+      ? result.session_id
+      : next[0]?.session_id ?? result.session_id);
+    setQuickVisible(true);
+  }, [activeSession, refreshQuickList]);
+
+  const quickSession = useMemo(() => {
+    if (!quickVisible || !quickSessionId || !activeSession) return null;
+    const item = quickList.find((quick) => quick.session_id === quickSessionId);
+    if (!item) return null;
+    return {
+      ...activeSession,
+      id: item.session_id,
+      title: activeSession.title,
+      mode: "terminal" as const,
+      kind: "quick" as const,
+      place: item.place,
+      cwd: activeSession.worktree?.path ?? activeSession.cwd,
+      command: ["bash"],
+      state: { state: "running" as const },
+    };
+  }, [activeSession, quickList, quickSessionId, quickVisible]);
+
+  useEffect(() => {
+    if (!quickVisible || !activeSession?.project_id) return;
+    let cancelled = false;
+    void refreshQuickList(activeSession.project_id).then((next) => {
+      if (cancelled) return;
+      const worktreeId = activeSession.worktree?.id ?? null;
+      const current = next.find(
+        (item) => item.place.worktree_id === worktreeId,
+      );
+      if (current) setQuickSessionId(current.session_id);
+      else void openQuickTerminal();
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [activeSession?.id, quickVisible, refreshQuickList, openQuickTerminal]);
 
   const refreshAccountsAndQuotas = useCallback(async () => {
     const [nextAccounts, nextQuotas] = await Promise.all([
@@ -205,6 +573,8 @@ export function App() {
       setSessions(nextSessions);
       setAccounts(nextAccounts);
       setQuotasByAccountId(new Map(nextQuotas.map((q) => [q.account_id, q.quota])));
+      void api.recurringList().then(setRecurringTasks).catch(() => {});
+      void api.sshHosts().then(setSshHosts).catch(() => {});
       setConnection("connected");
 
       const aliveIds = nextSessions.map((s) => s.id);
@@ -213,6 +583,19 @@ export function App() {
           const raw = await api.loadLayout();
           const parsed = raw ? JSON.parse(raw) : null;
           setLayout(restoreLayout(parsed, aliveIds));
+          const prefs = restoreSidebarLayoutPrefs(parsed);
+          if (prefs.sidebarMode) {
+            setSidebarViewMode(prefs.sidebarMode);
+            saveSidebarViewMode(prefs.sidebarMode);
+          }
+          if (!sidebarCompactTouchedRef.current && prefs.sidebarCompact !== undefined) {
+            setSidebarCompact(prefs.sidebarCompact);
+            saveSidebarCompact(prefs.sidebarCompact);
+          }
+          if (!sidebarCollapsedTouchedRef.current && prefs.sidebarCollapsed !== undefined) {
+            setSidebarCollapsed(prefs.sidebarCollapsed);
+            saveSidebarCollapsed(prefs.sidebarCollapsed);
+          }
         } catch {
           setLayout({ tabs: [], activeTabId: null });
         } finally {
@@ -251,16 +634,36 @@ export function App() {
       });
       const u2 = await api.onState((ev) => {
         setSessions((prev) =>
-          prev.map((s) => (s.id === ev.id ? { ...s, state: ev.state } : s)),
+          prev.map((s) => (s.id === ev.id ? applySessionStateEvent(s, ev) : s)),
         );
+        // Reconcile the full record as well: hook-driven transitions can
+        // update metadata that is not part of the optimistic event payload.
+        void refreshState(false);
       });
       const u3 = await api.onCreated((ev) => {
-        setSessions((prev) =>
-          prev.some((s) => s.id === ev.info.id) ? prev : [...prev, ev.info],
-        );
+        const addSession = () => {
+          setSessions((prev) =>
+            prev.some((s) => s.id === ev.info.id) ? prev : [...prev, ev.info],
+          );
+        };
+        if (ev.info.account_id && !accountsByIdRef.current.has(ev.info.account_id)) {
+          void api.listAccounts().then((next) => {
+            setAccounts(next);
+            addSession();
+          }).catch(addSession);
+        } else {
+          addSession();
+        }
       });
       const u4 = await api.onRemoved((ev) => {
         setSessions((prev) => prev.filter((s) => s.id !== ev.id));
+        setSshHosts((prev) =>
+          prev.map((h) =>
+            h.terminal_session_ids.includes(ev.id)
+              ? { ...h, terminal_session_ids: h.terminal_session_ids.filter((id) => id !== ev.id) }
+              : h,
+          ),
+        );
         if (!reopeningIdsRef.current.has(ev.id)) {
           setLayout((prev) => closePane(prev, ev.id));
         }
@@ -277,7 +680,58 @@ export function App() {
           return next;
         });
       });
+      const u7 = await api.onChatEvent((ev) => {
+        const prevTimeline =
+          chatTimelinesRef.current.get(ev.id) ?? { seq: 0, items: [] };
+        const nextTimeline = reduceChatEvent(prevTimeline, ev.event);
+        chatTimelinesRef.current.set(ev.id, nextTimeline);
+        setChatBySession((prev) => {
+          const next = new Map(prev);
+          next.set(ev.id, nextTimeline.items);
+          return next;
+        });
 
+        const text = extractLastChatActivity(ev.event);
+        if (!text) return;
+        setLastActivityBySessionId((prev) => {
+          if (prev.get(ev.id) === text) return prev;
+          const next = new Map(prev);
+          next.set(ev.id, text);
+          return next;
+        });
+      });
+
+      const u8 = await api.onFocusSession((sessionId) => {
+        setAccountsViewOpen(false);
+        setOverviewOpen(false);
+        if (sessionId) {
+          setSeenAt((prev) => markSeen(sessionId, Date.now(), prev));
+          setLayout((prev) => openSessionTab(prev, sessionId));
+        }
+        setExtraFocusTick((n) => n + 1);
+      });
+      const u9 = await api.onResync(() => {
+        void refreshState(false);
+      });
+      const u10 = await api.onPrChanged((ev) => setSessions(prev => prev.map(s => s.id === ev.id ? { ...s, pr: ev.pr } : s)));
+      const u11 = await api.onPrQueueWarning((ev) => setErrorBanner(ev.message));
+      const u12 = await api.onRecurringChanged(() => {
+        void api.recurringList().then(setRecurringTasks).catch(() => {});
+      });
+      const u13 = await api.onSshState((ev) => {
+        setSshHosts((prev) =>
+          prev.map((h) => (h.id === ev.id ? { ...h, state: ev.state } : h)),
+        );
+        void api.sshHosts().then(setSshHosts).catch(() => {});
+      });
+      const u14 = await api.onSshTunnels(() => {
+        void api.sshHosts().then(setSshHosts).catch(() => {});
+      });
+      const u15 = await api.onSshPrompt((ev) => {
+        setSshPrompts((prev) =>
+          prev.some((p) => p.request_id === ev.request_id) ? prev : [...prev, ev],
+        );
+      });
       if (cancelled) {
         u1();
         u2();
@@ -285,8 +739,17 @@ export function App() {
         u4();
         u5();
         u6();
+        u7();
+        u8();
+        u9();
+        u10();
+        u11();
+        u12();
+        u13();
+        u14();
+        u15();
       } else {
-        unlisteners = [u1, u2, u3, u4, u5, u6];
+        unlisteners = [u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14, u15];
       }
     })();
 
@@ -311,14 +774,22 @@ export function App() {
       window.clearTimeout(saveTimerRef.current);
     }
     saveTimerRef.current = window.setTimeout(() => {
-      void api.saveLayout(JSON.stringify(layout)).catch(() => {});
+      void api
+        .saveLayout(
+          serializeLayoutWithPrefs(layout, {
+            sidebarMode: sidebarViewMode,
+            sidebarCompact,
+            sidebarCollapsed,
+          }),
+        )
+        .catch(() => {});
     }, 150);
     return () => {
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
       }
     };
-  }, [layout, layoutLoaded]);
+  }, [layout, layoutLoaded, sidebarViewMode, sidebarCompact, sidebarCollapsed]);
 
   const openNewSessionModal = useCallback(
     (
@@ -334,6 +805,16 @@ export function App() {
       setNewSessionDialog((prev) => openDialog(prev));
     },
     [activeSessionId],
+  );
+
+  const handleNewSessionWithProjectId = useCallback(
+    (projectId: string | null) => {
+      if (projectId) {
+        setPendingNewSessionProjectId(projectId);
+      }
+      openNewSessionModal();
+    },
+    [openNewSessionModal],
   );
 
   const closeNewSessionModal = useCallback(() => {
@@ -384,45 +865,268 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    void api.generalGet().then((result) => setScheduledMorning(result.settings.scheduled_morning)).catch(() => {});
+    void api
+      .appearanceGet()
+      .then((result) => {
+        setAppearanceSettings(result.settings);
+        applyAppearance(result.settings);
+      })
+      .catch(() => {});
+    void api
+      .terminalSettings()
+      .then((cfg) => setTerminalSettings(cfg))
+      .catch(() => {});
+    void api
+      .readKeybindings()
+      .then((res) => {
+        const loaded = loadKeybindings(res.json);
+        setKeybindings(loaded.bindings);
+        setKeybindingsWarning(loaded.warning);
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!appearanceSettings.follow_system) return;
+    return subscribeSystemColorScheme((prefersDark) => {
+      applyAppearance(appearanceSettings, { systemPrefersDark: prefersDark });
+    });
+  }, [appearanceSettings]);
+
+  const handleSaveKeybindings = useCallback(
+    async (next: Record<string, KeyBinding | null>) => {
+      setKeybindings(next);
+      setKeybindingsWarning(null);
+      try {
+        await api.writeKeybindings(serializeKeybindingsDiff(next));
+      } catch (err) {
+        setErrorBanner(es.errors.actionFailed("guardar los atajos", String(err)));
+      }
+    },
+    [],
+  );
+
+  const handleRenameSession = useCallback(async (id: string, title: string) => {
+    try {
+      const updated = await api.renameSession(id, title);
+      setSessions((prev) => prev.map((s) => (s.id === id ? updated : s)));
+    } catch (err) {
+      setErrorBanner(es.errors.actionFailed("renombrar la sesión", String(err)));
+    }
+  }, []);
+
+  const handleConvertToChat = useCallback(async (sessionId: string) => {
+    try {
+      const created = await api.sessionToChat(sessionId);
+      setSessions((prev) => [...prev.filter((s) => s.id !== created.id), created]);
+      setLayout((prev) => replacePaneSession(prev, sessionId, created.id));
+      setTerminalOriginChatIds((prev) => new Set(prev).add(created.id));
+    } catch (err) {
+      setErrorBanner(es.errors.actionFailed("pasar la sesión a chat", String(err)));
+    }
+  }, []);
+
+  const handleCloseSession = useCallback(async (sessionId: string) => {
+    try {
+      await api.removeSession(sessionId);
+      setLayout((prev) => closePane(prev, sessionId));
+    } catch (err) {
+      // Doble click o cierre desde otro lado: si ya no existe, quedó cerrada; no es un error.
+      if (await sessionIsGone(sessionId)) {
+        setLayout((prev) => closePane(prev, sessionId));
+        return;
+      }
+      setErrorBanner(
+        es.errors.actionFailed(es.errors.actions.removeSession, String(err)),
+      );
+    }
+  }, []);
+
+  const handleJumpNextWaiting = useCallback(() => {
+    const targetId = nextWaitingSessionId(sessions, activeSessionId);
+    if (!targetId) return;
+    setOverviewOpen(false);
+    setAccountsViewOpen(false);
+    setSettingsViewOpen(false);
+    setExtensionsViewOpen(false);
+    setSeenAt((prev) => markSeen(targetId, Date.now(), prev));
+    setLayout((prev) => openSessionTab(prev, targetId));
+    setExtraFocusTick((n) => n + 1);
+  }, [sessions, activeSessionId]);
+
+  const handleToggleSidebarCollapsed = useCallback(() => {
+    const next = !sidebarCollapsedRef.current;
+    sidebarCollapsedTouchedRef.current = true;
+    sidebarCollapsedRef.current = next;
+    saveSidebarCollapsed(next);
+    setSidebarCollapsed(next);
+    if (layoutLoadedRef.current) {
+      void api
+        .saveLayout(
+          serializeLayoutWithPrefs(layoutRef.current, {
+            sidebarMode: sidebarViewModeRef.current,
+            sidebarCompact: sidebarCompactRef.current,
+            sidebarCollapsed: next,
+          }),
+        )
+        .catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey) {
+      const target = e.target instanceof Element ? e.target : null;
+      const active = document.activeElement instanceof Element ? document.activeElement : null;
+      const inTerminal = !!(target?.closest(".pas-terminal-pane") || active?.closest(".pas-terminal-pane"));
+      if (matchesBinding(e, keybindings["quick-terminal"])) {
+        e.preventDefault();
+        if (quickVisible) setQuickVisible(false);
+        else void openQuickTerminal();
+      } else if (matchesBinding(e, keybindings["new-session"])) {
+        e.preventDefault();
+        openNewSessionModal();
+      } else if (matchesBinding(e, keybindings["next-waiting"])) {
+        e.preventDefault();
+        handleJumpNextWaiting();
+      } else if (matchesBinding(e, keybindings["split-right"])) {
+        e.preventDefault();
+        openNewSessionModal({ dir: "row", targetSessionId: activeSessionId });
+      } else if (matchesBinding(e, keybindings["split-down"])) {
+        e.preventDefault();
+        openNewSessionModal({ dir: "col", targetSessionId: activeSessionId });
+      } else if (matchesBinding(e, keybindings["close-pane"]) && activeSessionId) {
+        e.preventDefault();
+        setLayout((prev) => closePane(prev, activeSessionId));
+      } else if (matchesBinding(e, keybindings["palette"])) {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+      } else if (matchesBinding(e, keybindings["overview"])) {
+        e.preventDefault();
+        setAccountsViewOpen(false);
+        setSettingsViewOpen(false);
+        setExtensionsViewOpen(false);
+        setOverviewOpen((prev) => !prev);
+      } else if (!inTerminal && matchesBinding(e, keybindings["toggle-sidebar"])) {
+        // Ctrl+B dentro de una terminal es del shell/tmux.
+        e.preventDefault();
+        handleToggleSidebarCollapsed();
+      } else if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey) {
         const key = e.key.toLowerCase();
-        if (key === "t") {
+        if (key === "m") {
           e.preventDefault();
-          openNewSessionModal();
-        } else if (key === "d") {
-          e.preventDefault();
-          openNewSessionModal({ dir: "row", targetSessionId: activeSessionId });
-        } else if (key === "e") {
-          e.preventDefault();
-          openNewSessionModal({ dir: "col", targetSessionId: activeSessionId });
-        } else if (key === "w" && activeSessionId) {
-          e.preventDefault();
-          setLayout((prev) => closePane(prev, activeSessionId));
+          void api.openWindow("mini").catch((err) => {
+            setErrorBanner(
+              es.errors.actionFailed("abrir la mini ventana", String(err)),
+            );
+          });
         } else if (key === "o" && activeSession) {
           e.preventDefault();
           const folder = activeSession.worktree?.path ?? activeSession.cwd;
           void handleOpenPath(folder, "editor");
         }
+      } else if (
+        e.key === "Escape" &&
+        (overviewOpen || settingsViewOpen || extensionsViewOpen) &&
+        !paletteOpen &&
+        !newSessionDialog.open &&
+        !addProjectOpen
+      ) {
+        e.preventDefault();
+        setOverviewOpen(false);
+        setSettingsViewOpen(false);
+        setExtensionsViewOpen(false);
+        setExtraFocusTick((n) => n + 1);
       } else if (e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey) {
-        const key = e.key.toLowerCase();
-        if (key === "k") {
-          e.preventDefault();
-          setPaletteOpen((prev) => !prev);
-        } else if (e.key === "PageUp") {
+        if (e.key === "PageUp") {
           e.preventDefault();
           setLayout((prev) => cycleTab(prev, -1));
         } else if (e.key === "PageDown") {
           e.preventDefault();
           setLayout((prev) => cycleTab(prev, 1));
+        } else if (e.key >= "1" && e.key <= "9") {
+          const idx = Number(e.key) - 1;
+          setLayout((prev) => {
+            const target = prev.tabs[idx];
+            if (!target) return prev;
+            return { ...prev, activeTabId: target.id };
+          });
+          setOverviewOpen(false);
+          setAccountsViewOpen(false);
+          setSettingsViewOpen(false);
+          setExtensionsViewOpen(false);
         }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeSessionId, activeSession, openNewSessionModal, handleOpenPath]);
+  }, [
+    activeSessionId,
+    activeSession,
+    keybindings,
+    handleJumpNextWaiting,
+    handleToggleSidebarCollapsed,
+    openQuickTerminal,
+    quickVisible,
+    openNewSessionModal,
+    handleOpenPath,
+    overviewOpen,
+    settingsViewOpen,
+    extensionsViewOpen,
+    paletteOpen,
+    newSessionDialog.open,
+    addProjectOpen,
+  ]);
+
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === OVERVIEW_SEEN_KEY) {
+        setSeenAt(loadSeen());
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
+  useEffect(() => {
+    if (!overviewOpen && !accountsViewOpen && activeSessionId) {
+      setSeenAt((prev) => markSeen(activeSessionId, Date.now(), prev));
+    }
+  }, [overviewOpen, accountsViewOpen, activeSessionId]);
+
+  useEffect(() => {
+    for (const s of sessions) {
+      if (s.mode !== "chat" || hydratedChatIdsRef.current.has(s.id)) continue;
+      hydratedChatIdsRef.current.add(s.id);
+      void api
+        .chatHistory(s.id)
+        .then((history) => {
+          if (chatTimelinesRef.current.has(s.id)) return;
+          let timeline: ChatTimelineState = { seq: 0, items: [] };
+          for (const ev of history) {
+            timeline = reduceChatEvent(timeline, ev);
+          }
+          chatTimelinesRef.current.set(s.id, timeline);
+          setChatBySession((prev) => {
+            const next = new Map(prev);
+            next.set(s.id, timeline.items);
+            return next;
+          });
+        })
+        .catch(() => {});
+    }
+  }, [sessions]);
 
   async function handleCreateSession(form: NewSessionFormResult) {
+    const agent = form.command[0]?.split(/[\\/]/).pop() as AgentKind | undefined;
+    if (form.projectId && (agent === "claude" || agent === "codex" || agent === "agy")) {
+      const project = projects.find((candidate) => candidate.id === form.projectId);
+      const decision = await api.trustGet(form.projectId, agent);
+      if (decision.granted === null && project) {
+        setPendingTrust({ form, project: project.path, projectId: form.projectId, agent });
+        return;
+      }
+    }
     const created = await api.createSession({
       projectId: form.projectId,
       accountId: form.accountId,
@@ -433,7 +1137,7 @@ export function App() {
       worktree: form.worktree,
     });
     const refreshed = await api.listSessions();
-    setSessions(refreshed);
+    setSessions((prev) => mergeCreatedSessions(prev, refreshed));
     if (form.projectId && form.worktree) {
       void refreshProjectWorktrees(form.projectId).catch(() => {});
     }
@@ -446,6 +1150,7 @@ export function App() {
       setLayout((prev) => openSessionTab(prev, created.id));
     }
   }
+
 
   async function handleOpenInTerminal(session: SessionInfo, command: string[]) {
     try {
@@ -498,6 +1203,7 @@ export function App() {
     try {
       await api.removeSession(sessionId);
     } catch (err) {
+      if (await sessionIsGone(sessionId)) return;
       setErrorBanner(
         es.errors.actionFailed(es.errors.actions.removeSession, String(err)),
       );
@@ -526,7 +1232,9 @@ export function App() {
       const list = await refreshProjectWorktrees(worktree.project_id);
       const found = list.find((item) => item.id === worktree.id);
       if (found) {
+        const quick = await api.quickList(worktree.project_id).catch(() => []);
         setConfirmRemoveError(null);
+        setConfirmRemoveQuickItems(quick.filter((item) => item.place.worktree_id === worktree.id && item.has_child));
         setConfirmRemoveTarget({ item: found, exitedSessionId });
         return;
       }
@@ -537,7 +1245,9 @@ export function App() {
       .get(worktree.project_id)
       ?.find((item) => item.id === worktree.id);
     if (cached) {
+      const quick = await api.quickList(worktree.project_id).catch(() => []);
       setConfirmRemoveError(null);
+      setConfirmRemoveQuickItems(quick.filter((item) => item.place.worktree_id === worktree.id && item.has_child));
       setConfirmRemoveTarget({ item: cached, exitedSessionId });
     }
   }
@@ -550,8 +1260,11 @@ export function App() {
     try {
       const list = await refreshProjectWorktrees(worktree.project_id);
       const latest = list.find((item) => item.id === worktree.id);
-      if (latest && worktreeHasLoss(latest.status)) {
+      const quick = await api.quickList(worktree.project_id).catch(() => []);
+      const runningQuick = quick.filter((item) => item.place.worktree_id === worktree.id && item.has_child);
+      if (latest && (worktreeHasLoss(latest.status) || runningQuick.length > 0)) {
         setConfirmRemoveError(null);
+        setConfirmRemoveQuickItems(runningQuick);
         setConfirmRemoveTarget({ item: latest, exitedSessionId });
         return;
       }
@@ -638,6 +1351,7 @@ export function App() {
         await api.removeSession(exitedSessionId).catch(() => {});
       }
       setConfirmRemoveTarget(null);
+      setConfirmRemoveQuickItems([]);
       await refreshProjectWorktrees(item.project_id).catch(() => {});
     } catch (err) {
       setConfirmRemoveError(String(err));
@@ -652,15 +1366,20 @@ export function App() {
     openNewSessionModal(undefined, worktree);
   }
 
-  async function handleReopenSession(sessionId: string) {
+  async function handleReopenSession(sessionId: string): Promise<string | undefined> {
     const session = sessionsById.get(sessionId);
-    if (!session) return;
+    if (!session) return undefined;
     const command =
       session.mode === "chat"
         ? [...session.command]
         : buildReopenCommand(session.command);
     reopeningIdsRef.current.add(sessionId);
     try {
+      const cwd = await api.openExists(session.cwd, ".");
+      if (!cwd.exists || !cwd.is_dir) {
+        setErrorBanner(`No se pudo reabrir la sesión: la carpeta ${session.cwd} ya no existe.`);
+        return undefined;
+      }
       await api.removeSession(sessionId);
       const created = await api.createSession({
         projectId: session.project_id,
@@ -674,13 +1393,38 @@ export function App() {
       setSessions(refreshed);
       setLayout((prev) => replacePaneSession(prev, sessionId, created.id));
       setExtraFocusTick((n) => n + 1);
+      return created.id;
     } catch (err) {
       setErrorBanner(
         es.errors.actionFailed(es.errors.actions.reopenSession, String(err)),
       );
       void refreshState(false);
+      return undefined;
     } finally {
       reopeningIdsRef.current.delete(sessionId);
+    }
+  }
+
+  async function handleResumeInterrupted(sessionId: string, accountId?: string): Promise<string | undefined> {
+    try {
+      const interrupted = sessionsById.get(sessionId);
+      if (interrupted && interrupted.mode !== "chat" && !interrupted.conversation_id) {
+        return await handleReopenSession(sessionId);
+      }
+      const created = await api.resumeSession(sessionId, accountId);
+      const refreshed = await api.listSessions();
+      setSessions(refreshed);
+      setLayout((prev) => replacePaneSession(prev, sessionId, created.id));
+      setLayout((prev) => openSessionTab(prev, created.id));
+      setExtraFocusTick((n) => n + 1);
+      return created.id;
+    } catch (err) {
+      if (String(err).includes("-32010") || String(err).includes("ya no está")) {
+        throw err;
+      }
+      setErrorBanner(es.errors.actionFailed(es.errors.actions.reopenSession, String(err)));
+      void refreshState(false);
+      return undefined;
     }
   }
 
@@ -719,6 +1463,10 @@ export function App() {
 
   async function handleTextPromptSubmit(value: string) {
     if (!textPrompt) return;
+    if (textPrompt.kind === "rename-session") {
+      await handleRenameSession(textPrompt.session.id, value);
+      return;
+    }
     if (textPrompt.kind === "rename-project") {
       await api.renameProject(textPrompt.project.id, value);
     } else if (textPrompt.kind === "rename-group") {
@@ -778,78 +1526,167 @@ export function App() {
     }
   }
 
+  const refreshSshHosts = useCallback(async () => {
+    try {
+      const list = await api.sshHosts();
+      setSshHosts(list);
+    } catch {
+      // Ignore transient load failure here; explicit refresh surfaces errors.
+    }
+  }, []);
+
+  const handleRefreshSshHostsFromConfig = useCallback(async () => {
+    try {
+      const list = await api.sshRefresh();
+      setSshHosts(list);
+    } catch (err) {
+      setErrorBanner(sshErrorMessage(err, "leer ~/.ssh/config"));
+    }
+  }, []);
+
+  const handleConnectSshHost = useCallback(async (hostId: string) => {
+    try {
+      const updated = await api.sshConnect(hostId);
+      setSshHosts((prev) => prev.map((h) => (h.id === updated.id ? updated : h)));
+    } catch (err) {
+      setErrorBanner(sshErrorMessage(err, "conectar por SSH"));
+    }
+  }, []);
+
+  const handleDisconnectSshHost = useCallback(async (hostId: string) => {
+    try {
+      const updated = await api.sshDisconnect(hostId);
+      setSshHosts((prev) => prev.map((h) => (h.id === updated.id ? updated : h)));
+    } catch (err) {
+      setErrorBanner(sshErrorMessage(err, "desconectar el host SSH"));
+    }
+  }, []);
+
+  const handleOpenSshTerminal = useCallback(async (hostId: string) => {
+    try {
+      const created = await api.sshTerminalOpen(hostId);
+      const [nextSessions, nextHosts] = await Promise.all([
+        api.listSessions(),
+        api.sshHosts(),
+      ]);
+      setSessions((prev) => mergeCreatedSessions(prev, nextSessions));
+      setSshHosts(nextHosts);
+      setAccountsViewOpen(false);
+      setOverviewOpen(false);
+      setSettingsViewOpen(false);
+      setUsageViewOpen(false);
+      setRecurringViewOpen(false);
+      setLayout((prev) => openSessionTab(prev, created.id));
+      setExtraFocusTick((n) => n + 1);
+    } catch (err) {
+      setErrorBanner(sshErrorMessage(err, "abrir la terminal SSH"));
+    }
+  }, [setOverviewOpen]);
+
+  const handleSidebarSelectSession = useCallback((sessionId: string) => {
+    setAccountsViewOpen(false);
+    setOverviewOpen(false);
+    setSettingsViewOpen(false);
+    setExtensionsViewOpen(false);
+    setUsageViewOpen(false);
+    setRecurringViewOpen(false);
+    setPaletteOpen(false);
+    setSeenAt((prev) => markSeen(sessionId, Date.now(), prev));
+    setLayout((prev) => openSessionTab(prev, sessionId));
+    setExtraFocusTick((n) => n + 1);
+  }, []);
+
+  const handleAnswerSshPrompt = useCallback(
+    async (requestId: string, text: string | null, cancel: boolean) => {
+      await api.sshAnswer(requestId, text, cancel);
+      setSshPrompts((prev) => prev.filter((p) => p.request_id !== requestId));
+    },
+    [],
+  );
+
   const isDisconnected = connection === "disconnected";
+  const statusGroups = groupByState(sessions);
+  const nextWaitingShortcut = formatBindingText(keybindings["next-waiting"]);
 
   return (
     <div className="pas-shell">
-      <header className="pas-titlebar">
-        <img src={pasMarkUrl} alt="" className="pas-titlebar-logo" />
-        <span className="pas-titlebar-name">{es.app.name}</span>
-        <span className="pas-spacer" />
-        <button
-          type="button"
-          className={`pas-icon-btn${paletteOpen ? " is-active" : ""}`}
-          title={es.app.searchTooltip}
-          aria-label={es.app.searchTooltip}
-          onClick={() => setPaletteOpen((prev) => !prev)}
-        >
-          <Search size={15} strokeWidth={2} />
-        </button>
-        <button
-          type="button"
-          className={`pas-icon-btn${accountsViewOpen ? " is-active" : ""}`}
-          title={es.app.settingsTooltip}
-          aria-label={es.app.settingsTooltip}
-          aria-pressed={accountsViewOpen}
-          onClick={() => {
-            setAccountsViewOpen((prev) => {
-              const next = !prev;
-              if (next) {
-                void refreshAccountsAndQuotas().catch(() => {});
-              } else {
-                setExtraFocusTick((n) => n + 1);
-              }
-              return next;
-            });
-          }}
-        >
-          <Settings size={15} strokeWidth={2} />
-        </button>
-      </header>
-
       <div className={`pas-body${isDisconnected ? " is-dimmed" : ""}`}>
-        {accountsViewOpen && (
-          <AccountsView
-            accounts={accounts}
-            defaultAgyDir={defaultAgyDir}
-            onBack={() => {
-              setAccountsViewOpen(false);
-              setExtraFocusTick((n) => n + 1);
-            }}
-            onAddAccount={handleAddAccount}
-            onRenameAccount={handleRenameAccount}
-            onRemoveAccount={handleRemoveAccount}
-            onInstallHooks={handleInstallAccountHooks}
-            onInstallDefaultAgyHooks={handleInstallDefaultAgyHooks}
-            onUninstallHooks={handleUninstallAccountHooks}
-          />
-        )}
-
-        <div
-          className="pas-workspace"
-          style={{ display: accountsViewOpen ? "none" : "flex" }}
-        >
+        <div className="pas-workspace" style={{ display: "flex" }}>
           <Sidebar
             groups={groups}
             projects={projects}
             sessions={sessions}
+            accounts={accounts}
             accountsById={accountsById}
+            quotasByAccountId={quotasByAccountId}
+            lastActivityBySessionId={lastActivityBySessionId}
             activeSessionId={activeSessionId}
+            viewMode={sidebarViewMode}
+            onChangeViewMode={(next) => {
+              setSidebarViewMode(next);
+              saveSidebarViewMode(next);
+            }}
+            overviewOpen={overviewOpen}
+            onOpenOverview={() => {
+              setAccountsViewOpen(false);
+              setSettingsViewOpen(false);
+              setExtensionsViewOpen(false);
+              setUsageViewOpen(false);
+              setRecurringViewOpen(false);
+              setOverviewOpen(true);
+            }}
+            paletteOpen={paletteOpen}
+            accountsViewOpen={accountsViewOpen}
+            settingsViewOpen={settingsViewOpen}
+            usageViewOpen={usageViewOpen}
+            recurringViewOpen={recurringViewOpen}
+            recurringActiveCount={recurringTasks.filter((t) => t.enabled).length}
+            onKeepSession={(id) => void api.keepSession(id)}
+            onOpenPalette={() => setPaletteOpen((prev) => !prev)}
+            onOpenAccounts={() => {
+              setOverviewOpen(false);
+              setSettingsViewOpen(false);
+              setExtensionsViewOpen(false);
+              setUsageViewOpen(false);
+              setRecurringViewOpen(false);
+              setAccountsViewOpen((prev) => {
+                const next = !prev;
+                if (next) {
+                  void refreshAccountsAndQuotas().catch(() => {});
+                } else {
+                  setExtraFocusTick((n) => n + 1);
+                }
+                return next;
+              });
+            }}
+            onOpenSettings={() => {
+              setOverviewOpen(false);
+              setAccountsViewOpen(false);
+              setExtensionsViewOpen(false);
+              setUsageViewOpen(false);
+              setRecurringViewOpen(false);
+              setSettingsViewOpen(true);
+            }}
+            onOpenUsage={() => {
+              setOverviewOpen(false);
+              setAccountsViewOpen(false);
+              setSettingsViewOpen(false);
+              setExtensionsViewOpen(false);
+              setRecurringViewOpen(false);
+              setUsageViewOpen((prev) => !prev);
+            }}
+            onOpenRecurring={() => {
+              setOverviewOpen(false);
+              setAccountsViewOpen(false);
+              setSettingsViewOpen(false);
+              setExtensionsViewOpen(false);
+              setUsageViewOpen(false);
+              setRecurringViewOpen((prev) => !prev);
+            }}
+            onOpenExtensions={() => { setAccountsViewOpen(false); setOverviewOpen(false); setSettingsViewOpen(false); setUsageViewOpen(false); setRecurringViewOpen(false); setExtensionsViewOpen((prev) => !prev); }}
             onNewSession={() => openNewSessionModal()}
             onNewSessionForProject={handleNewSessionForProject}
-            onSelectSession={(sessionId) =>
-              setLayout((prev) => openSessionTab(prev, sessionId))
-            }
+            onSelectSession={handleSidebarSelectSession}
             onAddProject={() => {
               setAddProjectFromNewSession(false);
               setAddProjectOpen(true);
@@ -878,12 +1715,224 @@ export function App() {
           onOpenWorktrees={(project) => {
             void handleOpenWorktrees(project);
           }}
+          onOpenPorts={(project) => {
+            setPortsSettingsProjectId(project.id);
+            void refreshProjectWorktrees(project.id).catch(() => {});
+          }}
+          onOpenSetup={(project) => {
+            setSetupProject(project);
+          }}
           onRenameGroup={(group) =>
             setTextPrompt({ kind: "rename-group", group })
+          }
+          compactRows={sidebarCompact}
+          onToggleCompactRows={() => {
+            const next = !sidebarCompactRef.current;
+            sidebarCompactTouchedRef.current = true;
+            sidebarCompactRef.current = next;
+            saveSidebarCompact(next);
+            setSidebarCompact(next);
+            if (layoutLoadedRef.current) {
+              void api
+                .saveLayout(
+                  serializeLayoutWithPrefs(layoutRef.current, {
+                    sidebarMode: sidebarViewModeRef.current,
+                    sidebarCompact: next,
+                    sidebarCollapsed: sidebarCollapsedRef.current,
+                  }),
+                )
+                .catch(() => {});
+            }
+          }}
+          collapsed={sidebarCollapsed}
+          toggleSidebarShortcut={formatBindingText(keybindings["toggle-sidebar"]) || undefined}
+          onToggleCollapsed={handleToggleSidebarCollapsed}
+          mutedSessionIds={mutedSessionIds}
+          onRenameSession={(session) =>
+            setTextPrompt({ kind: "rename-session", session })
+          }
+          onToggleMuteSession={(sessionId) => {
+            setMutedSessionIds((prev) => {
+              const next = toggleMutedSessionId(prev, sessionId);
+              saveMutedSessionIds(next);
+              return next;
+            });
+          }}
+          onCloseSession={(sessionId) => {
+            void handleCloseSession(sessionId);
+          }}
+          sshHosts={sshHosts}
+          selectedSshHostId={
+            sshSettingsState.open && sshSettingsState.mode === "edit"
+              ? sshSettingsState.hostId
+              : null
+          }
+          onSelectSshHost={(host) =>
+            setSshSettingsState({ open: true, mode: "edit", hostId: host.id })
+          }
+          onConnectSshHost={(host) => {
+            void handleConnectSshHost(host.id);
+          }}
+          onDisconnectSshHost={(host) => {
+            void handleDisconnectSshHost(host.id);
+          }}
+          onOpenSshTerminal={(host) => {
+            void handleOpenSshTerminal(host.id);
+          }}
+          onRefreshSshHosts={() => {
+            void handleRefreshSshHostsFromConfig();
+          }}
+          onAddSshHost={() =>
+            setSshSettingsState({ open: true, mode: "add", hostId: null })
           }
         />
 
         <main className="pas-main">
+          {isDisconnected && (
+            <div className="pas-banner" role="alert">
+              <WarningCircle size={16} />
+              <span>
+                {retryCountdown > 0
+                  ? es.disconnected.message(retryCountdown)
+                  : es.disconnected.messageNow}
+              </span>
+              <button
+                type="button"
+                className="pas-banner-retry"
+                onClick={() => {
+                  setRetryCountdown(2);
+                  void api.reconnect().catch(() => {});
+                }}
+              >
+                {es.disconnected.retryNow}
+              </button>
+            </div>
+          )}
+
+          {errorBanner && !isDisconnected && (
+            <div className="pas-error-bar" role="alert">
+              <WarningCircle size={16} style={{ flex: "none", marginTop: 1 }} />
+              <span>{errorBanner}</span>
+              <button
+                type="button"
+                className="pas-pane-btn"
+                style={{ color: "var(--banner-tx)" }}
+                aria-label={es.errors.dismiss}
+                onClick={() => setErrorBanner(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+          )}
+
+          {extensionsViewOpen ? <ExtView /> : settingsViewOpen ? (
+            <SettingsView
+              bindings={keybindings}
+              keybindingsWarning={keybindingsWarning}
+              onSaveBindings={handleSaveKeybindings}
+              onTerminalApplied={(cfg) => setTerminalSettings(cfg)}
+              appearanceSettings={appearanceSettings}
+              onAppearanceChanged={setAppearanceSettings}
+            />
+          ) : accountsViewOpen ? (
+            <AccountsView
+              accounts={accounts}
+              quotasByAccountId={quotasByAccountId}
+              defaultAgyDir={defaultAgyDir}
+              onBack={() => {
+                setAccountsViewOpen(false);
+                setExtraFocusTick((n) => n + 1);
+              }}
+              onAddAccount={handleAddAccount}
+              onRenameAccount={handleRenameAccount}
+              onRemoveAccount={handleRemoveAccount}
+              onInstallHooks={handleInstallAccountHooks}
+              onInstallDefaultAgyHooks={handleInstallDefaultAgyHooks}
+              onUninstallHooks={handleUninstallAccountHooks}
+              onAccountUpdated={(updated) => {
+                setAccounts((prev) =>
+                  prev.some((a) => a.id === updated.id)
+                    ? prev.map((a) => (a.id === updated.id ? updated : a))
+                    : [...prev, updated],
+                );
+                void refreshAccountsAndQuotas().catch(() => {});
+              }}
+            />
+          ) : usageViewOpen ? (
+            <UsageView
+              projects={projects}
+              accounts={accounts}
+              sessions={sessions}
+              onOpenSession={(sessionId) => {
+                setUsageViewOpen(false);
+                setSeenAt((prev) => markSeen(sessionId, Date.now(), prev));
+                setLayout((prev) => openSessionTab(prev, sessionId));
+              }}
+            />
+          ) : recurringViewOpen ? (
+            <RecurringView
+              projects={projects}
+              accounts={accounts}
+              quotasByAccountId={quotasByAccountId}
+              sessions={sessions}
+              initialTasks={recurringTasks}
+              onTasksChange={setRecurringTasks}
+              onOpenSession={(sessionId) => {
+                setRecurringViewOpen(false);
+                setSeenAt((prev) => markSeen(sessionId, Date.now(), prev));
+                setLayout((prev) => openSessionTab(prev, sessionId));
+              }}
+            />
+          ) : overviewOpen ? (
+            <Overview
+              sessions={sessions}
+              projectsById={projectsById}
+              accountsById={accountsById}
+              chatBySession={chatBySession}
+              seenAt={seenAt}
+              viewMode={sidebarViewMode}
+              onChangeViewMode={(next) => {
+                setSidebarViewMode(next);
+                saveSidebarViewMode(next);
+              }}
+              onOpenSession={(sessionId) => {
+                setOverviewOpen(false);
+                setSeenAt((prev) => markSeen(sessionId, Date.now(), prev));
+                setLayout((prev) => openSessionTab(prev, sessionId));
+                setExtraFocusTick((n) => n + 1);
+              }}
+              onPermission={(sessionId, requestId, choice: PermissionChoice) => {
+                void api.chatPermission(sessionId, requestId, choice).catch((err) => {
+                  setErrorBanner(
+                    es.errors.actionFailed("responder el permiso", String(err)),
+                  );
+                });
+              }}
+              onReopenSession={handleReopenSession}
+              onMarkAllSeen={(ids) => {
+                setSeenAt((prev) => markAllSeen(ids, Date.now(), prev));
+              }}
+              onNewSession={() => openNewSessionModal()}
+              onOpenWindow={(kind) => {
+                void api.openWindow(kind).catch((err) => {
+                  setErrorBanner(
+                    es.errors.actionFailed("abrir la ventana aparte", String(err)),
+                  );
+                });
+              }}
+            />
+          ) : null}
+
+          <div
+            style={{
+              display:
+                overviewOpen || accountsViewOpen || settingsViewOpen || extensionsViewOpen || usageViewOpen || recurringViewOpen ? "none" : "flex",
+              flexDirection: "column",
+              flex: 1,
+              minWidth: 0,
+              minHeight: 0,
+            }}
+          >
           <Tabs
             tabs={layout.tabs}
             activeTabId={layout.activeTabId}
@@ -895,19 +1944,29 @@ export function App() {
               setLayout((prev) => closeTab(prev, tabId))
             }
             onNewSession={() => openNewSessionModal()}
+            onDockTab={(tabId, targetSessionId, side) => {
+              setDockPreview(null);
+              setLayout((prev) => dockTab(prev, tabId, targetSessionId, side));
+            }}
+            onDockPreview={setDockPreview}
           />
 
           {layout.tabs.length === 0 ? (
             <div className="pas-empty-main">
-              <h2>{es.tabs.emptyTitle}</h2>
-              <p>{es.tabs.emptyBody}</p>
+              <img src={pasMarkUrl} alt="" className="pas-empty-mark" />
+              <h2 className="pas-serif">{greetingFor(new Date())}</h2>
+              <p>
+                {welcomeSubtitle(
+                  sessions.filter((s) => s.state.state === "waiting").length,
+                  sessions.filter((s) => s.state.state === "running").length,
+                )}
+              </p>
               <button
                 type="button"
-                className="pas-btn is-primary"
-                style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                className="pas-empty-cta"
                 onClick={() => openNewSessionModal()}
               >
-                <Plus size={14} strokeWidth={2.4} />
+                <Plus size={16} />
                 <span>{es.tabs.emptyAction}</span>
               </button>
             </div>
@@ -931,11 +1990,25 @@ export function App() {
                     sessionsById={sessionsById}
                     accountsById={accountsById}
                     worktreeStatusById={worktreeStatusById}
+                    portsByProject={portsByProject}
+                    allSessions={sessions}
+                    chatBySession={chatBySession}
+                    projects={projects}
+                    onSwitchToSession={(targetId) => {
+                      setAccountsViewOpen(false);
+                      setOverviewOpen(false);
+                      setLayout((prev) => openSessionTab(prev, targetId));
+                      setExtraFocusTick((n) => n + 1);
+                    }}
                     onFocusSession={(sessionId) =>
                       setLayout((prev) => focusSession(prev, sessionId))
                     }
                     onSplitSession={(sessionId, dir) =>
                       openNewSessionModal({ dir, targetSessionId: sessionId })
+                    }
+                    onNewSessionForProjectId={handleNewSessionWithProjectId}
+                    onMoveToNewTab={(sessionId) =>
+                      setLayout((prev) => undockPane(prev, sessionId))
                     }
                     onClosePane={(sessionId) =>
                       setLayout((prev) => closePane(prev, sessionId))
@@ -952,109 +2025,78 @@ export function App() {
                     }}
                     onRemoveExitedSession={handleRemoveExitedSession}
                     onReopenSession={handleReopenSession}
+                    onResumeInterrupted={(id, accountId) => handleResumeInterrupted(id, accountId)}
+                    onOpenAccounts={() => {
+                      setOverviewOpen(false);
+                      setSettingsViewOpen(false);
+                      setExtensionsViewOpen(false);
+                      setAccountsViewOpen(true);
+                      void refreshAccountsAndQuotas().catch(() => {});
+                    }}
+                    onCloseInterrupted={handleRemoveExitedSession}
                     onRemoveWorktree={handleRequestRemoveWorktree}
                     onMergeAndRemoveWorktree={handleMergeAndRemoveWorktree}
                     onResizeSplit={(path, sizes) =>
                       setLayout((prev) => resizeSplit(prev, tab.id, path, sizes))
+                    }
+                    dockPreview={dockPreview}
+                    onOpenQuickTerminal={() => void openQuickTerminal()}
+                    terminalSettings={terminalSettings}
+                    onRenameSession={handleRenameSession}
+                    onConvertToChat={handleConvertToChat}
+                    terminalOriginChatIds={terminalOriginChatIds}
+                    pendingFind={pendingFind}
+                    onConsumePendingFind={() => setPendingFind(null)}
+                    sshHostBySessionId={sshHostBySessionId}
+                    onConnectSshHost={(hostId) => void handleConnectSshHost(hostId)}
+                    onDisconnectSshHost={(hostId) => void handleDisconnectSshHost(hostId)}
+                    onOpenSshTerminal={handleOpenSshTerminal}
+                    onOpenSshHostSettings={(hostId) =>
+                      setSshSettingsState({ open: true, mode: "edit", hostId })
                     }
                   />
                 </div>
               );
             })
           )}
+          </div>
         </main>
         </div>
       </div>
 
-      {isDisconnected && (
-        <div className="pas-banner" role="alert">
-          <AlertCircle size={15} strokeWidth={2} />
-          <span>
-            {retryCountdown > 0
-              ? es.disconnected.message(retryCountdown)
-              : es.disconnected.messageNow}
-          </span>
-          <button
-            type="button"
-            className="pas-banner-retry"
-            onClick={() => {
-              setRetryCountdown(2);
-              void api.reconnect().catch(() => {});
-            }}
-          >
-            {es.disconnected.retryNow}
-          </button>
-        </div>
-      )}
+      <StatusBar
+        needsCount={statusGroups.needs.length}
+        workingCount={statusGroups.working.length}
+        shortcutLabel={nextWaitingShortcut || undefined}
+        onJumpNextWaiting={handleJumpNextWaiting}
+        accounts={accounts}
+        quotasByAccountId={quotasByAccountId}
+        onOpenAccounts={() => {
+          setOverviewOpen(false);
+          setSettingsViewOpen(false);
+          setExtensionsViewOpen(false);
+          setAccountsViewOpen(true);
+          void refreshAccountsAndQuotas().catch(() => {});
+        }}
+      />
 
-      {errorBanner && !isDisconnected && (
-        <div className="pas-error-bar" role="alert">
-          <AlertCircle size={15} strokeWidth={2} style={{ flex: "none", marginTop: 1 }} />
-          <span>{errorBanner}</span>
-          <button
-            type="button"
-            className="pas-pane-btn"
-            style={{ color: "var(--banner-tx)" }}
-            aria-label={es.errors.dismiss}
-            onClick={() => setErrorBanner(null)}
-          >
-            <X size={13} />
-          </button>
-        </div>
+      {quickSession && activeSession?.project_id && (
+        <QuickTerminal
+          session={quickSession}
+          quickList={quickList}
+          title={activeSession.title}
+          path={quickSession.cwd}
+          onHide={() => setQuickVisible(false)}
+          onClose={async () => {
+            await api.killSession(quickSession.id);
+            setQuickVisible(false);
+            const next = await refreshQuickList(activeSession.project_id!);
+            setQuickList(next.filter((item) => item.session_id !== quickSession.id));
+          }}
+          onNew={() => openQuickTerminal(true)}
+          onSelect={(id) => setQuickSessionId(id)}
+        />
       )}
-
-      <footer className="pas-statusbar">
-        <span className="pas-statusbar-conn">
-          <span
-            className={`pas-dot is-sm ${isDisconnected ? "is-err" : "is-ok"}`}
-          />
-          <span>
-            {isDisconnected ? es.statusBar.disconnected : es.statusBar.connected}
-          </span>
-        </span>
-        {!isDisconnected && (
-          <span className="pas-statusbar-count">
-            {es.statusBar.sessionCount(sessions.length)}
-          </span>
-        )}
-        <span className="pas-spacer" />
-        {!isDisconnected && accounts.length > 0 ? (
-          <div className="pas-quota-bar">
-            {accounts.map((acc) => {
-              const formatted = formatQuotaWindows(quotasByAccountId.get(acc.id));
-              return (
-                <span
-                  key={acc.id}
-                  className="pas-quota-pill"
-                  data-account-id={acc.id}
-                >
-                  <span className="pas-quota-label">{quotaPillLabel(acc)}</span>
-                  {formatted.hasData ? (
-                    formatted.windows.map((w) => (
-                      <b
-                        key={w.key}
-                        className={`pas-quota-val${
-                          w.level === "warn"
-                            ? " is-warn"
-                            : w.level === "high"
-                              ? " is-high"
-                              : ""
-                        }`}
-                      >
-                        {w.text}
-                      </b>
-                    ))
-                  ) : (
-                    <span className="pas-quota-nodata">{es.quota.noData}</span>
-                  )}
-                </span>
-              );
-            })}
-          </div>
-        ) : (
-          !isDisconnected && <span>{es.statusBar.shortcutsHint}</span>
-        )}
-      </footer>
 
       <NewSessionDialog
         open={newSessionDialog.open}
@@ -1077,6 +2119,20 @@ export function App() {
         onClose={closeNewSessionModal}
         onSubmit={handleCreateSession}
       />
+
+      {pendingTrust && (
+        <TrustDialog
+          project={pendingTrust.project}
+          agent={pendingTrust.agent}
+          onChoice={(granted) => {
+            const request = pendingTrust;
+            setPendingTrust(null);
+            void api.trustSet(request.projectId, request.agent, granted)
+              .then(() => handleCreateSession(request.form))
+              .catch((error) => setErrorBanner(String(error)));
+          }}
+        />
+      )}
 
       <WorktreesDialog
         project={worktreesDialogProject}
@@ -1111,12 +2167,51 @@ export function App() {
         }}
       />
 
+      <PortsSettings
+        project={portsSettingsProject}
+        worktrees={
+          portsSettingsProject
+            ? worktreesByProject.get(portsSettingsProject.id) ?? []
+            : []
+        }
+        sessionsById={sessionsById}
+        livePlaces={
+          portsSettingsProject
+            ? portsByProject.get(portsSettingsProject.id) ?? null
+            : null
+        }
+        onUpdated={(projectId, res) => {
+          setPortsByProject((prev) => {
+            const next = new Map(prev);
+            next.set(projectId, res.places);
+            return next;
+          });
+        }}
+        onClose={() => {
+          setPortsSettingsProjectId(null);
+          setExtraFocusTick((n) => n + 1);
+        }}
+      />
+
+      {setupProject && (
+        <ProjectSetupView
+          projectId={setupProject.id}
+          projectName={setupProject.name}
+          onClose={() => {
+            setSetupProject(null);
+            setExtraFocusTick((n) => n + 1);
+          }}
+        />
+      )}
+
       <WorktreeRemoveConfirmDialog
         item={confirmRemoveTarget?.item ?? null}
+        quickItems={confirmRemoveQuickItems}
         submitting={confirmRemoveSubmitting}
         error={confirmRemoveError}
         onCancel={() => {
           setConfirmRemoveTarget(null);
+          setConfirmRemoveQuickItems([]);
           setConfirmRemoveError(null);
           setExtraFocusTick((n) => n + 1);
         }}
@@ -1147,34 +2242,68 @@ export function App() {
 
       <CommandPalette
         open={paletteOpen}
+        layout={layout}
         sessions={sessions}
         projects={projects}
+        projectsById={projectsById}
+        accountsById={accountsById}
         hasActiveSession={activeSession !== null}
+        overviewShortcut={formatBindingText(keybindings["overview"]) || undefined}
         onClose={() => {
           setPaletteOpen(false);
           setExtraFocusTick((n) => n + 1);
         }}
         onSelectSession={(session) => {
           setAccountsViewOpen(false);
+          setOverviewOpen(false);
+          setSeenAt((prev) => markSeen(session.id, Date.now(), prev));
           setLayout((prev) => openSessionTab(prev, session.id));
+          setExtraFocusTick((n) => n + 1);
+        }}
+        onOpenConversationHit={(session, itemId, q) => {
+          setAccountsViewOpen(false);
+          setOverviewOpen(false);
+          setSeenAt((prev) => markSeen(session.id, Date.now(), prev));
+          setLayout((prev) => openSessionTab(prev, session.id));
+          setPendingFind((prev) => ({
+            sessionId: session.id,
+            query: q,
+            itemId,
+            seq: (prev?.seq ?? 0) + 1,
+          }));
           setExtraFocusTick((n) => n + 1);
         }}
         onNewSessionForProject={(project) => {
           setAccountsViewOpen(false);
+          setOverviewOpen(false);
           handleNewSessionForProject(project);
         }}
         onOpenPathInEditor={(path) => {
           void handleOpenPath(path, "editor");
         }}
         onRunAction={(actionId) => {
-          if (actionId === "new-session") {
+          if (actionId === "overview") {
+            setAccountsViewOpen(false);
+            setSettingsViewOpen(false);
+            setOverviewOpen(true);
+          } else if (actionId === "new-session") {
             openNewSessionModal();
           } else if (actionId === "add-project") {
             setAddProjectFromNewSession(false);
             setAddProjectOpen(true);
+          } else if (actionId === "add-ssh-host") {
+            setSshSettingsState({ open: true, mode: "add", hostId: null });
+          } else if (actionId === "refresh-ssh-hosts") {
+            void handleRefreshSshHostsFromConfig();
           } else if (actionId === "accounts") {
+            setOverviewOpen(false);
+            setSettingsViewOpen(false);
             setAccountsViewOpen(true);
             void refreshAccountsAndQuotas().catch(() => {});
+          } else if (actionId === "settings") {
+            setOverviewOpen(false);
+            setAccountsViewOpen(false);
+            setSettingsViewOpen(true);
           } else if (actionId === "open-current-editor" && activeSession) {
             const folder = activeSession.worktree?.path ?? activeSession.cwd;
             void handleOpenPath(folder, "editor");
@@ -1189,14 +2318,18 @@ export function App() {
             ? es.renameDialog.projectTitle
             : textPrompt?.kind === "rename-group"
               ? es.renameDialog.groupTitle
-              : es.renameDialog.newGroupTitle
+              : textPrompt?.kind === "rename-session"
+                ? es.renameDialog.sessionTitle
+                : es.renameDialog.newGroupTitle
         }
         initialValue={
           textPrompt?.kind === "rename-project"
             ? textPrompt.project.name
             : textPrompt?.kind === "rename-group"
               ? textPrompt.group.name
-              : ""
+              : textPrompt?.kind === "rename-session"
+                ? textPrompt.session.title
+                : ""
         }
         submitLabel={
           textPrompt?.kind === "new-group-and-move"
@@ -1209,6 +2342,55 @@ export function App() {
         }}
         onSubmit={handleTextPromptSubmit}
       />
+
+      <SshHostSettings
+        open={sshSettingsState.open}
+        mode={sshSettingsState.mode}
+        host={
+          sshSettingsState.hostId
+            ? sshHostsById.get(sshSettingsState.hostId) ?? null
+            : null
+        }
+        sessionsById={sessionsById}
+        onClose={() => {
+          setSshSettingsState((prev) => ({ ...prev, open: false }));
+          setExtraFocusTick((n) => n + 1);
+        }}
+        onHostUpdated={(updated) => {
+          setSshHosts((prev) => prev.map((h) => (h.id === updated.id ? updated : h)));
+        }}
+        onHostAdded={(created) => {
+          setSshHosts((prev) => [...prev.filter((h) => h.id !== created.id), created]);
+          setSshSettingsState({ open: true, mode: "edit", hostId: created.id });
+        }}
+        onHostRemoved={(hostId) => {
+          setSshHosts((prev) => prev.filter((h) => h.id !== hostId));
+          setSshSettingsState({ open: false, mode: "edit", hostId: null });
+          setExtraFocusTick((n) => n + 1);
+        }}
+        onRefreshHosts={refreshSshHosts}
+        onOpenTerminal={async (hostId) => {
+          await handleOpenSshTerminal(hostId);
+          setSshSettingsState((prev) => ({ ...prev, open: false }));
+        }}
+        onSelectSession={(sessionId) => {
+          setAccountsViewOpen(false);
+          setOverviewOpen(false);
+          setSettingsViewOpen(false);
+          setExtensionsViewOpen(false);
+          setUsageViewOpen(false);
+          setRecurringViewOpen(false);
+          setSeenAt((prev) => markSeen(sessionId, Date.now(), prev));
+          setLayout((prev) => openSessionTab(prev, sessionId));
+        }}
+      />
+
+      <SshPromptDialog
+        prompt={sshPrompts[0] ?? null}
+        host={sshPrompts[0] ? sshHostsById.get(sshPrompts[0].host) ?? null : null}
+        onAnswer={handleAnswerSshPrompt}
+      />
+
     </div>
   );
 }

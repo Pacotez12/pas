@@ -8,6 +8,8 @@ import {
   replacePaneSession,
   resizeSplit,
   restoreLayout,
+  restoreSidebarLayoutPrefs,
+  serializeLayoutWithPrefs,
   splitPane,
   type GuiLayout,
 } from "./layout";
@@ -160,5 +162,24 @@ describe("state/layout", () => {
       sizes: [35, 65],
     });
     expect(replaced.tabs[0].focusedSessionId).toBe("s3");
+  });
+
+  it("serializa y restaura sidebarCollapsed y sidebarCompact junto con el layout", () => {
+    const layout = openSessionTab({ tabs: [], activeTabId: null }, "s1");
+    const raw = serializeLayoutWithPrefs(layout, {
+      sidebarMode: "project",
+      sidebarCollapsed: true,
+      sidebarCompact: true,
+    });
+    const parsed = JSON.parse(raw) as unknown;
+
+    expect(restoreLayout(parsed, ["s1"]).tabs).toHaveLength(1);
+    expect(restoreSidebarLayoutPrefs(parsed)).toEqual({
+      sidebarMode: "project",
+      sidebarCollapsed: true,
+      sidebarCompact: true,
+    });
+    expect(restoreSidebarLayoutPrefs({ sidebarCollapsed: "yes", sidebarCompact: 1 })).toEqual({});
+    expect(restoreSidebarLayoutPrefs(null)).toEqual({});
   });
 });

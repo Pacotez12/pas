@@ -6,8 +6,10 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::bridge::{Bridge, EventSink, FRONTEND_EVENT_FOCUS_REQUEST};
 
+pub mod app_icon;
 pub mod bridge;
 pub mod commands;
+pub mod windows;
 
 struct TauriEventSink(AppHandle);
 
@@ -49,6 +51,25 @@ pub fn run() {
             let sink = Arc::new(TauriEventSink(app.handle().clone()));
             let bridge = Bridge::new(sock.clone(), sink);
             app.manage(bridge);
+            let icon_app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                commands::apply_saved_icon_to_window(icon_app, None).await;
+            });
+            if let Some(main_win) = app.get_webview_window("main") {
+                let handle = app.handle().clone();
+                main_win.on_window_event(move |event| {
+                    if matches!(
+                        event,
+                        tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed
+                    ) {
+                        for label in ["todos", "mini"] {
+                            if let Some(win) = handle.get_webview_window(label) {
+                                let _ = win.close();
+                            }
+                        }
+                    }
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -62,9 +83,18 @@ pub fn run() {
             commands::create_group,
             commands::rename_group,
             commands::list_sessions,
+            commands::quick_open,
+            commands::quick_new,
+            commands::quick_list,
             commands::create_session,
+            commands::trust_get,
+            commands::trust_set,
             commands::kill_session,
             commands::remove_session,
+            commands::keep_session,
+            commands::gui_focus,
+            commands::quota_refresh,
+            commands::notify_status,
             commands::claude_conversations,
             commands::list_accounts,
             commands::add_account,
@@ -79,6 +109,9 @@ pub fn run() {
             commands::chat_permission,
             commands::chat_cancel,
             commands::chat_history,
+            commands::chat_search,
+            commands::search_global,
+            commands::search_reset_index,
             commands::chat_terminal_command,
             commands::worktree_suggest_branch,
             commands::worktree_branches,
@@ -102,6 +135,45 @@ pub fn run() {
             commands::reconnect,
             commands::load_layout,
             commands::save_layout,
+            commands::terminal_settings,
+            commands::terminal_import_preview,
+            commands::terminal_import_apply,
+            commands::agents_versions,
+            commands::agents_update,
+            commands::read_keybindings,
+            commands::write_keybindings,
+            commands::rename_session,
+            commands::ports_get,
+            commands::ports_set,
+            commands::ports_watch,
+            commands::ports_unwatch,
+            commands::setup_get,
+            commands::setup_save,
+            commands::setup_trust,
+            commands::setup_convert_orca_yaml,
+            commands::setup_retry,
+            commands::setup_skip_and_start,
+            commands::setup_cancel,
+            commands::setup_test,
+            commands::checkpoint_list,
+            commands::checkpoint_plan,
+            commands::checkpoint_restore,
+            commands::checkpoint_note,
+            commands::session_send,
+            commands::pas_rpc,
+            commands::pr_request,
+            commands::diff_get,
+            commands::notes_list,
+            commands::notes_create,
+            commands::notes_update,
+            commands::notes_delete,
+            commands::notes_delete_sent,
+            commands::notes_mark_sent,
+            commands::app_icon_set,
+            windows::open_window,
+            windows::focus_session,
+            windows::set_mini_always_on_top,
+            windows::get_mini_always_on_top,
         ])
         .run(tauri::generate_context!())
         .expect(

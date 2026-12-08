@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { Check, FolderOpen } from "lucide-react";
+import { Check, FolderOpen } from "@phosphor-icons/react";
 import { api, type DiscoveredProject } from "../api/pas";
 import { es } from "../i18n/es";
 
@@ -156,7 +156,7 @@ export function AddProjectDialog({
               className="pas-btn pas-btn-inline"
               onClick={() => void handleChooseFolder()}
             >
-              <FolderOpen size={13} strokeWidth={2} />
+              <FolderOpen size={16} />
               <span>{es.addProjectDialog.chooseFolder}</span>
             </button>
           </div>
@@ -189,7 +189,7 @@ export function AddProjectDialog({
                     <span
                       className={`pas-sug-box${isSelected ? " is-checked" : ""}`}
                     >
-                      {isSelected && <Check size={10} strokeWidth={3} />}
+                      {isSelected && <Check size={12} weight="bold" />}
                     </span>
                     <span className="pas-sug-name">{item.name}</span>
                     <span className="pas-sug-path" title={item.path}>

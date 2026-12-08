@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { GitBranch } from "lucide-react";
+import { GitBranch } from "@phosphor-icons/react";
 import type {
   ProjectInfo,
+  QuickInfo,
   SessionInfo,
   SessionState,
   WorktreeInfo,
@@ -23,6 +24,7 @@ function sessionStateShort(state: SessionState): string {
 
 interface WorktreeRemoveConfirmDialogProps {
   item: WorktreeListItem | null;
+  quickItems: QuickInfo[];
   submitting: boolean;
   error: string | null;
   onCancel: () => void;
@@ -31,11 +33,13 @@ interface WorktreeRemoveConfirmDialogProps {
 
 export function WorktreeRemoveConfirmDialog({
   item,
+  quickItems,
   submitting,
   error,
   onCancel,
   onConfirm,
 }: WorktreeRemoveConfirmDialogProps) {
+  const visibleItem = item;
   const [confirmed, setConfirmed] = useState(false);
 
   useEffect(() => {
@@ -55,9 +59,9 @@ export function WorktreeRemoveConfirmDialog({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [item, submitting, onCancel]);
 
-  if (!item) return null;
+  if (!visibleItem) return null;
 
-  const details = formatLossDetails(item.base, item.status);
+  const details = formatLossDetails(visibleItem.base, visibleItem.status);
 
   return (
     <div
@@ -72,7 +76,7 @@ export function WorktreeRemoveConfirmDialog({
     >
       <div className="pas-dialog-card is-worktree-confirm">
         <h4 id="wt-confirm-remove-title">
-          {es.worktrees.confirmRemoveTitle(item.branch)}
+          {es.worktrees.confirmRemoveTitle(visibleItem.branch)}
         </h4>
 
         <div className="pas-wt-danger">
@@ -89,10 +93,15 @@ export function WorktreeRemoveConfirmDialog({
               </>
             )}
             {details.unmergedLabel && <div>{details.unmergedLabel}</div>}
+            {quickItems.map((quick) => (
+              <div key={quick.session_id}>
+                Su terminal rápida tiene un proceso corriendo{quick.child_cmd ? `: ${quick.child_cmd}` : ""}. Se va a cerrar junto con el worktree.
+              </div>
+            ))}
           </div>
         </div>
 
-        <label className="pas-check" htmlFor="wt-confirm-loss">
+        {(details.uncommittedLabel || details.unmergedLabel) && <label className="pas-check" htmlFor="wt-confirm-loss">
           <input
             id="wt-confirm-loss"
             type="checkbox"
@@ -101,7 +110,7 @@ export function WorktreeRemoveConfirmDialog({
             onChange={(e) => setConfirmed(e.target.checked)}
           />
           <span>{es.worktrees.confirmRemoveCheckbox}</span>
-        </label>
+        </label>}
 
         {error && <p className="pas-field-error">{error}</p>}
 
@@ -117,7 +126,7 @@ export function WorktreeRemoveConfirmDialog({
           <button
             type="button"
             className="pas-btn is-danger"
-            disabled={!confirmed || submitting}
+            disabled={((details.uncommittedLabel || details.unmergedLabel) ? !confirmed : quickItems.length === 0) || submitting}
             onClick={() => {
               if (!confirmed) return;
               void onConfirm();
@@ -125,7 +134,9 @@ export function WorktreeRemoveConfirmDialog({
           >
             {submitting
               ? es.worktrees.removing
-              : es.worktrees.confirmRemoveSubmit}
+              : quickItems.length > 0 && !details.uncommittedLabel && !details.unmergedLabel
+                ? "Cerrar y borrar"
+                : es.worktrees.confirmRemoveSubmit}
           </button>
         </div>
       </div>
@@ -144,6 +155,7 @@ export function WorktreeMergeErrorDialog({
   onClose,
   onOpenSessionInWorktree,
 }: WorktreeMergeErrorDialogProps) {
+  const visibleTarget = target;
   useEffect(() => {
     if (!target) return;
     const onKey = (e: KeyboardEvent) => {
@@ -157,9 +169,9 @@ export function WorktreeMergeErrorDialog({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [target, onClose]);
 
-  if (!target) return null;
+  if (!visibleTarget) return null;
 
-  const isConflict = target.message.toLowerCase().includes("conflict");
+  const isConflict = visibleTarget.message.toLowerCase().includes("conflict");
 
   return (
     <div
@@ -174,14 +186,14 @@ export function WorktreeMergeErrorDialog({
     >
       <div className="pas-dialog-card is-worktree-confirm">
         <h4 id="wt-merge-error-title">
-          {es.worktrees.mergeErrorTitle(target.worktree.branch)}
+          {es.worktrees.mergeErrorTitle(visibleTarget.worktree.branch)}
         </h4>
 
-        <div className="pas-wt-warn">{target.message}</div>
+        <div className="pas-wt-warn">{visibleTarget.message}</div>
 
         <p className="pas-wt-dialog-note">
           {isConflict
-            ? es.worktrees.mergeErrorConflictHint(target.worktree.base)
+            ? es.worktrees.mergeErrorConflictHint(visibleTarget.worktree.base)
             : es.worktrees.mergeErrorGenericHint}
         </p>
 
@@ -189,7 +201,7 @@ export function WorktreeMergeErrorDialog({
           <button
             type="button"
             className="pas-btn"
-            onClick={() => onOpenSessionInWorktree(target.worktree)}
+            onClick={() => onOpenSessionInWorktree(visibleTarget.worktree)}
           >
             {es.worktrees.mergeErrorOpenWorktree}
           </button>
@@ -233,6 +245,7 @@ export function WorktreesDialog({
   onMerge,
   onRemove,
 }: WorktreesDialogProps) {
+  const visibleProject = project;
   useEffect(() => {
     if (!project || suppressed) return;
     const onKey = (e: KeyboardEvent) => {
@@ -246,7 +259,7 @@ export function WorktreesDialog({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [project, suppressed, onClose]);
 
-  if (!project) return null;
+  if (!visibleProject) return null;
 
   return (
     <div
@@ -260,7 +273,7 @@ export function WorktreesDialog({
       }}
     >
       <div className="pas-dialog-card is-worktrees">
-        <h4 id="wt-table-title">{es.worktrees.tableTitle(project.name)}</h4>
+        <h4 id="wt-table-title">{es.worktrees.tableTitle(visibleProject.name)}</h4>
 
         {loading && items.length === 0 ? (
           <p className="pas-wt-empty">{es.worktrees.tableLoading}</p>
@@ -293,7 +306,7 @@ export function WorktreesDialog({
                     <tr key={item.id} data-worktree-branch={item.branch}>
                       <td>
                         <span className="pas-br">
-                          <GitBranch size={10} strokeWidth={2.2} />
+                          <GitBranch size={12} />
                           <span>{item.branch}</span>
                         </span>
                       </td>

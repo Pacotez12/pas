@@ -1,32 +1,105 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  ChevronDown,
-  ChevronRight,
-  Code2,
+  ArrowClockwise,
+  ArrowUUpLeft,
+  Bell,
+  BellSlash,
+  CaretDown,
+  CaretRight,
+  ChartBar,
+  ChatCircle,
+  Code,
   Copy,
-  Folder,
   FolderOpen,
+  FolderPlus,
+  GearSix,
   GitBranch,
+  GitMerge,
+  MagnifyingGlass,
+  PencilSimple,
+  Plugs,
+  PlugsConnected,
   Plus,
+  Repeat,
+  Rows,
+  SidebarSimple,
+  SquaresFour,
   Terminal,
-} from "lucide-react";
+  TerminalWindow,
+  Trash,
+  UserCircle,
+  Wrench,
+  X,
+} from "@phosphor-icons/react";
 import type {
   AccountInfo,
   GroupInfo,
   OpenTarget,
   ProjectInfo,
+  Quota,
   SessionInfo,
   SessionState,
 } from "../api/pas";
+import pasMarkUrl from "../assets/pas-mark-sin-broche.svg";
 import { es } from "../i18n/es";
-import { statusDotClass } from "./Tabs";
+import "../sidebar.css";
+import {
+  formatCountdown,
+  formatSince,
+  groupByState,
+  orderSessionsWithChildren,
+  sessionAgentDisplayName,
+  sessionAgentLogoKind,
+  sessionChangedAtMs,
+  sessionDisplayTitle,
+  sessionNeedsAttention,
+  sessionRowActivity,
+  sessionStateLabel,
+  type SidebarViewMode,
+  formatQuotaTooltipLine,
+} from "../state/sidebar";
+import {
+  ownerAvatarUrl,
+  projectColor,
+  projectInitials,
+} from "../state/projectAvatar";
+import { quotaPillLabel } from "../state/accounts";
+import { AgentLogo } from "./AgentLogo";
+import { SessionStateIndicator, StateIcon } from "./SessionStateIndicator";
+import { flipDeltas, playFlip, prefersReducedMotion } from "../state/motion";
+import {
+  sshHostToSessionState,
+  sshStateIcon,
+  sshStateLabel,
+  type SshHostView,
+} from "../state/ssh";
+import { quotaRing } from "../state/sidebar";
 
 interface SidebarProps {
   groups: GroupInfo[];
   projects: ProjectInfo[];
   sessions: SessionInfo[];
+  accounts: AccountInfo[];
   accountsById: Map<string, AccountInfo>;
+  quotasByAccountId: Map<string, Quota | null>;
+  lastActivityBySessionId: Map<string, string>;
   activeSessionId: string | null;
+  viewMode: SidebarViewMode;
+  onChangeViewMode: (mode: SidebarViewMode) => void;
+  overviewOpen: boolean;
+  onOpenOverview: () => void;
+  paletteOpen: boolean;
+  accountsViewOpen: boolean;
+  settingsViewOpen: boolean;
+  usageViewOpen?: boolean;
+  recurringViewOpen?: boolean;
+  recurringActiveCount?: number;
+  onOpenPalette: () => void;
+  onOpenAccounts: () => void;
+  onOpenSettings: () => void;
+  onOpenUsage?: () => void;
+  onOpenRecurring?: () => void;
+  onOpenExtensions?: () => void;
   onNewSession: () => void;
   onNewSessionForProject: (project: ProjectInfo) => void;
   onSelectSession: (sessionId: string) => void;
@@ -39,7 +112,27 @@ interface SidebarProps {
   onUnpinProject: (projectId: string) => void;
   onRemoveProject: (project: ProjectInfo) => void;
   onOpenWorktrees: (project: ProjectInfo) => void;
+  onOpenPorts?: (project: ProjectInfo) => void;
+  onOpenSetup?: (project: ProjectInfo) => void;
   onRenameGroup: (group: GroupInfo) => void;
+  onKeepSession?: (sessionId: string) => void;
+  compactRows?: boolean;
+  onToggleCompactRows?: () => void;
+  collapsed?: boolean;
+  toggleSidebarShortcut?: string;
+  onToggleCollapsed?: () => void;
+  mutedSessionIds?: ReadonlySet<string>;
+  onRenameSession?: (session: SessionInfo) => void;
+  onToggleMuteSession?: (sessionId: string) => void;
+  onCloseSession?: (sessionId: string) => void;
+  sshHosts?: SshHostView[];
+  selectedSshHostId?: string | null;
+  onSelectSshHost?: (host: SshHostView) => void;
+  onConnectSshHost?: (host: SshHostView) => void;
+  onDisconnectSshHost?: (host: SshHostView) => void;
+  onOpenSshTerminal?: (host: SshHostView) => void;
+  onRefreshSshHosts?: () => void;
+  onAddSshHost?: () => void;
 }
 
 interface RepoContextState {
@@ -55,12 +148,13 @@ interface GroupContextState {
   y: number;
 }
 
-function sessionStateLabel(state: SessionState): string {
-  if (state.state === "running") return es.sessionState.running;
-  if (state.state === "waiting") return es.sessionState.waiting;
-  if (state.state === "idle") return es.sessionState.idle;
-  if (state.code === 0) return es.sessionState.exitedOk;
-  return es.sessionState.exitedError(state.code);
+export function sanitizeSessionActivity(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().replace(/(?:\s*[›>])+$/, "").trim();
+  if (!cleaned || /^[›>❯$%#\s]+$/.test(cleaned)) {
+    return null;
+  }
+  return cleaned;
 }
 
 function folderBasename(path: string): string {
@@ -78,12 +172,130 @@ function clampMenuPosition(x: number, y: number, width: number, height: number) 
   };
 }
 
+export function orderRailProjects(
+  groups: readonly GroupInfo[],
+  projects: readonly ProjectInfo[],
+): ProjectInfo[] {
+  const projectsByGroup = new Map<string, ProjectInfo[]>();
+  for (const project of projects) {
+    const list = projectsByGroup.get(project.group_id) ?? [];
+    list.push(project);
+    projectsByGroup.set(project.group_id, list);
+  }
+  const ordered: ProjectInfo[] = [];
+  const seen = new Set<string>();
+  for (const group of groups) {
+    for (const project of projectsByGroup.get(group.id) ?? []) {
+      ordered.push(project);
+      seen.add(project.id);
+    }
+  }
+  for (const project of projects) {
+    if (!seen.has(project.id)) {
+      ordered.push(project);
+    }
+  }
+  return ordered;
+}
+
+export function repoUrgencyDotClass(
+  repoSessions: readonly SessionInfo[],
+): "is-need" | "is-work" | "is-err" | "is-ok" | "is-interrupted" | null {
+  if (repoSessions.length === 0) return null;
+  if (repoSessions.some(sessionNeedsAttention)) return "is-need";
+  if (repoSessions.some((s) => s.state.state === "running")) return "is-work";
+  if (repoSessions.some((s) => s.state.state === "exited" && s.state.code !== 0)) {
+    return "is-err";
+  }
+  if (repoSessions.every((s) => s.state.state === "interrupted")) {
+    return "is-interrupted";
+  }
+  return "is-ok";
+}
+
+export function formatFlyoutSessionMeta(session: SessionInfo, now: number): string {
+  if (session.state.state === "starting") return es.sessionState.starting;
+  if (session.state.state === "interrupted") {
+    return "interrumpida";
+  }
+  const statusText = sessionNeedsAttention(session)
+    ? "te necesita"
+    : session.state.state === "running"
+      ? "trabajando"
+      : session.state.state === "exited"
+        ? session.state.code === 0
+          ? "terminó"
+          : session.state.code === null
+            ? "terminó con error"
+            : `terminó (${session.state.code})`
+        : "inactiva";
+  return `${statusText} · ${formatSince(sessionChangedAtMs(session), now, session.state)}`;
+}
+
+function ProjectAvatar({
+  project,
+  size = "sm",
+}: {
+  project: ProjectInfo;
+  size?: "sm" | "rail" | "flyout";
+}) {
+  const avatarUrl = ownerAvatarUrl(project.remote_owner);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const showImg = Boolean(avatarUrl && failedUrl !== avatarUrl);
+  const sizeClass =
+    size === "rail" ? " is-rail" : size === "flyout" ? " is-flyout" : "";
+
+  if (showImg && avatarUrl) {
+    return (
+      <img
+        data-testid={size === "sm" ? "project-avatar" : undefined}
+        className={`pas-proj-av${sizeClass}`}
+        src={avatarUrl}
+        alt=""
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setFailedUrl(avatarUrl)}
+      />
+    );
+  }
+
+  return (
+    <span
+      data-testid={size === "sm" ? "project-avatar" : undefined}
+      className={`pas-proj-ini${sizeClass}`}
+      style={{ backgroundColor: projectColor(project.id) }}
+      aria-hidden="true"
+    >
+      {projectInitials(project.name)}
+    </span>
+  );
+}
+
 export function Sidebar({
   groups,
   projects,
   sessions,
+  accounts,
   accountsById,
+  quotasByAccountId,
+  lastActivityBySessionId,
   activeSessionId,
+  viewMode,
+  onChangeViewMode,
+  overviewOpen,
+  onOpenOverview,
+  paletteOpen,
+  accountsViewOpen,
+  settingsViewOpen,
+  usageViewOpen = false,
+  recurringViewOpen = false,
+  recurringActiveCount = 0,
+  onOpenPalette,
+  onOpenAccounts,
+  onOpenSettings,
+  onOpenUsage = () => {},
+  onOpenRecurring = () => {},
+  onOpenExtensions,
   onNewSession,
   onNewSessionForProject,
   onSelectSession,
@@ -96,19 +308,159 @@ export function Sidebar({
   onUnpinProject,
   onRemoveProject,
   onOpenWorktrees,
+  onOpenPorts,
+  onOpenSetup,
   onRenameGroup,
+  onKeepSession,
+  compactRows = false,
+  onToggleCompactRows,
+  collapsed = false,
+  toggleSidebarShortcut,
+  onToggleCollapsed,
+  mutedSessionIds,
+  onRenameSession,
+  onToggleMuteSession,
+  onCloseSession,
+  sshHosts = [],
+  selectedSshHostId = null,
+  onSelectSshHost,
+  onConnectSshHost,
+  onDisconnectSshHost,
+  onOpenSshTerminal,
+  onRefreshSshHosts,
+  onAddSshHost,
 }: SidebarProps) {
+  const [now, setNow] = useState<number>(() => Date.now());
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const [collapsedRepos, setCollapsedRepos] = useState<Set<string>>(new Set());
   const [dragOverGroupId, setDragOverGroupId] = useState<string | null>(null);
   const [repoMenu, setRepoMenu] = useState<RepoContextState | null>(null);
   const [groupMenu, setGroupMenu] = useState<GroupContextState | null>(null);
+  const [sessionMenu, setSessionMenu] = useState<{
+    session: SessionInfo;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [flyout, setFlyout] = useState<{
+    projectId: string;
+    top: number;
+    left: number;
+    arrowTop: number;
+  } | null>(null);
+  const [quotaPopAccountId, setQuotaPopAccountId] = useState<string | null>(null);
+  const lastCloseAtRef = useRef(0);
+  const railRef = useRef<HTMLElement | null>(null);
+  const flyoutRef = useRef<HTMLDivElement | null>(null);
+  const flyoutCloseTimerRef = useRef<number | null>(null);
+  const previousRowRectsRef = useRef<Map<string, number> | null>(null);
+  const flipAnimationsRef = useRef<Map<string, Animation>>(new Map());
+  const firstRowsLayoutRef = useRef(true);
+  void accounts;
+  void quotasByAccountId;
+
+  const hasActiveTimers = sessions.some(
+    (s) => s.state.state === "waiting" || s.state.state === "running",
+  );
 
   useEffect(() => {
-    if (!repoMenu && !groupMenu) return;
+    if (!hasActiveTimers) return;
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [hasActiveTimers]);
+
+  useLayoutEffect(() => {
+    const sidebar = document.querySelector<HTMLElement>(".pas-sidebar");
+    if (!sidebar) return;
+    const rows = new Map<string, number>();
+    sidebar.querySelectorAll<HTMLElement>(".pas-ses[data-session-id]").forEach((row) => {
+      const id = row.dataset.sessionId;
+      if (id) rows.set(id, row.getBoundingClientRect().top);
+    });
+
+    const previous = previousRowRectsRef.current;
+    previousRowRectsRef.current = rows;
+    if (firstRowsLayoutRef.current) {
+      firstRowsLayoutRef.current = false;
+      return;
+    }
+
+    const deltas = flipDeltas(previous ?? new Map(), rows);
+    if (prefersReducedMotion() || document.documentElement.classList.contains("pas-reduced-motion")) {
+      for (const animation of flipAnimationsRef.current.values()) animation.cancel();
+      flipAnimationsRef.current.clear();
+      return;
+    }
+
+    if (previous) {
+      for (const id of rows.keys()) {
+        if (previous.has(id)) continue;
+        const row = sidebar.querySelector<HTMLElement>(`.pas-ses[data-session-id="${CSS.escape(id)}"]`);
+        if (!row) continue;
+        row.classList.add("is-flip-new");
+        window.setTimeout(() => row.classList.remove("is-flip-new"), 200);
+      }
+    }
+
+    for (const [id, animation] of flipAnimationsRef.current) {
+      if (!deltas.has(id)) animation.cancel();
+    }
+    for (const [id, dy] of deltas) {
+      const row = sidebar.querySelector<HTMLElement>(`.pas-ses[data-session-id="${CSS.escape(id)}"]`);
+      if (!row) continue;
+      flipAnimationsRef.current.get(id)?.cancel();
+      const animation = playFlip(row, dy);
+      if (animation) {
+        flipAnimationsRef.current.set(id, animation);
+        void animation.finished.finally(() => {
+          if (flipAnimationsRef.current.get(id) === animation) flipAnimationsRef.current.delete(id);
+        });
+      }
+    }
+  });
+
+  function changeViewMode(next: SidebarViewMode) {
+    onChangeViewMode(next);
+  }
+
+  useEffect(() => {
+    if (!collapsed) {
+      setFlyout(null);
+      if (flyoutCloseTimerRef.current !== null) {
+        window.clearTimeout(flyoutCloseTimerRef.current);
+        flyoutCloseTimerRef.current = null;
+      }
+    }
+  }, [collapsed]);
+
+  useEffect(() => {
+    if (!flyout) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFlyout(null);
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (
+        target &&
+        (flyoutRef.current?.contains(target) || railRef.current?.contains(target))
+      ) {
+        return;
+      }
+      setFlyout(null);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("mousedown", onMouseDown);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mousedown", onMouseDown);
+    };
+  }, [flyout]);
+
+  useEffect(() => {
+    if (!repoMenu && !groupMenu && !sessionMenu) return;
     const close = () => {
       setRepoMenu(null);
       setGroupMenu(null);
+      setSessionMenu(null);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
@@ -119,7 +471,7 @@ export function Sidebar({
       window.removeEventListener("mousedown", close);
       window.removeEventListener("keydown", onKey);
     };
-  }, [repoMenu, groupMenu]);
+  }, [repoMenu, groupMenu, sessionMenu]);
 
   const projectsByGroup = new Map<string, ProjectInfo[]>();
   for (const project of projects) {
@@ -131,13 +483,14 @@ export function Sidebar({
   const sessionsByProject = new Map<string, SessionInfo[]>();
   const ungroupedSessions: SessionInfo[] = [];
   const knownProjectIds = new Set(projects.map((p) => p.id));
+  const sshTerminalIds = new Set(sshHosts.flatMap((h) => h.terminal_session_ids));
 
   for (const session of sessions) {
     if (session.project_id && knownProjectIds.has(session.project_id)) {
       const list = sessionsByProject.get(session.project_id) ?? [];
       list.push(session);
       sessionsByProject.set(session.project_id, list);
-    } else {
+    } else if (!sshTerminalIds.has(session.id)) {
       ungroupedSessions.push(session);
     }
   }
@@ -160,48 +513,61 @@ export function Sidebar({
     });
   }
 
-  function renderSession(session: SessionInfo, indentClass: "is-sub" | "is-sub0" | "") {
-    const isActive = session.id === activeSessionId;
-    const account = session.account_id
-      ? accountsById.get(session.account_id)
-      : undefined;
-    const stateLabel = sessionStateLabel(session.state);
-    const metaParts: string[] = [];
-    if (session.mode === "chat") {
-      metaParts.push(es.chat.modeTag);
-    }
-    if (account) {
-      metaParts.push(account.name);
-    }
-    metaParts.push(stateLabel);
-    const metaText = metaParts.join(" · ");
-    const branch = session.worktree?.branch ?? null;
+  function renderRowActions(session: SessionInfo) {
+    const isMuted = mutedSessionIds?.has(session.id) ?? false;
     return (
-      <button
-        key={session.id}
-        type="button"
-        className={`pas-ses${indentClass ? ` ${indentClass}` : ""}${isActive ? " is-active" : ""}`}
-        data-session-id={session.id}
-        onClick={() => onSelectSession(session.id)}
-      >
-        <span className={`pas-dot ${statusDotClass(session.state)}`} />
-        <span className="pas-ses-text">
-          <span className="pas-ses-title" style={{ display: "block" }}>
-            {session.title}
-          </span>
-          <small className="pas-ses-meta">
-            {branch ? (
-              <span className="pas-br" title={branch}>
-                <GitBranch size={10} strokeWidth={2.2} />
-                <span>{branch}</span>
-              </span>
-            ) : (
-              metaText
-            )}
-          </small>
-        </span>
-      </button>
+      <div className="pas-row-acts">
+        <button
+          type="button"
+          className="pas-row-act"
+          aria-label={es.sidebar.actionRename}
+          onClick={(e) => {
+            e.stopPropagation();
+            onRenameSession?.(session);
+          }}
+        >
+          <PencilSimple size={14} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className={`pas-row-act${isMuted ? " is-active" : ""}`}
+          aria-label={isMuted ? es.sidebar.actionUnmute : es.sidebar.actionMute}
+          aria-pressed={isMuted}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleMuteSession?.(session.id);
+          }}
+        >
+          {isMuted ? (
+            <Bell size={14} aria-hidden="true" />
+          ) : (
+            <BellSlash size={14} aria-hidden="true" />
+          )}
+        </button>
+        <button
+          type="button"
+          className="pas-row-act is-danger"
+          aria-label={es.sidebar.actionClose}
+          onClick={(e) => {
+            e.stopPropagation();
+            // Al cerrar, la fila de abajo sube bajo el puntero: un doble click no tiene que cerrar también esa.
+            if (e.detail > 1 || Date.now() - lastCloseAtRef.current < 500) return;
+            lastCloseAtRef.current = Date.now();
+            onCloseSession?.(session.id);
+          }}
+        >
+          <X size={14} aria-hidden="true" />
+        </button>
+      </div>
     );
+  }
+
+  function renderSession(
+    session: SessionInfo,
+    indentClass: "is-sub" | "is-sub0" | "",
+    isChild = false,
+  ) {
+    return renderStateRow(session, isChild, indentClass);
   }
 
   const repoMenuPos = repoMenu
@@ -220,22 +586,629 @@ export function Sidebar({
   const groupMenuPos = groupMenu
     ? clampMenuPosition(groupMenu.x, groupMenu.y, 200, 60)
     : null;
+  const sessionMenuPos = sessionMenu
+    ? clampMenuPosition(sessionMenu.x, sessionMenu.y, 200, 60)
+    : null;
+
+  const projectsById = new Map(projects.map((p) => [p.id, p]));
+  const sessionsById = new Map(sessions.map((s) => [s.id, s]));
+  const stateGroups = groupByState(sessions);
+  const shownSessionCount =
+    stateGroups.needs.length +
+    stateGroups.starting.length +
+    stateGroups.working.length +
+    stateGroups.interrupted.length +
+    stateGroups.done.length;
+
+  function renderStateIndicator(state: SessionState) {
+    return <StateIcon state={state} hasWorked />;
+  }
+
+  function renderStateRow(
+    session: SessionInfo,
+    isChild = false,
+    indentClass: "is-sub" | "is-sub0" | "" = "",
+  ) {
+    const isActive = session.id === activeSessionId;
+    const isMuted = mutedSessionIds?.has(session.id) ?? false;
+    const isInterrupted = session.state.state === "interrupted";
+    const needs = sessionNeedsAttention(session);
+    const isCompactRow = compactRows && !needs;
+    const logoKind = sessionAgentLogoKind(session, accountsById);
+    const account = session.account_id
+      ? accountsById.get(session.account_id)
+      : undefined;
+    const agentName = sessionAgentDisplayName(session, accountsById);
+    const accountOrAgentName = account?.name ?? agentName;
+    const branch = session.worktree?.branch ?? null;
+    const liveChatActivity = lastActivityBySessionId.get(session.id) ?? null;
+    const liveActivity = sanitizeSessionActivity(
+      session.mode === "chat"
+        ? liveChatActivity
+        : (session.last_line?.trim() || null),
+    );
+    const autoClose = session.auto_close;
+    const countdown =
+      autoClose && !autoClose.kept && autoClose.closes_at
+        ? `Se cierra en ${formatCountdown(autoClose.closes_at, now)}`
+        : null;
+    const rowActivity = sanitizeSessionActivity(sessionRowActivity(session, liveChatActivity));
+    const activity = countdown ?? rowActivity ?? branch;
+    const tooltipActivity = session.restored ? "pas se reinició" : activity;
+    const fullSub = [accountOrAgentName, tooltipActivity]
+      .filter((part): part is string => Boolean(part && part.trim().length > 0))
+      .join(" · ");
+    const timeLabel = formatSince(sessionChangedAtMs(session), now, session.state);
+
+    return (
+      <div
+        key={session.id}
+        className={`pas-st-row-wrap${isActive ? " is-active" : ""}${isCompactRow ? " is-compact" : ""}`}
+        data-session-id={session.id}
+        data-state={session.state.state}
+        onClick={() => onSelectSession(session.id)}
+      >
+        <button
+          type="button"
+          className={`pas-ses${indentClass ? ` ${indentClass}` : ""}${isChild ? " is-child" : ""}${isActive ? " is-active" : ""}${isCompactRow ? " is-compact" : ""}${isInterrupted ? " is-interrupted" : ""} pas-st-row`}
+          data-session-id={session.id}
+          onClick={(e) => {
+            e.stopPropagation();
+            onSelectSession(session.id);
+          }}
+          onContextMenu={(e) => {
+            if (autoClose && !autoClose.kept && onKeepSession) {
+              e.preventDefault();
+              setRepoMenu(null);
+              setGroupMenu(null);
+              setSessionMenu({ session, x: e.clientX, y: e.clientY });
+            }
+          }}
+        >
+          <span className="pas-st-lead">
+            {logoKind && (
+              <span className="pas-ses-logo" aria-hidden="true">
+                <AgentLogo agent={logoKind} size={15} />
+              </span>
+            )}
+            {session.mode === "chat" ? <ChatCircle data-testid="mode-icon" data-mode="chat" size={14} aria-hidden="true" /> : <TerminalWindow data-testid="mode-icon" data-mode="terminal" size={14} aria-hidden="true" />}
+            <SessionStateIndicator session={session} />
+          </span>
+          <span className="pas-st-copy">
+            <span className="pas-st-title pas-srow-title" title={fullSub ? `${session.title} · ${fullSub}` : session.title}>
+              {sessionDisplayTitle(session.title)}
+            </span>
+          </span>
+          <span className="pas-st-right">
+            {isMuted && <BellSlash size={12} className="pas-st-muted-ico" aria-hidden="true" />}
+            {session.pr && <span className="pas-st-time">#{session.pr.number}</span>}
+            <span className="pas-st-time">{timeLabel}</span>
+          </span>
+        </button>
+        {renderRowActions(session)}
+      </div>
+    );
+  }
+
+  function cancelCloseFlyout() {
+    if (flyoutCloseTimerRef.current !== null) {
+      window.clearTimeout(flyoutCloseTimerRef.current);
+      flyoutCloseTimerRef.current = null;
+    }
+  }
+
+  function scheduleCloseFlyout() {
+    cancelCloseFlyout();
+    flyoutCloseTimerRef.current = window.setTimeout(() => {
+      setFlyout(null);
+      flyoutCloseTimerRef.current = null;
+    }, 160);
+  }
+
+  function openFlyoutFor(projectId: string, anchor: HTMLElement) {
+    cancelCloseFlyout();
+    const rect = anchor.getBoundingClientRect();
+    const repoSessions = sessionsByProject.get(projectId) ?? [];
+    const estimatedHeight = Math.min(360, 44 + Math.max(1, repoSessions.length) * 44 + 16);
+    const top = Math.max(8, Math.min(rect.top - 8, window.innerHeight - estimatedHeight - 8));
+    const arrowTop = Math.max(12, Math.min(rect.top + rect.height / 2 - top - 6, estimatedHeight - 24));
+    const left = Math.max(rect.right + 10, 66);
+    setFlyout({ projectId, top, left, arrowTop });
+  }
+
+  function handleFlyoutBlur(e: React.FocusEvent<HTMLElement>) {
+    const next = e.relatedTarget as Node | null;
+    if (
+      next &&
+      (flyoutRef.current?.contains(next) ||
+        (railRef.current?.contains(next) &&
+          (next as HTMLElement).closest?.('[data-testid="rail-repo"]')))
+    ) {
+      return;
+    }
+    setFlyout(null);
+  }
+
+  if (collapsed) {
+    const railProjects = orderRailProjects(groups, projects);
+    const flyoutProject = flyout ? projectsById.get(flyout.projectId) ?? null : null;
+    const flyoutGrouped = flyoutProject
+      ? groupByState(sessionsByProject.get(flyoutProject.id) ?? [])
+      : null;
+    const flyoutSessions = flyoutGrouped
+      ? [
+          ...flyoutGrouped.needs,
+          ...flyoutGrouped.starting,
+          ...flyoutGrouped.working,
+          ...flyoutGrouped.done,
+          ...flyoutGrouped.interrupted,
+        ]
+      : [];
+    const expandTitle = toggleSidebarShortcut
+      ? `${es.sidebar.expandSidebar} (${toggleSidebarShortcut})`
+      : es.sidebar.expandSidebar;
+
+    return (
+      <aside ref={railRef} className="pas-sidebar is-collapsed">
+        <img src={pasMarkUrl} alt="" className="pas-brand-mark is-rail" />
+        <button
+          type="button"
+          className="pas-brand-btn"
+          data-testid="sidebar-collapse"
+          title={expandTitle}
+          aria-label={es.sidebar.expandSidebar}
+          aria-expanded={false}
+          onClick={onToggleCollapsed}
+        >
+          <SidebarSimple size={16} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className={`pas-brand-gear is-rail${settingsViewOpen ? " is-active" : ""}`}
+          title={es.app.settingsTooltip}
+          aria-label={es.app.settingsTooltip}
+          aria-pressed={settingsViewOpen}
+          onClick={onOpenSettings}
+        >
+          <GearSix size={16} weight={settingsViewOpen ? "fill" : "regular"} aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          className="pas-rail-btn is-primary pas-new-btn"
+          aria-label={es.sidebar.newSession}
+          title={`${es.sidebar.newSession} (${es.sidebar.newSessionShortcut})`}
+          onClick={onNewSession}
+        >
+          <Plus size={16} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="pas-rail-btn"
+          aria-label={es.sidebar.search}
+          aria-pressed={paletteOpen}
+          title={`${es.sidebar.search} (${es.sidebar.searchShortcut})`}
+          onClick={onOpenPalette}
+        >
+          <MagnifyingGlass size={16} weight={paletteOpen ? "fill" : "regular"} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className={`pas-rail-btn${overviewOpen ? " is-active" : ""}`}
+          aria-label={es.sidebar.all}
+          aria-pressed={overviewOpen}
+          title={es.sidebar.all}
+          onClick={onOpenOverview}
+        >
+          <SquaresFour
+            size={16}
+            weight={overviewOpen || stateGroups.needs.length > 0 ? "fill" : "regular"}
+            aria-hidden="true"
+          />
+          {stateGroups.needs.length > 0 && <i className="pas-rail-dot is-need" aria-hidden="true" />}
+        </button>
+        <button
+          type="button"
+          className={`pas-rail-btn${accountsViewOpen ? " is-active" : ""}`}
+          aria-label={es.accounts.title}
+          aria-pressed={accountsViewOpen}
+          data-testid="sidebar-accounts-nav"
+          title={es.accounts.title}
+          onClick={onOpenAccounts}
+        >
+          <UserCircle size={16} weight={accountsViewOpen ? "fill" : "regular"} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className={`pas-rail-btn${recurringViewOpen ? " is-active" : ""}`}
+          aria-label="Recurrentes"
+          aria-pressed={recurringViewOpen}
+          data-testid="sidebar-recurring-nav"
+          title="Recurrentes"
+          onClick={onOpenRecurring}
+        >
+          <Repeat size={16} weight={recurringViewOpen ? "fill" : "regular"} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className={`pas-rail-btn${usageViewOpen ? " is-active" : ""}`}
+          aria-label="Uso"
+          aria-pressed={usageViewOpen}
+          data-testid="sidebar-usage-nav"
+          title="Uso"
+          onClick={onOpenUsage}
+        >
+          <ChartBar size={16} weight={usageViewOpen ? "fill" : "regular"} aria-hidden="true" />
+        </button>
+        {onOpenExtensions && (
+          <button
+            type="button"
+            className="pas-rail-btn"
+            aria-label={es.sidebar.extensionsNav}
+            data-testid="sidebar-extensions-nav"
+            title={es.sidebar.extensionsNav}
+            onClick={onOpenExtensions}
+          >
+            <Code size={16} aria-hidden="true" />
+          </button>
+        )}
+
+        <hr className="pas-rail-sep" />
+
+        <div className="pas-sidebar-scroll pas-rail-repos">
+          {railProjects.map((project) => {
+            const repoSessions = sessionsByProject.get(project.id) ?? [];
+            const needsCount = repoSessions.filter(sessionNeedsAttention).length;
+            const urgencyClass = repoUrgencyDotClass(repoSessions);
+            const isRepoActive = repoSessions.some((s) => s.id === activeSessionId);
+            const isFlyoutOpen = flyout?.projectId === project.id;
+            return (
+              <button
+                key={project.id}
+                type="button"
+                data-testid="rail-repo"
+                className={`pas-rail-repo${isRepoActive ? " is-active" : ""}${isFlyoutOpen ? " is-open" : ""}`}
+                aria-label={`${project.name}, ${es.statusBar.sessionCount(repoSessions.length)}`}
+                aria-expanded={isFlyoutOpen}
+                onMouseEnter={(e) => openFlyoutFor(project.id, e.currentTarget)}
+                onMouseLeave={scheduleCloseFlyout}
+                onFocus={(e) => openFlyoutFor(project.id, e.currentTarget)}
+                onBlur={handleFlyoutBlur}
+                onClick={(e) => openFlyoutFor(project.id, e.currentTarget)}
+              >
+                <ProjectAvatar project={project} size="rail" />
+                {urgencyClass && (
+                  <i className={`pas-rail-dot ${urgencyClass}`} aria-hidden="true" />
+                )}
+                {needsCount > 0 && (
+                  <span className="pas-rail-cnt" aria-hidden="true">
+                    {needsCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {flyout && flyoutProject && (
+          <div
+            ref={flyoutRef}
+            data-testid="rail-flyout"
+            className="pas-rail-flyout"
+            role="region"
+            aria-label={flyoutProject.name}
+            style={{
+              top: flyout.top,
+              left: flyout.left,
+              ["--pas-flyout-arrow-top" as string]: `${flyout.arrowTop}px`,
+            }}
+            onMouseEnter={cancelCloseFlyout}
+            onMouseLeave={scheduleCloseFlyout}
+            onBlur={handleFlyoutBlur}
+          >
+            <div className="pas-rail-flyout-hd">
+              <ProjectAvatar project={flyoutProject} size="flyout" />
+              <span>{flyoutProject.name}</span>
+            </div>
+            {flyoutSessions.length === 0 ? (
+              <div className="pas-rail-flyout-empty">
+                <span>{es.sidebar.noSessionsInRepo}</span>
+                <button
+                  type="button"
+                  className="pas-rail-flyout-new"
+                  onClick={() => {
+                    setFlyout(null);
+                    onNewSessionForProject(flyoutProject);
+                  }}
+                >
+                  <Plus size={12} aria-hidden="true" />
+                  <span>{es.sidebar.newSession}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="pas-rail-flyout-list">
+                {flyoutSessions.map((session) => {
+                  const logoKind = sessionAgentLogoKind(session, accountsById);
+                  const meta = formatFlyoutSessionMeta(session, now);
+                  return (
+                    <button
+                      key={session.id}
+                      type="button"
+                      className={`pas-rail-flyout-row${session.id === activeSessionId ? " is-active" : ""}`}
+                      data-session-id={session.id}
+                      onClick={() => {
+                        setFlyout(null);
+                        onSelectSession(session.id);
+                      }}
+                    >
+                      <span className="pas-rail-flyout-title">
+                        {sessionDisplayTitle(session.title)}
+                      </span>
+                      <small className="pas-rail-flyout-meta">
+                        {logoKind && <AgentLogo agent={logoKind} size={11} />}
+                        <span>{meta}</span>
+                      </small>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </aside>
+    );
+  }
+
+  const collapseTitle = toggleSidebarShortcut
+    ? `${es.sidebar.collapseSidebar} (${toggleSidebarShortcut})`
+    : es.sidebar.collapseSidebar;
 
   return (
     <aside className="pas-sidebar">
-      <button type="button" className="pas-new-btn" onClick={onNewSession}>
-        <Plus size={14} strokeWidth={2.4} />
+      <div className="pas-brand">
+        <img src={pasMarkUrl} alt="" className="pas-brand-mark" />
+        <span className="pas-brand-name">{es.app.name}</span>
+        <div className="pas-brand-actions">
+          <button
+            type="button"
+            className="pas-brand-btn"
+            data-testid="sidebar-collapse"
+            title={collapseTitle}
+            aria-label={es.sidebar.collapseSidebar}
+            aria-expanded={true}
+            onClick={onToggleCollapsed}
+          >
+            <SidebarSimple size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className={`pas-brand-gear${settingsViewOpen ? " is-active" : ""}`}
+            title={es.app.settingsTooltip}
+            aria-label={es.app.settingsTooltip}
+            aria-pressed={settingsViewOpen}
+            onClick={onOpenSettings}
+          >
+            <GearSix size={16} weight={settingsViewOpen ? "fill" : "regular"} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      <button type="button" className="pas-nav-item is-primary pas-new-btn" onClick={onNewSession}>
+        <Plus size={16} />
         <span>{es.sidebar.newSession}</span>
         <kbd>{es.sidebar.newSessionShortcut}</kbd>
       </button>
 
-      <div className="pas-sidebar-scroll">
-        {groups.length === 0 && ungroupedSessions.length === 0 && (
-          <div className="pas-sidebar-empty">
-            <p>{es.sidebar.emptyProjects}</p>
-            <span>{es.sidebar.emptyProjectsHint}</span>
-          </div>
+      <button
+        type="button"
+        className="pas-nav-item"
+        aria-pressed={paletteOpen}
+        onClick={onOpenPalette}
+      >
+        <MagnifyingGlass size={16} weight={paletteOpen ? "fill" : "regular"} />
+        <span>{es.sidebar.search}</span>
+        <kbd>{es.sidebar.searchShortcut}</kbd>
+      </button>
+
+      <button
+        type="button"
+        className={`pas-nav-item${overviewOpen ? " is-active" : ""}`}
+        aria-pressed={overviewOpen}
+        onClick={onOpenOverview}
+      >
+        <SquaresFour
+          size={16}
+          weight={overviewOpen || stateGroups.needs.length > 0 ? "fill" : "regular"}
+        />
+        <span>{es.sidebar.all}</span>
+        {stateGroups.needs.length > 0 && (
+          <span className="pas-nav-cnt">
+            <span>{stateGroups.needs.length}</span>
+          </span>
         )}
+      </button>
+
+      <button
+        type="button"
+        className={`pas-nav-item${usageViewOpen ? " is-active" : ""}`}
+        aria-pressed={usageViewOpen}
+        data-testid="sidebar-usage-nav"
+        onClick={onOpenUsage}
+      >
+        <ChartBar size={16} weight={usageViewOpen ? "fill" : "regular"} />
+        <span>Uso</span>
+      </button>
+
+      <button
+        type="button"
+        className={`pas-nav-item${recurringViewOpen ? " is-active" : ""}`}
+        aria-pressed={recurringViewOpen}
+        data-testid="sidebar-recurring-nav"
+        onClick={onOpenRecurring}
+      >
+        <Repeat size={16} weight={recurringViewOpen ? "fill" : "regular"} aria-hidden="true" />
+        <span>Recurrentes</span>
+        {recurringActiveCount > 0 && (
+          <span
+            style={{
+              marginLeft: "auto",
+              color: "var(--mu)",
+              fontSize: "11.5px",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            {recurringActiveCount}
+          </span>
+        )}
+      </button>
+
+      <button
+        type="button"
+        className={`pas-nav-item${accountsViewOpen ? " is-active" : ""}`}
+        aria-pressed={accountsViewOpen}
+        data-testid="sidebar-accounts-nav"
+        onClick={onOpenAccounts}
+      >
+        <UserCircle size={16} weight={accountsViewOpen ? "fill" : "regular"} />
+        <span>{es.accounts.title}</span>
+      </button>
+
+      {onOpenExtensions && <button type="button" className="pas-nav-item" onClick={onOpenExtensions} data-testid="sidebar-extensions-nav"><Code size={16} /><span>Skills y MCP</span></button>}
+
+      <div className="pas-sb-seg">
+        <span>
+          {es.sidebar.sessionsCount(
+            shownSessionCount,
+          )}
+        </span>
+        <div className="pas-seg-controls">
+          <div
+            className="pas-seg-sw"
+            data-sidebar-mode={viewMode}
+            role="group"
+            aria-label={es.sidebar.sessionsCount(
+              shownSessionCount,
+            )}
+          >
+            <span className="pas-sb-seg-ind" aria-hidden="true" />
+            <button
+              type="button"
+              data-sidebar-mode="state"
+              className={`pas-sb-seg-btn${viewMode === "state" ? " is-active" : ""}`}
+              aria-pressed={viewMode === "state"}
+              onClick={() => changeViewMode("state")}
+            >
+              {es.sidebar.modeState}
+            </button>
+            <button
+              type="button"
+              data-sidebar-mode="project"
+              className={`pas-sb-seg-btn${viewMode === "project" ? " is-active" : ""}`}
+              aria-pressed={viewMode === "project"}
+              onClick={() => changeViewMode("project")}
+            >
+              {es.sidebar.modeProject}
+            </button>
+          </div>
+          <button
+            type="button"
+            className={`pas-seg-compact${compactRows ? " is-active" : ""}`}
+            data-testid="sidebar-compact"
+            title={es.sidebar.compactRows}
+            aria-label={es.sidebar.compactRows}
+            aria-pressed={compactRows}
+            onClick={onToggleCompactRows}
+          >
+            <Rows size={14} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      <div className="pas-sidebar-scroll">
+        {viewMode === "state" ? (
+          <div className="pas-state-list">
+            {stateGroups.needs.length > 0 && (
+              <>
+                <div className="pas-st-group">
+                  <StateIcon state={{ state: "waiting" }} hasWorked />
+                  <b>{es.sidebar.stateGroups.needs}</b>
+                  <span>{stateGroups.needs.length}</span>
+                </div>
+                {orderSessionsWithChildren(stateGroups.needs).map((r) =>
+                  renderStateRow(r.session, r.indented),
+                )}
+              </>
+            )}
+            {stateGroups.working.length > 0 && (
+              <>
+                <div className="pas-st-group">
+                  <StateIcon state={{ state: "running" }} hasWorked />
+                  <b>{es.sidebar.stateGroups.working}</b>
+                  <span>{stateGroups.working.length}</span>
+                </div>
+                {orderSessionsWithChildren(stateGroups.working).map((r) =>
+                  renderStateRow(r.session, r.indented),
+                )}
+              </>
+            )}
+            {stateGroups.starting.length > 0 && (
+              <>
+                <div className="pas-st-group">
+                  <StateIcon state={{ state: "starting" }} hasWorked />
+                  <b>{es.sessionState.starting}</b>
+                  <span>{stateGroups.starting.length}</span>
+                </div>
+                {orderSessionsWithChildren(stateGroups.starting).map((r) =>
+                  renderStateRow(r.session, r.indented),
+                )}
+              </>
+            )}
+            {stateGroups.interrupted.length > 0 && (
+              <>
+                <div className="pas-st-group">
+                  <StateIcon state={{ state: "interrupted" }} hasWorked />
+                  <b>{es.sidebar.stateGroups.interrupted}</b>
+                  <span>{stateGroups.interrupted.length}</span>
+                </div>
+                {orderSessionsWithChildren(stateGroups.interrupted).map((r) =>
+                  renderStateRow(r.session, r.indented),
+                )}
+              </>
+            )}
+            {stateGroups.done.length > 0 && (
+              <>
+                <div className="pas-st-group">
+                  <StateIcon state={{ state: "idle" }} hasWorked />
+                  <b>{es.sidebar.stateGroups.done}</b>
+                  <span>{stateGroups.done.length}</span>
+                </div>
+                {orderSessionsWithChildren(stateGroups.done).map((r) =>
+                  renderStateRow(r.session, r.indented),
+                )}
+              </>
+            )}
+            <div className="pas-projects-section">
+              <div className="pas-st-group"><b>Proyectos</b><span>{projects.length}</span></div>
+              {projects.map((project) => (
+                <button key={project.id} type="button" className="pas-rep pas-project-summary" onClick={() => {
+                  const first = sessionsByProject.get(project.id)?.[0];
+                  if (first) onSelectSession(first.id);
+                }}>
+                  <ProjectAvatar project={project} size="sm" />
+                  <span className="pas-rep-name">{project.name}</span>
+                  <span className="pas-fam-cnt">{sessionsByProject.get(project.id)?.length ?? 0}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <>
+            {groups.length === 0 && ungroupedSessions.length === 0 && (
+              <div className="pas-sidebar-empty">
+                <p>{es.sidebar.emptyProjects}</p>
+                <span>{es.sidebar.emptyProjectsHint}</span>
+              </div>
+            )}
 
         {groups.map((group) => {
           const groupProjects = projectsByGroup.get(group.id) ?? [];
@@ -305,31 +1278,27 @@ export function Sidebar({
                 }}
               >
                 {isGroupClosed ? (
-                  <ChevronRight size={11} strokeWidth={2.5} />
+                  <CaretRight size={12} />
                 ) : (
-                  <ChevronDown size={11} strokeWidth={2.5} />
+                  <CaretDown size={12} />
                 )}
+                {singleProject && <ProjectAvatar project={singleProject} size="sm" />}
                 <span className="pas-fam-name">{group.name}</span>
                 <span className="pas-fam-cnt">
                   {es.sidebar.repoCount(groupProjects.length)}
                 </span>
                 {isGroupClosed && groupSessions.length > 0 && (
                   <span className="pas-mini-dots">
-                    {groupSessions.map((s) => (
-                      <span
-                        key={s.id}
-                        className={`pas-dot ${statusDotClass(s.state)}`}
-                      />
-                    ))}
+                    {groupSessions.map((s) => <SessionStateIndicator key={s.id} session={s} />)}
                   </span>
                 )}
               </button>
 
               {!isGroupClosed && singleProject && (
                 <div>
-                  {(sessionsByProject.get(singleProject.id) ?? []).map((s) =>
-                    renderSession(s, "is-sub0"),
-                  )}
+                  {orderSessionsWithChildren(
+                    sessionsByProject.get(singleProject.id) ?? [],
+                  ).map((r) => renderSession(r.session, "is-sub0", r.indented))}
                 </div>
               )}
 
@@ -365,20 +1334,16 @@ export function Sidebar({
                         }}
                       >
                         {isRepoClosed ? (
-                          <ChevronRight size={10} strokeWidth={2.6} />
+                          <CaretRight size={12} />
                         ) : (
-                          <ChevronDown size={10} strokeWidth={2.6} />
+                          <CaretDown size={12} />
                         )}
+                        <ProjectAvatar project={project} size="sm" />
                         <span className="pas-rep-name">{project.name}</span>
                         {showBase && <small>{base}</small>}
                         {isRepoClosed && repoSessions.length > 0 && (
                           <span className="pas-mini-dots">
-                            {repoSessions.map((s) => (
-                              <span
-                                key={s.id}
-                                className={`pas-dot ${statusDotClass(s.state)}`}
-                              />
-                            ))}
+                            {repoSessions.map((s) => <SessionStateIndicator key={s.id} session={s} />)}
                           </span>
                         )}
                       </button>
@@ -400,16 +1365,187 @@ export function Sidebar({
             {ungroupedSessions.map((s) => renderSession(s, ""))}
           </div>
         )}
+
+            <button
+              type="button"
+              className="pas-add-project pas-proj-add-row"
+              onClick={onAddProject}
+            >
+              <Plus size={16} />
+              <span>{es.sidebar.addProject}</span>
+            </button>
+          </>
+        )}
+
+        {sshHosts.length > 0 && (
+          <div className="pas-ssh-section-sb">
+            <div className="pas-st-group pas-ssh-grp">
+              <b>Hosts SSH</b>
+              <span>{sshHosts.length}</span>
+              {(onRefreshSshHosts || onAddSshHost) && (
+                <span className="pas-ssh-grp-acts">
+                  {onRefreshSshHosts && (
+                    <button
+                      type="button"
+                      className="pas-row-act"
+                      title="Actualizar desde ~/.ssh/config"
+                      aria-label="Actualizar hosts SSH"
+                      onClick={onRefreshSshHosts}
+                    >
+                      <ArrowClockwise size={13} aria-hidden="true" />
+                    </button>
+                  )}
+                  {onAddSshHost && (
+                    <button
+                      type="button"
+                      className="pas-row-act"
+                      title="Agregar host SSH"
+                      aria-label="Agregar host SSH"
+                      onClick={onAddSshHost}
+                    >
+                      <Plus size={13} aria-hidden="true" />
+                    </button>
+                  )}
+                </span>
+              )}
+            </div>
+            {sshHosts.map((host) => {
+              const iconKind = sshStateIcon(host.state);
+              const iconState = sshHostToSessionState(host.state);
+              const isSelected = selectedSshHostId === host.id;
+              const isConn = host.state.state === "connected";
+              const isWorking =
+                host.state.state === "connecting" ||
+                host.state.state === "reconnecting";
+              return (
+                <div key={host.id} className="pas-ssh-host-wrap">
+                  <div className={`pas-ssh-row-wrap${isSelected ? " is-active" : ""}`}>
+                    <button
+                      type="button"
+                      className={`pas-ssh-row${isSelected ? " is-active" : ""}${
+                        host.state.state === "disconnected" ? " is-idle" : ""
+                      }`}
+                      onClick={() => onSelectSshHost?.(host)}
+                    >
+                      <span className="pas-ssh-ico" aria-hidden="true">
+                        {iconKind && <StateIcon state={iconState} hasWorked size={14} />}
+                      </span>
+                      <span className="pas-ssh-copy">
+                        <span className="pas-ssh-name">{host.name}</span>
+                        <small className="pas-ssh-state">{sshStateLabel(host.state)}</small>
+                      </span>
+                    </button>
+                    <div className="pas-ssh-row-acts">
+                      {isConn && onOpenSshTerminal && (
+                        <button
+                          type="button"
+                          className="pas-row-act"
+                          title={`Abrir terminal en ${host.name}`}
+                          aria-label={`Abrir terminal en ${host.name}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenSshTerminal(host);
+                          }}
+                        >
+                          <TerminalWindow size={14} aria-hidden="true" />
+                        </button>
+                      )}
+                      {(isConn || isWorking) && onDisconnectSshHost ? (
+                        <button
+                          type="button"
+                          className="pas-row-act"
+                          title={`Desconectar ${host.name}`}
+                          aria-label={`Desconectar ${host.name}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDisconnectSshHost(host);
+                          }}
+                        >
+                          <Plugs size={14} aria-hidden="true" />
+                        </button>
+                      ) : (
+                        onConnectSshHost && (
+                          <button
+                            type="button"
+                            className="pas-row-act"
+                            title={`Conectar a ${host.name}`}
+                            aria-label={`Conectar a ${host.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onConnectSshHost(host);
+                            }}
+                          >
+                            <PlugsConnected size={14} aria-hidden="true" />
+                          </button>
+                        )
+                      )}
+                      {onSelectSshHost && (
+                        <button
+                          type="button"
+                          className="pas-row-act"
+                          title={`Ajustes de ${host.name}`}
+                          aria-label={`Ajustes de ${host.name}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectSshHost(host);
+                          }}
+                        >
+                          <GearSix size={14} aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {host.terminal_session_ids.map((sid) => {
+                    const sess = sessionsById.get(sid);
+                    const subActive = sid === activeSessionId;
+                    return (
+                      <button
+                        key={sid}
+                        type="button"
+                        className={`pas-ssh-sub${subActive ? " is-active" : ""}`}
+                        onClick={() => onSelectSession(sid)}
+                      >
+                        <TerminalWindow size={14} aria-hidden="true" />
+                        <span className="pas-ssh-sub-title">
+                          {sess ? sessionDisplayTitle(sess.title) : "Terminal SSH"}
+                        </span>
+                        {sess && <SessionStateIndicator session={sess} />}
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
-      <button
-        type="button"
-        className="pas-add-project"
-        onClick={onAddProject}
-      >
-        <Folder size={14} strokeWidth={2} />
-        <span>{es.sidebar.addProject}</span>
-      </button>
+      {accounts.length > 0 && (
+        <div className="pas-quota-list" data-testid="quota-list">
+          {accounts.map((account) => {
+            const ring = quotaRing(quotasByAccountId.get(account.id), 80);
+            const logoAgent = account.agent === "agy" ? "antigravity" : account.agent;
+            const label = ring.percent === null ? "—" : `${ring.percent} %`;
+            return (
+              <button key={account.id} type="button" className="pas-quota-item" data-testid="quota-item" data-account-id={account.id}
+                onClick={onOpenAccounts} onMouseEnter={() => setQuotaPopAccountId(account.id)} onFocus={() => setQuotaPopAccountId(account.id)} onMouseLeave={() => setQuotaPopAccountId(null)} onBlur={() => setQuotaPopAccountId(null)} aria-label={`${account.name}: ${label}`}>
+                <AgentLogo agent={logoAgent} size={16} />
+                <span>{account.name}</span>
+                <b className={ring.level === "warn" ? "is-warn" : ring.level === "err" ? "is-err" : ""}>{label}</b>
+                {quotaPopAccountId === account.id && (
+                  <span className="pas-quota-pop" data-testid="quota-pop" role="tooltip">
+                    <span className="pas-quota-pop-title">{quotaPillLabel(account)}</span>
+                    {account.identity?.email && <span className="pas-quota-pop-email">{account.identity.email}</span>}
+                    {account.identity?.plan && <span>{account.identity.plan}</span>}
+                    <span>{formatQuotaTooltipLine("Sesión de 5 h", quotasByAccountId.get(account.id)?.five_h)}</span>
+                    <span>{formatQuotaTooltipLine("Semana", quotasByAccountId.get(account.id)?.week)}</span>
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {repoMenu && repoMenuPos && (
         <div
@@ -431,7 +1567,7 @@ export function Sidebar({
               onOpenProjectPath(target, "editor");
             }}
           >
-            <Code2 size={14} strokeWidth={2} className="pas-menu-ico" />
+            <Code size={16} className="pas-menu-ico" />
             <span>{es.contextMenu.openInEditor}</span>
             <kbd className="pas-menu-kbd">{es.contextMenu.openInEditorShortcut}</kbd>
           </button>
@@ -449,7 +1585,7 @@ export function Sidebar({
               onOpenProjectPath(target, "files");
             }}
           >
-            <FolderOpen size={14} strokeWidth={2} className="pas-menu-ico" />
+            <FolderOpen size={16} className="pas-menu-ico" />
             <span>{es.contextMenu.openInFiles}</span>
           </button>
 
@@ -466,7 +1602,7 @@ export function Sidebar({
               onOpenProjectPath(target, "terminal");
             }}
           >
-            <Terminal size={14} strokeWidth={2} className="pas-menu-ico" />
+            <Terminal size={16} className="pas-menu-ico" />
             <span>{es.contextMenu.openInTerminal}</span>
           </button>
 
@@ -483,7 +1619,7 @@ export function Sidebar({
               onCopyPath(target.path);
             }}
           >
-            <Copy size={14} strokeWidth={2} className="pas-menu-ico" />
+            <Copy size={16} className="pas-menu-ico" />
             <span>{es.contextMenu.copyPath}</span>
           </button>
 
@@ -502,7 +1638,8 @@ export function Sidebar({
               onNewSessionForProject(target);
             }}
           >
-            {es.contextMenu.newSessionIn(repoMenu.project.name)}
+            <Plus size={16} className="pas-menu-ico" />
+            <span>{es.contextMenu.newSessionIn(repoMenu.project.name)}</span>
           </button>
 
           <button
@@ -518,8 +1655,47 @@ export function Sidebar({
               onOpenWorktrees(target);
             }}
           >
-            {es.contextMenu.worktrees}
+            <GitMerge size={16} className="pas-menu-ico" />
+            <span>{es.contextMenu.worktrees}</span>
           </button>
+
+          {onOpenPorts && (
+            <button
+              type="button"
+              role="menuitem"
+              className="pas-menu-item"
+              onMouseEnter={() =>
+                setRepoMenu((cur) => (cur ? { ...cur, showMoveSubmenu: false } : null))
+              }
+              onClick={() => {
+                const target = repoMenu.project;
+                setRepoMenu(null);
+                onOpenPorts(target);
+              }}
+            >
+              <SquaresFour size={16} className="pas-menu-ico" />
+              <span>{es.contextMenu.ports}</span>
+            </button>
+          )}
+
+          {onOpenSetup && (
+            <button
+              type="button"
+              role="menuitem"
+              className="pas-menu-item"
+              onMouseEnter={() =>
+                setRepoMenu((cur) => (cur ? { ...cur, showMoveSubmenu: false } : null))
+              }
+              onClick={() => {
+                const target = repoMenu.project;
+                setRepoMenu(null);
+                onOpenSetup(target);
+              }}
+            >
+              <Wrench size={16} className="pas-menu-ico" />
+              <span>Preparar worktrees…</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -534,7 +1710,8 @@ export function Sidebar({
               onRenameProject(target);
             }}
           >
-            {es.contextMenu.rename}
+            <PencilSimple size={16} className="pas-menu-ico" />
+            <span>{es.contextMenu.rename}</span>
           </button>
 
           <button
@@ -550,8 +1727,9 @@ export function Sidebar({
               )
             }
           >
+            <FolderOpen size={16} className="pas-menu-ico" />
             <span>{es.contextMenu.moveToGroup}</span>
-            <ChevronRight size={13} style={{ marginLeft: "auto", color: "var(--mu)" }} />
+            <CaretRight size={16} style={{ marginLeft: "auto", color: "var(--mu)" }} />
           </button>
 
           <button
@@ -568,7 +1746,8 @@ export function Sidebar({
               onUnpinProject(id);
             }}
           >
-            {es.contextMenu.returnToAutoGroup}
+            <ArrowUUpLeft size={16} className="pas-menu-ico" />
+            <span>{es.contextMenu.returnToAutoGroup}</span>
           </button>
 
           <div className="pas-menu-sep" />
@@ -586,7 +1765,8 @@ export function Sidebar({
               onRemoveProject(target);
             }}
           >
-            {es.contextMenu.removeFromPas}
+            <Trash size={16} className="pas-menu-ico" />
+            <span>{es.contextMenu.removeFromPas}</span>
           </button>
         </div>
       )}
@@ -614,6 +1794,7 @@ export function Sidebar({
                   }
                 }}
               >
+                <FolderOpen size={16} className="pas-menu-ico" />
                 {g.name}
               </button>
             );
@@ -629,6 +1810,7 @@ export function Sidebar({
               onCreateGroupAndMove(target);
             }}
           >
+            <FolderPlus size={16} className="pas-menu-ico" />
             {es.contextMenu.newGroup}
           </button>
         </div>
@@ -651,7 +1833,29 @@ export function Sidebar({
               onRenameGroup(target);
             }}
           >
+            <PencilSimple size={16} className="pas-menu-ico" />
             {es.contextMenu.rename}
+          </button>
+        </div>
+      )}
+      {sessionMenu && sessionMenuPos && (
+        <div
+          className="pas-menu"
+          role="menu"
+          style={{ left: sessionMenuPos.left, top: sessionMenuPos.top }}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="pas-menu-item"
+            onClick={() => {
+              const target = sessionMenu.session;
+              setSessionMenu(null);
+              onKeepSession?.(target.id);
+            }}
+          >
+            Conservar abierta
           </button>
         </div>
       )}

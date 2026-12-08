@@ -223,6 +223,7 @@ export function formatLossDetails(
 export function isConfirmLossError(errorText: string): boolean {
   return (
     errorText.includes("Marcá la casilla") ||
+    errorText.includes("¿Borrar el worktree igual?") ||
     errorText.includes("1024")
   );
 }

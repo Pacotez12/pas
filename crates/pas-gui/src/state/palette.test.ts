@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   buildPaletteItems,
   filterPaletteItems,
+  formatPaletteTabLabel,
+  groupConversationHits,
   matchWordSubsequences,
+  paletteIndicatorSpec,
   type PaletteAction,
 } from "./palette";
 import type { ProjectInfo, SessionInfo } from "../api/pas";
@@ -132,5 +135,56 @@ describe("filterPaletteItems", () => {
     expect(filtered).toHaveLength(sampleSessions.length + sampleProjects.length + sampleActions.length);
     expect(filtered[0].section).toBe("sessions");
     expect(filtered[filtered.length - 1].section).toBe("actions");
+  });
+
+  it("agrupa hits repetidos de la misma sesión sumando el contador y conserva resultados de conversaciones", () => {
+    const grouped = groupConversationHits([
+      { session_id: "s-2", item_id: 0, who: "user", snippet: "Zona Horaria de Asunción", count: 1 },
+      { session_id: "s-2", item_id: 2, who: "agent", snippet: "Otra zona horaria", count: 1 },
+      { session_id: "s-1", item_id: 5, who: "tool", snippet: "TZ=UTC", count: 1 },
+    ]);
+    expect(grouped).toHaveLength(2);
+    expect(grouped[0]).toMatchObject({ session_id: "s-2", item_id: 0, count: 2 });
+    expect(grouped[1]).toMatchObject({ session_id: "s-1", item_id: 5, count: 1 });
+
+    const items = buildPaletteItems({
+      sessions: sampleSessions,
+      projects: sampleProjects,
+      actions: sampleActions,
+      conversations: grouped,
+    });
+    const filtered = filterPaletteItems(items, "zona horar");
+    const convs = filtered.filter((i) => i.section === "conversations");
+    expect(convs).toHaveLength(2);
+    expect(convs[0].id).toBe("conversation:s-2:0");
+  });
+});
+
+describe("palette display helpers", () => {
+  it("formatPaletteTabLabel no repite agente ni proyecto si ya están en el título", () => {
+    expect(formatPaletteTabLabel("claude · pockt", "Claude", "pockt")).toBe("claude · pockt");
+    expect(formatPaletteTabLabel("Arreglar bug", "Claude", "pockt")).toBe(
+      "Arreglar bug · Claude · pockt",
+    );
+    expect(formatPaletteTabLabel("Bug en pockt", "Claude", "pockt")).toBe("Bug en pockt · Claude");
+  });
+
+  it("paletteIndicatorSpec usa gris para sesiones inactivas igual que la barra lateral", () => {
+    expect(paletteIndicatorSpec({ state: "idle" })).toEqual({
+      kind: "dot",
+      className: "pas-dot is-idle",
+    });
+    expect(paletteIndicatorSpec({ state: "exited", code: 0 })).toEqual({
+      kind: "dot",
+      className: "pas-dot is-idle",
+    });
+    expect(paletteIndicatorSpec({ state: "running" })).toEqual({
+      kind: "spin",
+      className: "pas-st-spin",
+    });
+    expect(paletteIndicatorSpec({ state: "waiting" })).toEqual({
+      kind: "dot",
+      className: "pas-dot is-need is-wait",
+    });
   });
 });

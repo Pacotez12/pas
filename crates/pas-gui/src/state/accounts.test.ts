@@ -1,10 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { AccountInfo, Quota } from "../api/pas";
 import {
+  accountCardQuotaText,
+  accountsSummaryText,
+  accountTokenEmailNote,
+  countAccountsAndAgents,
   filterAccountsByAgent,
+  formatAccountChoiceQuota,
   formatQuotaInline,
   formatQuotaWindows,
   hooksTargetInfo,
+  isQuotaStale,
+  missingHooksAccounts,
+  quotaAgeTooltip,
   quotaLevel,
   quotaPillLabel,
 } from "./accounts";
@@ -15,6 +23,8 @@ function makeAccount(overrides: Partial<AccountInfo> & Pick<AccountInfo, "id" | 
     owned: false,
     created_at: 1_700_000_000,
     hooks_installed: false,
+    identity: null,
+    color: "#6f9bff",
     ...overrides,
   };
 }
@@ -140,5 +150,108 @@ describe("hooksTargetInfo", () => {
       backupName: "hooks.json.bak-pas-20261122",
       wrapsStatusline: true,
     });
+  });
+});
+
+describe("missingHooksAccounts & accountsSummaryText", () => {
+  it("devuelve las cuentas sin hooks y arma el resumen singular/plural", () => {
+    const c1 = { ...makeAccount({ id: "c1", agent: "claude", name: "Trabajo" }), hooks_installed: true };
+    const c2 = { ...makeAccount({ id: "c2", agent: "claude", name: "Personal" }), hooks_installed: false };
+    const a1 = { ...makeAccount({ id: "a1", agent: "agy", name: "Cuenta del sistema" }), hooks_installed: false };
+
+    expect(missingHooksAccounts([c1, c2, a1]).map((a) => a.id)).toEqual(["c2", "a1"]);
+    expect(accountsSummaryText(1, 1)).toBe("1 cuenta · 1 agente");
+    expect(accountsSummaryText(5, 3)).toBe("5 cuentas · 3 agentes");
+  });
+});
+
+describe("isQuotaStale & quotaAgeTooltip", () => {
+  it("atenúa el anillo con más de 15 min y formatea el tooltip", () => {
+    const nowSec = 1_800_000_000;
+    expect(isQuotaStale(nowSec - 14 * 60, nowSec)).toBe(false);
+    expect(isQuotaStale(nowSec - 16 * 60, nowSec)).toBe(true);
+    expect(quotaAgeTooltip(nowSec - 16 * 60, nowSec)).toBe("Último dato hace 16 min");
+  });
+});
+
+describe("formatAccountChoiceQuota", () => {
+  it("formatea ventanas de cuota con espacios legibles para el selector de Nueva sesión", () => {
+    expect(formatAccountChoiceQuota(null, "sin datos")).toBe("sin datos");
+    expect(
+      formatAccountChoiceQuota(
+        {
+          five_h: { used_percent: 83, resets_at: 1 },
+          week: { used_percent: 40, resets_at: 2 },
+          updated_at: 3,
+        },
+        "sin datos",
+      ),
+    ).toBe("5 h 83 % · 7 d 40 %");
+    expect(
+      formatAccountChoiceQuota(
+        {
+          five_h: { used_percent: 50, resets_at: 1 },
+          week: null,
+          updated_at: 3,
+        },
+        "sin datos",
+      ),
+    ).toBe("5 h 50 %");
+  });
+});
+
+describe("countAccountsAndAgents", () => {
+  it("cuenta cuentas visibles y agentes distintos sin duplicar", () => {
+    const accounts = [
+      makeAccount({ id: "c1", agent: "claude", name: "Trabajo" }),
+      makeAccount({ id: "c2", agent: "claude", name: "Personal" }),
+      makeAccount({ id: "x1", agent: "codex", name: "Cx" }),
+      makeAccount({ id: "a1", agent: "agy", name: "Predeterminada" }),
+    ];
+    expect(countAccountsAndAgents(accounts)).toEqual({ accountCount: 4, agentCount: 3 });
+    expect(countAccountsAndAgents([])).toEqual({ accountCount: 0, agentCount: 0 });
+    expect(
+      countAccountsAndAgents([
+        makeAccount({ id: "c1", agent: "claude", name: "Trabajo" }),
+        makeAccount({ id: "x1", agent: "codex", name: "Cx" }),
+        makeAccount({ id: "a1", agent: "agy", name: "Ag" }),
+      ]),
+    ).toEqual({ accountCount: 3, agentCount: 3 });
+  });
+});
+
+describe("accountCardQuotaText & accountTokenEmailNote", () => {
+  it("formatea cuota de tarjeta sin inventar porcentajes cuando falta dato", () => {
+    const now = new Date(2026, 11, 7, 10, 0, 0).getTime();
+    const todayReset = Math.floor(new Date(2026, 11, 7, 14, 20, 0).getTime() / 1000);
+    const tomorrowReset = Math.floor(new Date(2026, 11, 8, 9, 15, 0).getTime() / 1000);
+
+    expect(accountCardQuotaText("claude", null, now)).toBe("sin datos de cuota todavía");
+    expect(accountCardQuotaText("codex", { five_h: null, week: null, updated_at: 1 }, now)).toBe(
+      "sin datos de cuota todavía",
+    );
+    expect(accountCardQuotaText("agy", null, now)).toBe("uso: abrí agy y escribí /usage");
+
+    expect(
+      accountCardQuotaText(
+        "codex",
+        { five_h: { used_percent: 35, resets_at: todayReset }, week: null, updated_at: 10 },
+        now,
+      ),
+    ).toBe("5 h: 35 % · vuelve 14:20");
+
+    expect(
+      accountCardQuotaText(
+        "claude",
+        { five_h: null, week: { used_percent: 40, resets_at: tomorrowReset }, updated_at: 10 },
+        now,
+      ),
+    ).toBe("7 d: 40 % · vuelve mar 09:15");
+  });
+
+  it("devuelve la explicación de tokens solo para codex y agy", () => {
+    expect(accountTokenEmailNote("claude")).toBeNull();
+    expect(accountTokenEmailNote("codex")).toContain("tokens");
+    expect(accountTokenEmailNote("agy")).toContain("tokens");
   });
 });

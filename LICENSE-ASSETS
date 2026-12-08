@@ -17,3 +17,6 @@ character on its own, requires prior written permission from the copyright
 holder.
 
 If you fork pas, replace these assets with your own before distributing it.
+
+Third-party agent icons in crates/pas-gui/src/assets/agents/ are adapted from
+Orca (https://github.com/stablyai/orca), licensed under the MIT License.

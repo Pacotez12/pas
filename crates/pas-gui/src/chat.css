@@ -1,0 +1,2737 @@
+/* Estilos del panel de chat (fidelidad exacta a shell-anclado.css y 2026-12-05-marca.html) */
+
+.pas-chat-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 14px 22px;
+  gap: 14px;
+  background: transparent;
+}
+
+/* Encabezado de sesión */
+.pas-pane > .pas-pane-header.pas-chat-head,
+.pas-pane.is-focused > .pas-pane-header.pas-chat-head {
+  height: auto;
+  min-height: 44px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 10px 14px;
+  gap: 12px;
+  border: none;
+  border-radius: 10px;
+  background: var(--surf);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.pas-terminal-origin-note { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--line); color: var(--mu); font-size: 12px; }
+.pas-terminal-origin-note button { border: 0; padding: 0; background: none; color: var(--acc); cursor: pointer; font: inherit; }
+
+.pas-pane > .pas-pane-header.pas-chat-head.is-compact,
+.pas-pane.is-focused > .pas-pane-header.pas-chat-head.is-compact {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 4px;
+  gap: 8px;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.pas-chat-logo-wrap {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--surf-inset);
+  box-shadow: 0 0 0 1px var(--line-strong) inset;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+
+.pas-chat-logo-wrap.is-sm {
+  width: 20px;
+  height: 20px;
+}
+
+.pas-chat-logo-wrap.is-xs {
+  width: 22px;
+  height: 22px;
+  border: 2px solid var(--surf);
+}
+
+.pas-chat-head-title {
+  font-weight: 600;
+  font-size: 15px;
+  color: var(--tx-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: none;
+  min-width: 60px;
+  flex: 1 1 18ch;
+}
+
+.pas-chat-head-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--mu);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 0 1 30%;
+  max-width: 30%;
+}
+
+.pas-chat-head-title,
+.pas-chat-head-meta {
+  flex-shrink: 1;
+}
+
+/* El título es el último elemento que puede comprimirse: nunca desaparece. */
+.pas-pane-header > .pas-chat-head-title {
+  min-width: 60px;
+}
+
+.pas-chat-head-meta > span {
+  min-width: 0;
+}
+
+.pas-chat-head-cwd,
+.pas-chat-head-branch {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--mu);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pas-chat-head-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--mu);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+}
+
+.pas-chat-need-pill {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surf2);
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--tx-strong);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+/* Spinner de estado trabajando (azul --work) */
+.pas-chat-spin {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1.6px solid color-mix(in srgb, var(--work) 30%, transparent);
+  border-top-color: var(--work);
+  display: inline-block;
+  flex: none;
+  animation: pas-chat-spin 1s linear infinite;
+}
+
+@keyframes pas-chat-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+html.pas-reduced-motion .pas-chat-spin {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pas-chat-spin {
+    animation: none;
+  }
+}
+
+/* Feed de turnos */
+.pas-chat-pane .pas-chat-feed {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 0 4px;
+  width: min(760px, 100%);
+  margin-inline: auto;
+}
+
+.pas-chat-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* Hilo Linear: las acciones viven en el flujo, no en una tarjeta por turno. */
+.pas-chat-thread-work {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.pas-chat-activity-summary,
+.pas-chat-activity-details {
+  min-width: 0;
+}
+
+.pas-chat-activity-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  color: var(--mu);
+  font-size: 12px;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.pas-chat-activity-toggle:active,
+.pas-chat-view-changes:active,
+.pas-task-diff-toggle:active {
+  transform: scale(0.97);
+}
+
+.pas-chat-activity-details {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 0 2px 15px;
+}
+
+.pas-chat-file-row,
+.pas-chat-tool {
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--mu);
+  font-size: 12px;
+}
+
+.pas-chat-file-row > svg,
+.pas-chat-tool > svg {
+  color: var(--acc);
+  flex: none;
+}
+
+.pas-chat-file-row .pas-chat-diff-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pas-chat-tool-head {
+  min-height: 28px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0;
+  color: var(--mu);
+  background: transparent;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pas-chat-tool-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pas-chat-tool.is-running .pas-chat-tool-title { color: var(--tx); }
+.pas-chat-tool-status.is-err { color: var(--err); margin-left: auto; }
+.pas-chat-tool-body-wrap { border-left: 2px solid var(--line-strong); margin: 0 0 5px 14px; }
+.pas-chat-tool-body { display: flex; gap: 12px; padding: 5px 9px; color: var(--mu); font-size: 11px; }
+
+.pas-chat-turn-end {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  margin-top: 5px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+  color: var(--mu);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pas-turn-check { color: var(--ok); flex: none; }
+.pas-chat-view-changes { padding: 0; color: var(--tx); background: transparent; border: 0; cursor: pointer; font: inherit; }
+.pas-chat-undo-turn { padding: 3px 6px; color: var(--mu); background: transparent; border: 0; border-radius: 5px; cursor: pointer; font: inherit; }
+.pas-chat-undo-turn:hover { background: var(--surf2); color: var(--tx-strong); }
+
+.pas-todo-card { border: 1px solid var(--line); padding: 8px 11px; }
+.pas-todo-head { display: flex; justify-content: space-between; color: var(--tx-strong); font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+.pas-todo-head span + span { color: var(--mu); font-weight: 400; }
+.pas-todo-row { padding: 2px 0; }
+.pas-todo-row.is-done .pas-todo-text { text-decoration: line-through; }
+
+.pas-chat-perm { border: 1px solid var(--line); padding: 12px; }
+.pas-chat-perm-head { display: flex; align-items: center; gap: 7px; }
+.pas-perm-hand { color: #e28aa9; flex: none; }
+.pas-perm-command { margin-top: 9px; padding: 8px 9px; background: var(--surf-inset); border: 1px solid var(--line); overflow-x: auto; }
+.pas-chat-perm-actions { display: flex; align-items: center; gap: 8px; margin-top: 11px; }
+.pas-chat-perm-actions .pas-btn:last-child { margin-left: auto; background: transparent; border-color: transparent; }
+
+@media (max-width: 620px) {
+  .pas-chat-pane .pas-chat-feed { width: 100%; }
+}
+
+/* Burbuja de usuario */
+.pas-chat-pane .pas-chat-me {
+  flex: none;
+  align-self: flex-end;
+  max-width: 520px;
+  background: var(--surf2);
+  color: var(--tx-strong);
+  padding: 12px 16px;
+  border-radius: 16px;
+  line-height: 1.5;
+  font-size: 13px;
+  border: none;
+  user-select: text;
+}
+
+/* Respuesta del agente sin burbuja */
+.pas-chat-pane .pas-chat-ai {
+  color: var(--tx);
+  font-size: 13.5px;
+  line-height: 1.6;
+  padding: 0 2px;
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  user-select: text;
+}
+
+/* Tarjeta de tarea por turno */
+.pas-task-card {
+  flex: none;
+  background: var(--surf);
+  border-radius: 18px;
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.pas-task-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  color: var(--tx-strong);
+}
+
+.pas-task-card.is-collapsed .pas-task-head {
+  border-bottom: none;
+}
+
+.pas-task-head:hover {
+  background: color-mix(in srgb, var(--surf2) 45%, transparent);
+}
+
+.pas-task-title {
+  font-weight: 600;
+  font-size: 15px;
+  color: var(--tx-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.pas-task-meta {
+  color: var(--mu);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.pas-task-avs {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.pas-task-avs > * + * {
+  margin-left: -5px;
+}
+
+.pas-task-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+}
+
+.pas-task-grid.has-two-cols {
+  grid-template-columns: 1fr 1fr;
+}
+
+.pas-task-col {
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.pas-task-grid.has-two-cols .pas-task-col + .pas-task-col {
+  border-left: 1px solid var(--line);
+}
+
+.pas-task-sec-head {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--tx-strong);
+  font-weight: 600;
+}
+
+.pas-task-sec-head small {
+  color: var(--mu);
+  font-weight: 400;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pas-task-bar {
+  width: 80px;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--surf2);
+  overflow: hidden;
+  flex: none;
+}
+
+.pas-task-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--ok);
+  transition: width 160ms var(--ease-out);
+}
+
+.pas-todo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pas-todo-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 3px 0;
+  font-size: 13px;
+  color: var(--tx);
+  min-width: 0;
+}
+
+.pas-todo-row.is-done {
+  color: var(--mu);
+}
+
+.pas-todo-ck {
+  color: var(--ok);
+  flex: none;
+}
+
+.pas-todo-em {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.5px solid var(--mu);
+  opacity: 0.6;
+  flex: none;
+  margin: 0 2px;
+}
+
+.pas-todo-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pas-todo-ip {
+  color: var(--mu);
+  font-size: 11.5px;
+  flex: none;
+}
+
+/* Actividad */
+.pas-act-list {
+  position: relative;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--mu);
+}
+
+.pas-act-list::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 6px;
+  bottom: 6px;
+  width: 1px;
+  background: var(--line);
+}
+
+.pas-task-card .pas-chat-tool {
+  position: relative;
+  max-width: none;
+  border: none;
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  overflow: visible;
+}
+
+.pas-task-card .pas-chat-tool::before {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: 7px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--mu);
+  opacity: 0.5;
+}
+
+.pas-task-card .pas-chat-tool.is-running::before {
+  display: none;
+}
+
+.pas-act-spin {
+  position: absolute;
+  left: -17px;
+  top: 3px;
+}
+
+.pas-task-card .pas-chat-tool-head {
+  padding: 0;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--mu);
+  justify-content: flex-start;
+}
+
+.pas-task-card .pas-chat-tool-title {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.pas-task-card .pas-chat-tool.is-running .pas-chat-tool-title {
+  color: var(--tx);
+}
+
+/* Rutas y comandos en Actividad: mono sin subrayado, subrayado solo en hover */
+.pas-task-card .pas-act-cmd {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--tx);
+}
+
+.pas-task-card .pas-lnkp {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--tx);
+  text-decoration: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pas-task-card .pas-lnkp:hover {
+    color: var(--tx-strong);
+    text-decoration: underline;
+    text-decoration-color: rgba(228, 233, 255, 0.45);
+    text-underline-offset: 2px;
+  }
+}
+
+/* Links fuera de Actividad (texto de agente) */
+.pas-chat-pane .pas-chat-ai .pas-lnkp {
+  color: var(--tx);
+  text-decoration: underline;
+  text-decoration-color: rgba(228, 233, 255, 0.35);
+  text-underline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pas-chat-pane .pas-chat-ai .pas-lnkp:hover {
+    color: var(--tx-strong);
+    text-decoration-color: var(--tx-strong);
+  }
+}
+
+.pas-chat-pane .pas-chat-link {
+  color: var(--mu);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pas-chat-pane .pas-chat-link:hover:not(:disabled) {
+    color: var(--tx);
+    opacity: 1;
+  }
+}
+
+/* Pie de archivos y diffs */
+.pas-task-files {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.pas-task-files-title {
+  color: var(--tx-strong);
+  font-weight: 600;
+}
+
+.pas-task-files-count {
+  color: var(--mu);
+  font-variant-numeric: tabular-nums;
+}
+
+.pas-plus {
+  color: var(--ok);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pas-minus {
+  color: var(--err);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pas-task-diff-toggle {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--mu);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+
+.pas-task-diff-toggle:hover {
+  color: var(--tx-strong);
+}
+
+.pas-task-diffs {
+  border-top: 1px solid var(--line);
+  padding: 12px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pas-task-diffs .pas-chat-diff {
+  max-width: none;
+  width: 100%;
+}
+
+/* Tarjeta de permiso rosada (mismo ancho que tarjeta de tarea) */
+.pas-chat-pane .pas-chat-perm {
+  flex: none;
+  max-width: none;
+  width: 100%;
+  border: 1px solid color-mix(in srgb, var(--need) 45%, transparent);
+  background: color-mix(in srgb, var(--need) 8%, var(--surf));
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pas-chat-pane .pas-chat-perm.is-resolved {
+  border-color: var(--line);
+  background: var(--surf);
+}
+
+.pas-chat-perm-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--tx-strong);
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.pas-chat-pane .pas-chat-mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  background: var(--surf2);
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: var(--tx);
+  user-select: text;
+}
+
+.pas-chat-pane .pas-chat-perm-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pas-chat-pane .pas-chat-perm-actions .pas-btn {
+  border-radius: 6px;
+  padding: 6px 12px;
+  background: var(--surf2);
+  font-weight: 500;
+}
+
+.pas-chat-pane .pas-chat-perm-actions .pas-btn.is-primary {
+  background: var(--acc);
+  color: var(--acc-ink);
+  font-weight: 600;
+}
+
+/* Compositor Linear */
+.pas-chat-pane .pas-chat-composer {
+  flex: none;
+  width: min(760px, 100%);
+  margin-inline: auto;
+  background: var(--surf);
+  border-radius: 12px;
+  box-shadow: none;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--line);
+}
+
+.pas-chat-pane .pas-chat-composer:focus-within {
+  border-color: var(--line-strong);
+  box-shadow: none;
+}
+
+.pas-chat-pane .pas-chat-ta {
+  width: 100%;
+  resize: none;
+  background: transparent;
+  border: 0 !important;
+  outline: 0 !important;
+  box-shadow: none !important;
+  color: var(--tx-strong);
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 2px 4px;
+}
+
+.pas-chat-pane .pas-chat-ta::placeholder {
+  color: var(--mu);
+}
+
+.pas-chat-pane .pas-chat-cbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  color: var(--mu);
+}
+
+.pas-chat-plus-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--mu);
+  flex: none;
+  transition: background-color 120ms ease, color 120ms ease, transform 140ms var(--ease-out);
+}
+
+.pas-chat-plus-btn:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pas-chat-plus-btn:hover {
+    color: var(--tx-strong);
+    background: var(--surf2);
+  }
+}
+
+.pas-chat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--mu);
+  font-weight: 500;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.pas-chat-chip .pas-chat-logo-wrap.is-sm {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.pas-chat-chip:not(button):not(.is-interactive) {
+  padding: 4px 8px;
+  background: transparent;
+  border-radius: 6px;
+  color: var(--mu);
+}
+
+.pas-chat-chip.is-scheduled {
+  color: var(--tx);
+}
+
+.pas-chat-chip.is-perm {
+  padding-left: 8px;
+  color: var(--mu);
+}
+
+.pas-chat-send-wrap {
+  position: relative;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.pas-chat-send-opts {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--mu);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  transition: background-color 120ms ease, color 120ms ease, transform 140ms var(--ease-out);
+}
+
+.pas-chat-send-opts:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pas-chat-send-opts:hover,
+  .pas-chat-send-opts[aria-expanded="true"] {
+    background: var(--surf2);
+    color: var(--tx-strong);
+  }
+}
+
+.pas-chat-stop {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: var(--surf3);
+  color: var(--tx-strong);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  transition: background-color 120ms ease, transform 140ms var(--ease-out);
+}
+
+.pas-chat-stop:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.pas-chat-stop:disabled {
+  background: var(--surf2);
+  color: var(--mu);
+  opacity: 0.55;
+  cursor: default;
+}
+
+.pas-chat-send {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: var(--acc);
+  color: var(--acc-ink);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  transition: opacity 120ms ease, transform 140ms var(--ease-out);
+}
+
+.pas-chat-send:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.pas-chat-send:disabled {
+  background: var(--surf2);
+  color: var(--mu);
+  opacity: 0.7;
+  cursor: default;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pas-chat-send:hover:not(:disabled) {
+    opacity: 0.92;
+  }
+}
+
+.pas-chat-send-wrap .pas-send-menu {
+  bottom: calc(100% + 8px);
+  right: 0;
+  width: 240px;
+  z-index: 20;
+  border-radius: 10px;
+  transform-origin: bottom right;
+  transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out);
+}
+
+@starting-style {
+  .pas-chat-send-wrap .pas-send-menu {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+}
+
+.pas-chat-foot {
+  color: var(--mu);
+  font-size: 11.5px;
+  padding: 0 6px;
+  font-family: var(--font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: none;
+}
+
+@media (max-width: 720px) {
+  .pas-task-grid.has-two-cols {
+    grid-template-columns: 1fr;
+  }
+  .pas-task-grid.has-two-cols .pas-task-col + .pas-task-col {
+    border-left: none;
+    border-top: 1px solid var(--line);
+  }
+}
+
+/* Puntos de restauración y UndoDialog (mockup 2026-12-05-checkpoints.html) */
+.pas-task-files-r {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pas-cp-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: var(--surf2);
+  color: var(--tx);
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pas-cp-btn:hover:not(:disabled) {
+    color: var(--tx-strong);
+    opacity: 0.95;
+  }
+}
+
+.pas-cp-btn.is-ghost {
+  background: transparent;
+  color: var(--mu);
+  padding: 6px 8px;
+}
+
+.pas-cp-btn.is-warn {
+  background: color-mix(in srgb, var(--err) 18%, var(--surf2));
+  color: #ffd5d5;
+}
+
+.pas-cp-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.pas-undo-dlg {
+  width: min(520px, calc(100vw - 32px));
+  background: var(--surf);
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  box-shadow: 0 30px 80px rgba(0, 0, 20, 0.6);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pas-undo-dlg h3 {
+  margin: 0;
+  font-size: 16px;
+  color: var(--tx-strong);
+  font-weight: 800;
+}
+
+.pas-undo-dlg p {
+  margin: 0;
+  line-height: 1.5;
+  color: var(--tx);
+  font-size: 13px;
+}
+
+.pas-undo-lst {
+  background: var(--bg);
+  border-radius: 12px;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.pas-undo-item {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--tx);
+}
+
+.pas-undo-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pas-undo-tag {
+  margin-left: auto;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: var(--surf2);
+  color: var(--mu);
+  flex: none;
+}
+
+.pas-undo-empty {
+  color: var(--mu);
+  font-size: 12px;
+}
+
+.pas-undo-alert {
+  border: 1px solid color-mix(in srgb, var(--need) 45%, transparent);
+  background: color-mix(in srgb, var(--need) 8%, var(--surf));
+  border-radius: 12px;
+  padding: 10px 12px;
+  line-height: 1.5;
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: 12.5px;
+  color: var(--tx);
+}
+
+.pas-undo-alert svg {
+  color: var(--need);
+  flex: none;
+  margin-top: 2px;
+}
+
+.pas-undo-alert.is-info {
+  border-color: var(--line);
+  background: var(--bg);
+}
+
+.pas-undo-alert.is-info svg {
+  color: var(--mu);
+}
+
+.pas-mono {
+  font-family: var(--font-mono);
+}
+
+.pas-undo-err {
+  color: var(--err);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.pas-undo-acts {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.pas-cp-redo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--surf);
+  border: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--tx);
+  flex: none;
+}
+
+.pas-term-body-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 12px;
+}
+
+.pas-resume-account-picker {
+  flex: 1 1 100%;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+}
+.pas-resume-account-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.pas-resume-account { display: inline-flex; align-items: center; gap: 7px; min-width: 150px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--tx); background: var(--surf2); text-align: left; }
+.pas-resume-account.is-selected { border-color: var(--acc); box-shadow: 0 0 0 1px var(--acc); }
+.pas-resume-account span { display: grid; min-width: 0; }
+.pas-resume-account small { color: var(--mu); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.pas-resume-account-actions { display: flex; justify-content: flex-end; gap: 6px; }
+
+.pas-term-body-wrap.has-cp-panel {
+  display: grid;
+  grid-template-columns: 1fr 340px;
+  gap: 14px;
+}
+
+.pas-cp-side {
+  background: var(--surf);
+  border-radius: 16px;
+  box-shadow: var(--shadow-card);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.pas-cp-side-h {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--tx-strong);
+}
+
+.pas-cp-side-h h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.pas-cp-close {
+  margin-left: auto;
+  color: var(--mu);
+  padding: 4px;
+  border-radius: 6px;
+}
+
+.pas-cp-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pas-cp-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 2px 10px;
+  padding: 8px;
+  border-radius: 10px;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  color: var(--tx);
+}
+
+.pas-cp-row.is-sel {
+  background: var(--surf2);
+}
+
+.pas-cp-n {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--surf2);
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--tx-strong);
+}
+
+.pas-cp-t {
+  color: var(--tx-strong);
+  font-weight: 600;
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pas-cp-tm {
+  color: var(--mu);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pas-cp-s {
+  grid-column: 2 / 4;
+  color: var(--mu);
+  font-size: 11.5px;
+}
+
+.pas-cp-foot {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+  flex: none;
+}
+
+.pas-cp-empty {
+  color: var(--mu);
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 6px 2px;
+}
+
+/* ── P3 · Vista de cambios y notas ── */
+.pas-changes-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: relative;
+}
+
+.pas-changes-bar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: var(--mu);
+  flex: none;
+}
+
+.pas-seg {
+  display: flex;
+  background: var(--surf);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 2px;
+}
+
+.pas-seg button {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--mu);
+  font-weight: 500;
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pas-seg button.is-on {
+  background: var(--surf2);
+  color: var(--tx-strong);
+}
+
+.pas-seg button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pas-changes-sum {
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pas-changes-sum b {
+  color: var(--tx-strong);
+  font-weight: 600;
+}
+
+.pas-changes-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--mu);
+  font-size: 13px;
+}
+
+.pas-dv {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: 14px;
+  min-height: 0;
+  flex: 1;
+}
+
+.pas-flist {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow: auto;
+}
+
+.pas-flist-empty {
+  color: var(--mu);
+  font-size: 12px;
+  padding: 8px;
+}
+
+.pas-fl {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 7px 8px;
+  border-radius: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--tx);
+  text-align: left;
+  cursor: pointer;
+  font-size: 12.5px;
+}
+
+.pas-fl:hover {
+  background: color-mix(in srgb, var(--surf2) 55%, transparent);
+}
+
+.pas-fl.is-on {
+  background: var(--surf2);
+  color: var(--tx-strong);
+}
+
+.pas-fl-path {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+  min-width: 0;
+}
+
+.pas-fl-nb {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  color: var(--tx);
+  font-weight: 700;
+  font-size: 11.5px;
+  flex: none;
+}
+
+.pas-diff-pane {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 64px;
+}
+
+.pas-diff-card {
+  background: var(--surf);
+  border-radius: 16px;
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.pas-diff-fh {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--tx-strong);
+}
+
+.pas-diff-fpath {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pas-diff-tag {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  padding: 1px 7px;
+  border-radius: 4px;
+}
+
+.pas-diff-tag.is-deleted {
+  color: var(--err);
+  background: color-mix(in srgb, var(--err) 14%, transparent);
+}
+
+.pas-diff-tag.is-modified,
+.pas-diff-tag.is-renamed {
+  color: var(--work);
+  background: color-mix(in srgb, var(--work) 14%, transparent);
+}
+
+.pas-diff-empty {
+  padding: 20px;
+  color: var(--mu);
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pas-diff-hunk {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--mu);
+  padding: 4px 14px;
+  background: rgba(7, 13, 34, 0.35);
+}
+
+.pas-diff-ln {
+  display: grid;
+  grid-template-columns: 26px 40px minmax(0, 1fr);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 23px;
+  position: relative;
+}
+
+.pas-diff-ln.is-add {
+  background: color-mix(in srgb, var(--ok) 7%, transparent);
+}
+
+.pas-diff-ln.is-del {
+  background: color-mix(in srgb, var(--err) 8%, transparent);
+}
+
+.pas-diff-ln.is-sel {
+  background: color-mix(in srgb, var(--tx) 10%, transparent);
+  box-shadow: inset 2px 0 0 var(--tx-strong);
+}
+
+.pas-diff-g {
+  text-align: center;
+  color: var(--mu);
+  position: relative;
+}
+
+.pas-diff-ln.is-add .pas-diff-g {
+  color: var(--ok);
+}
+
+.pas-diff-ln.is-del .pas-diff-g {
+  color: var(--err);
+}
+
+.pas-diff-addn {
+  position: absolute;
+  left: 3px;
+  top: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  border: 0;
+  background: var(--tx-strong);
+  color: var(--bg);
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.pas-diff-ln:hover .pas-diff-addn,
+.pas-diff-ln:focus-within .pas-diff-addn,
+.pas-diff-addn:focus-visible {
+  opacity: 1;
+}
+
+.pas-diff-no {
+  color: var(--mu);
+  text-align: right;
+  padding-right: 10px;
+  user-select: none;
+}
+
+.pas-diff-code {
+  padding-left: 12px;
+  color: var(--tx);
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pas-note {
+  margin: 8px 14px 10px 62px;
+  border-radius: 14px;
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  background: var(--surf2);
+}
+
+.pas-note.is-edit {
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px rgba(228, 233, 255, 0.4);
+}
+
+.pas-note-h {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--mu);
+  font-size: 12px;
+}
+
+.pas-note-h b {
+  color: var(--tx-strong);
+}
+
+.pas-note-r {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.pas-note-sent {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ok);
+  font-size: 11.5px;
+}
+
+.pas-note-stale {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--need);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.pas-note-quoted {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--bg);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--mu);
+  overflow-x: auto;
+}
+
+.pas-note-body {
+  color: var(--tx);
+  white-space: pre-wrap;
+  line-height: 1.45;
+}
+
+.pas-note-ta {
+  width: 100%;
+  resize: vertical;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--tx-strong);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.pas-note-acts {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.pas-note-kb {
+  margin-right: auto;
+  color: var(--mu);
+  font-size: 11.5px;
+}
+
+.pas-orphan-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pas-orphan-notes h5 {
+  margin: 4px 0 2px;
+  font-size: 12px;
+  color: var(--mu);
+  font-weight: 600;
+}
+
+.pas-changes-send-err {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--err) 12%, var(--surf));
+  border: 1px solid color-mix(in srgb, var(--err) 40%, transparent);
+  color: var(--tx);
+  font-size: 12.5px;
+}
+
+.pas-send-wrap {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 10;
+}
+
+.pas-send-bar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 7px 7px 14px;
+  border-radius: 10px;
+  background: var(--surf2);
+  box-shadow: 0 16px 40px rgba(0, 0, 20, 0.55);
+}
+
+.pas-send-sum {
+  color: var(--mu);
+  font-size: 12.5px;
+}
+
+.pas-send-sum b {
+  color: var(--tx-strong);
+  font-weight: 600;
+}
+
+.pas-send-split {
+  display: inline-flex;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.pas-send-split button {
+  background: var(--acc);
+  color: var(--acc-ink);
+  border: 0;
+  font-weight: 700;
+  font-size: 12.5px;
+  padding: 6px 11px;
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* Deshabilitado no es la acción principal: sin dorado */
+.pas-send-split button:disabled,
+.pas-send-split .pas-send-main:disabled + .pas-send-caret {
+  background: var(--surf2);
+  color: var(--mu);
+}
+
+.pas-send-split button:disabled {
+  cursor: not-allowed;
+}
+
+.pas-send-split .pas-send-main:disabled + .pas-send-caret {
+  border-left-color: var(--line);
+}
+
+.pas-send-split .pas-send-caret {
+  padding: 6px 9px;
+  border-left: 1px solid rgba(29, 18, 0, 0.25);
+}
+
+.pas-send-menu {
+  position: absolute;
+  right: 0;
+  bottom: 50px;
+  width: 290px;
+  background: var(--surf2);
+  border-radius: 14px;
+  box-shadow: 0 24px 60px rgba(0, 0, 20, 0.6);
+  padding: 6px;
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pas-send-mi {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--tx);
+  cursor: pointer;
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.pas-send-mi:hover:not(:disabled) {
+  background: var(--surf);
+  color: var(--tx-strong);
+}
+
+.pas-send-mi:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pas-send-mn {
+  margin-left: auto;
+  color: var(--mu);
+  font-variant-numeric: tabular-nums;
+}
+
+.pas-picker-dlg {
+  width: min(440px, 92vw);
+  background: var(--surf);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow-card);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pas-picker-dlg h4 {
+  margin: 0;
+  color: var(--tx-strong);
+  font-size: 15px;
+}
+
+.pas-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 280px;
+  overflow: auto;
+}
+
+.pas-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--tx);
+  cursor: pointer;
+  text-align: left;
+}
+
+.pas-picker-row:hover {
+  background: var(--surf2);
+}
+
+.pas-picker-title {
+  color: var(--tx-strong);
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.pas-picker-meta {
+  margin-left: auto;
+  color: var(--mu);
+  font-size: 11.5px;
+}
+
+.pas-picker-empty {
+  color: var(--mu);
+  font-size: 12.5px;
+}
+
+.pas-picker-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.pas-header-changes-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--mu);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* P15 · Buscar en el chat (Ctrl+F) — instantáneo, sin animación de entrada/salida */
+.pas-find-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 8px 14px;
+  border-radius: 14px;
+  background: var(--surf);
+  box-shadow: 0 18px 40px rgba(0, 0, 20, 0.45), 0 0 0 1px var(--line);
+  flex: none;
+}
+
+.pas-find-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.pas-find-q {
+  flex: 1 1 160px;
+  min-width: 140px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--tx-strong);
+}
+
+.pas-find-ico {
+  flex: none;
+  color: var(--mu);
+}
+
+.pas-find-bar input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  color: var(--tx-strong);
+  outline: 0;
+  font: inherit;
+  font-size: 13px;
+}
+
+.pas-find-bar input::placeholder {
+  color: var(--mu);
+}
+
+.pas-find-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.pas-find-chip {
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--mu);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 140ms var(--ease-out), background-color 140ms ease, color 140ms ease;
+}
+
+.pas-find-chip:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pas-find-chip:hover:not(.is-on) {
+    color: var(--tx);
+    background: color-mix(in srgb, var(--surf2) 55%, transparent);
+  }
+}
+
+.pas-find-chip.is-on {
+  background: var(--surf2);
+  color: var(--tx-strong);
+  box-shadow: none;
+}
+
+.pas-find-count {
+  color: var(--mu);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+}
+
+.pas-find-acts {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.pas-find-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--tx);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform 140ms var(--ease-out), background-color 140ms ease;
+}
+
+.pas-find-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pas-find-btn:hover:not(:disabled) {
+    background: var(--surf2);
+  }
+}
+
+.pas-find-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.pas-find-empty {
+  color: var(--mu);
+  font-size: 12px;
+  padding: 2px 0 2px 24px;
+}
+
+/* Resaltado neutro (sin color de estado) */
+mark.pas-find-hit {
+  background: rgba(228, 233, 255, 0.16);
+  color: var(--tx-strong);
+  border-radius: 4px;
+  padding: 0 2px;
+}
+
+mark.pas-find-hit.is-current {
+  background: rgba(228, 233, 255, 0.9);
+  color: var(--bg);
+}
+
+/* Riel de coincidencias a la derecha del feed */
+.pas-chat-feed-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pas-find-rail {
+  position: absolute;
+  right: 2px;
+  top: 8px;
+  bottom: 8px;
+  width: 6px;
+  border-radius: 6px;
+  background: rgba(228, 233, 255, 0.05);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.pas-find-rail-mark {
+  position: absolute;
+  left: 1px;
+  width: 4px;
+  height: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: rgba(228, 233, 255, 0.45);
+  cursor: pointer;
+  pointer-events: auto;
+  transform: translateY(-50%);
+}
+
+.pas-find-rail-mark.is-current {
+  background: var(--tx-strong);
+  height: 6px;
+}
+
+.pas-header-changes-btn.is-on {
+  background: var(--surf2);
+  color: var(--tx-strong);
+}
+
+/* Cabecera angosta: el estado y el contador nunca se tapan; primero se achica el resto */
+/* El contenedor es el panel (ancho estable), no el encabezado: el encabezado chico mide lo que su contenido */
+.pas-pane:has(> .pas-pane-header.pas-chat-head) {
+  container-type: inline-size;
+  container-name: pas-head;
+}
+
+.pas-header-changes-btn {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* Primero se esconden los textos secundarios; el nombre de la cuenta de git (P17) aguanta hasta 600 px */
+@container pas-head (max-width: 560px) {
+  .pas-chat-head-quick,
+  .pas-chat-head-convert,
+  .pas-chat-head-changes {
+    display: none;
+  }
+  .pas-header-changes-btn > span,
+  .pas-compact-state-text {
+    display: none;
+  }
+  .pas-chat-head-more {
+    display: block;
+  }
+  .pas-pr-controls .pas-pr-pill {
+    padding-inline: 8px;
+  }
+  .pas-pr-controls .pas-pr-pill > span {
+    display: none;
+  }
+}
+
+/* Encabezados angostos: se conserva el título y se reduce el detalle en orden. */
+@container pas-head (max-width: 760px) {
+  .pas-chat-head-cwd,
+  .pas-chat-head-branch {
+    display: none;
+  }
+  .pas-chat-head-title {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+}
+
+@container pas-head (max-width: 680px) {
+  .pas-pr-controls .pas-pr-pill > span { display: none; }
+  .pas-git-account {
+    padding-inline: 6px;
+  }
+}
+
+@container pas-head (max-width: 600px) {
+  .pas-chat-head-changes {
+    display: inline-flex;
+  }
+  .pas-chat-head-state .pas-compact-state-text,
+  .pas-chat-head-changes > span {
+    display: none;
+  }
+}
+
+@container pas-head (max-width: 520px) {
+  .pas-chat-head-quick,
+  .pas-chat-head-convert {
+    display: none;
+  }
+  .pas-chat-head-more {
+    display: block;
+  }
+}
+
+@container pas-head (max-width: 480px) {
+  .pas-header-changes-btn {
+    padding: 4px 7px;
+  }
+  .pas-git-account {
+    padding: 0 6px;
+  }
+  .pas-chat-head-meta {
+    max-width: 24%;
+  }
+}
+
+@container pas-head (max-width: 420px) {
+  .pas-chat-head-meta > .pas-chat-head-cwd,
+  .pas-chat-head-meta > .pas-chat-head-cwd + span {
+    display: none;
+  }
+}
+
+@container pas-head (max-width: 360px) {
+  .pas-chat-head-meta {
+    display: none;
+  }
+}
+.pas-session-account-wrap { position: relative; display: inline-flex; }
+.pas-session-account { display: inline-flex; align-items: center; gap: 6px; border: 1px solid color-mix(in srgb, var(--session-account-color) 70%, transparent); border-radius: 6px; padding: 4px 8px; background: color-mix(in srgb, var(--session-account-color) 12%, transparent); color: inherit; }
+.pas-session-account::before { content: ""; width: 4px; height: 16px; border-radius: 4px; background: var(--session-account-color); }
+.pas-session-account-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; display: none; grid-template-columns: auto minmax(120px, 1fr); gap: 5px 10px; min-width: 230px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: 0 10px 24px rgba(0,0,0,.18); font-size: 12px; }
+.pas-session-account-wrap:hover .pas-session-account-pop, .pas-session-account:focus-visible + .pas-session-account-pop { display: grid; }
+.pas-session-account-pop strong { color: var(--mu); font-weight: 600; }
+
+/* Filas de traspaso en el chat (mockup 2026-12-07-traspasos.html) */
+.pas-handoff-row {
+  width: 100%;
+  box-sizing: border-box;
+  flex: none;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto auto;
+  grid-template-rows: auto auto;
+  gap: 4px 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surf);
+  transition: border-color 150ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pas-handoff-row:hover {
+    border-color: var(--line-strong);
+  }
+}
+
+.pas-handoff-logo {
+  grid-column: 1;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+}
+
+.pas-handoff-head {
+  grid-column: 2;
+  grid-row: 1;
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--tx-strong);
+}
+
+.pas-handoff-agent {
+  font-weight: 600;
+}
+
+.pas-handoff-account {
+  color: var(--mu);
+  font-weight: 400;
+}
+
+.pas-handoff-state {
+  grid-column: 3;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--mu);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pas-handoff-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+}
+
+.pas-handoff-dot.is-need {
+  background: var(--need);
+}
+
+.pas-handoff-dot.is-ok {
+  background: var(--ok);
+}
+
+.pas-handoff-dot.is-err {
+  background: var(--err);
+}
+
+.pas-handoff-dot.is-interrupted {
+  border: 1.5px dashed var(--mu);
+  background: transparent;
+}
+
+.pas-handoff-spin {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1.6px solid color-mix(in srgb, var(--mu) 32%, transparent);
+  border-top-color: var(--mu);
+  display: inline-block;
+  flex: none;
+  animation: pas-chat-spin 1s linear infinite;
+}
+
+html.pas-reduced-motion .pas-handoff-spin {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pas-handoff-spin {
+    animation: none;
+  }
+}
+
+.pas-handoff-open {
+  grid-column: 4;
+  grid-row: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  background: var(--surf2);
+  color: var(--tx);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: transform 140ms var(--ease-out), background-color 140ms ease, color 140ms ease;
+}
+
+.pas-handoff-open:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pas-handoff-open:hover {
+    background: color-mix(in srgb, var(--surf2) 82%, var(--tx) 18%);
+    color: var(--tx-strong);
+  }
+}
+
+.pas-handoff-quote {
+  display: block;
+  grid-column: 2;
+  grid-row: 2;
+  width: 100%;
+  min-width: 0;
+  color: var(--mu);
+  font-size: 12.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pas-handoff-time {
+  display: block;
+  grid-column: 3;
+  grid-row: 2;
+  justify-self: end;
+  color: var(--mu);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Markdown en mensajes del agente (mockup 2026-12-07-chat-split-franja.html §1) */
+.pas-md {
+  font-size: 13.5px;
+  line-height: 1.6;
+  max-width: min(720px, 100%);
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  --md-k: #c79bff;
+  --md-s: #8fd3a6;
+  --md-f: #7fb0ff;
+  --md-n: var(--term-ansi-11);
+  --md-d: var(--err);
+  --md-m: var(--term-ansi-6);
+}
+
+:root[data-theme="claro"] .pas-md {
+  --md-k: var(--term-ansi-5);
+  --md-s: var(--term-ansi-2);
+  --md-f: var(--term-ansi-4);
+  --md-n: var(--term-ansi-3);
+  --md-d: var(--term-ansi-1);
+  --md-m: var(--term-ansi-6);
+}
+
+.pas-md > :first-child {
+  margin-top: 0;
+}
+
+.pas-md > :last-child {
+  margin-bottom: 0;
+}
+
+.pas-md p {
+  margin: 0 0 10px;
+}
+
+.pas-md strong,
+.pas-md b {
+  font-weight: 650;
+  color: var(--tx-strong);
+}
+
+.pas-md del {
+  color: var(--mu);
+}
+
+.pas-md h1,
+.pas-md h2,
+.pas-md h3,
+.pas-md h4,
+.pas-md h5,
+.pas-md h6 {
+  margin: 14px 0 6px;
+  font-weight: 650;
+  color: var(--tx-strong);
+  letter-spacing: -0.015em;
+  line-height: 1.35;
+}
+
+.pas-md h1 {
+  font-size: 16.5px;
+}
+
+.pas-md h2 {
+  font-size: 15.5px;
+}
+
+.pas-md h3 {
+  font-size: 14.5px;
+}
+
+.pas-md h4,
+.pas-md h5,
+.pas-md h6 {
+  font-size: 13.5px;
+}
+
+.pas-md ul,
+.pas-md ol {
+  margin: 0 0 10px;
+  padding-left: 22px;
+}
+
+.pas-md li {
+  margin: 2px 0;
+}
+
+.pas-md li::marker {
+  color: var(--mu);
+}
+
+.pas-md li > p:last-child {
+  margin-bottom: 0;
+}
+
+.pas-md code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  background: var(--surf2);
+  padding: 1px 6px;
+  border-radius: 6px;
+}
+
+.pas-md pre {
+  background: var(--term-bg);
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px var(--line);
+  padding: 0;
+  margin: 0 0 12px;
+  overflow: hidden;
+  max-width: 100%;
+}
+
+.pas-md-code-hd {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--mu);
+  border-bottom: 1px solid var(--line);
+  user-select: none;
+}
+
+.pas-md-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--mu);
+  padding: 2px 6px;
+  border-radius: 6px;
+  transition: color 140ms ease, background-color 140ms ease, transform 140ms var(--ease-out);
+}
+
+.pas-md-copy:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pas-md-copy:hover {
+    color: var(--tx);
+    background: var(--surf2);
+  }
+}
+
+.pas-md-copy.is-copied {
+  color: var(--ok);
+}
+
+@keyframes pas-copy-check {
+  from { opacity: 0; transform: scale(.9); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.pas-md-copy.is-copied svg {
+  animation: pas-copy-check 300ms var(--ease-pas) both;
+}
+
+.pas-md pre code {
+  display: block;
+  background: none;
+  padding: 10px 12px;
+  border-radius: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre;
+  overflow-x: auto;
+  max-width: 100%;
+  overflow-wrap: normal;
+}
+
+.pas-md .hljs {
+  color: var(--tx);
+}
+
+.pas-md .hljs-comment,
+.pas-md .hljs-quote {
+  color: var(--mu);
+}
+
+.pas-md .hljs-keyword,
+.pas-md .hljs-selector-tag,
+.pas-md .hljs-built_in,
+.pas-md .hljs-type {
+  color: var(--md-k);
+}
+
+.pas-md .hljs-string,
+.pas-md .hljs-regexp,
+.pas-md .hljs-addition,
+.pas-md .hljs-symbol,
+.pas-md .hljs-bullet {
+  color: var(--md-s);
+}
+
+.pas-md .hljs-title,
+.pas-md .hljs-section,
+.pas-md .hljs-selector-id,
+.pas-md .hljs-selector-class {
+  color: var(--md-f);
+}
+
+.pas-md .hljs-number,
+.pas-md .hljs-literal,
+.pas-md .hljs-variable,
+.pas-md .hljs-template-variable,
+.pas-md .hljs-attr,
+.pas-md .hljs-attribute,
+.pas-md .hljs-property {
+  color: var(--md-n);
+}
+
+.pas-md .hljs-tag,
+.pas-md .hljs-name,
+.pas-md .hljs-deletion {
+  color: var(--md-d);
+}
+
+.pas-md .hljs-meta,
+.pas-md .hljs-subst,
+.pas-md .hljs-params {
+  color: var(--md-m);
+}
+
+.pas-md .hljs-emphasis {
+  font-style: italic;
+}
+
+.pas-md .hljs-strong {
+  font-weight: 650;
+}
+
+.pas-md-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 0 0 12px;
+}
+
+.pas-md table {
+  border-collapse: collapse;
+  font-size: 12.5px;
+  margin: 0;
+  width: max-content;
+  min-width: 100%;
+}
+
+.pas-md th,
+.pas-md td {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  overflow-wrap: normal;
+}
+
+.pas-md th {
+  color: var(--mu);
+  font-weight: 500;
+}
+
+.pas-md a {
+  color: var(--acc2);
+  text-decoration: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--acc) 40%, transparent);
+}
+
+:root[data-theme="claro"] .pas-md a {
+  color: var(--acc);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pas-md a:hover {
+    border-bottom-color: currentColor;
+  }
+}
+
+.pas-md blockquote {
+  margin: 0 0 10px;
+  padding: 2px 12px;
+  border-left: 3px solid var(--surf3);
+  color: var(--mu);
+}
+
+/* La cabecera mínima se mantiene al final para ganar a las reglas históricas. */
+.pas-pane:has(> .pas-chat-head) { position: relative; padding-bottom: 30px; }
+.pas-pane > .pas-pane-header.pas-chat-head,
+.pas-pane.is-focused > .pas-pane-header.pas-chat-head { height: 38px; min-height: 38px; padding: 0 10px; border: 0; border-radius: 0; background: transparent; box-shadow: none; overflow: visible; }
+.pas-chat-head-title { display: inline-flex; align-items: center; min-width: 0; flex: 0 1 auto; padding: 3px 5px; border: 0; border-radius: 6px; background: transparent; color: var(--tx-strong); font: 600 13px var(--font-sans); text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pas-chat-head-title::after { content: "⌄"; margin-left: 4px; color: var(--mu); opacity: 0; transition: opacity 120ms ease; }
+.pas-chat-head-title:hover::after, .pas-chat-head-title[aria-expanded="true"]::after { opacity: 1; }
+.pas-chat-head-title:hover, .pas-chat-head-title[aria-expanded="true"] { background: var(--surf); color: var(--tx-strong); }
+.pas-session-account-wrap { --session-account-color: var(--acc); }
+.pas-pane-header .pas-header-changes-btn, .pas-pane-header .pas-icon-button, .pas-pane-header .pas-chat-head-more-trigger { border: 0; border-radius: 6px; background: transparent; color: var(--mu); }
+.pas-pane-header .pas-header-changes-btn { padding: 4px 8px; gap: 6px; color: var(--tx); }
+.pas-header-changes-count { color: var(--mu); font-variant-numeric: tabular-nums; font-weight: 400; }
+.pas-pane-header .pas-header-changes-btn:hover, .pas-pane-header .pas-header-changes-btn.is-on, .pas-pane-header .pas-icon-button:hover, .pas-pane-header .pas-chat-head-more-trigger[aria-expanded="true"] { background: var(--surf); color: var(--tx-strong); }
+.pas-menu.pas-chat-head-more-menu { position: absolute; top: calc(100% + 6px); right: 0; left: auto; min-width: 248px; width: max-content; border-radius: 10px; transform-origin: top right; transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out); }
+@starting-style { .pas-menu.pas-chat-head-more-menu { opacity: 0; transform: scale(0.95); } }
+.pas-pane-state-time { color: var(--mu); font-variant-numeric: tabular-nums; }
+.pas-pane-footer { position: absolute; z-index: 25; right: 10px; bottom: 0; left: 10px; display: flex; align-items: center; gap: 10px; height: 26px; min-width: 0; overflow: hidden; color: var(--mu); font: 11px var(--font-mono); white-space: nowrap; pointer-events: auto; }
+.pas-pane-footer-item { display: inline-flex; align-items: center; gap: 5px; min-width: 0; flex: 0 1 auto; overflow: hidden; }
+.pas-pane-footer-item > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pas-pane-footer .pas-spacer { display: none; }
+.pas-pane-footer .pas-git-account-wrap { flex: 0 1 auto; min-width: 0; }
+.pas-pane-footer .pas-git-account-wrap { width: max-content; max-width: 24ch; }
+.pas-pane-footer .pas-git-account { min-width: 0; max-width: 100%; }
+.pas-pane-footer .pas-git-account-name { min-width: 0; max-width: 18ch; overflow: hidden; text-overflow: ellipsis; }
+.pas-pane-footer > .pas-pane-footer-item:first-child { flex: 1 1 16ch; min-width: 0; }
+.pas-pane-footer > .pas-pane-footer-item:nth-child(2) { flex: 0 1 20ch; min-width: 0; }
+.pas-pane-footer > .pas-pane-footer-item:nth-child(2) > span { overflow: hidden; text-overflow: ellipsis; }
+.pas-pane-footer .pas-git-account { height: 22px; padding: 0; font-size: 11px; color: var(--mu); }
+.pas-pane-footer .pas-git-account:hover { background: var(--surf); color: var(--tx-strong); }
+@container pas-head (max-width: 760px) {
+  .pas-pane-footer > .pas-pane-footer-item:nth-child(2) { flex-basis: 12ch; }
+}
+@container pas-head (max-width: 600px) {
+  .pas-pane-footer > .pas-pane-footer-item:nth-child(2) { display: none; }
+  .pas-pane-footer .pas-pr-pill > span { display: none; }
+}
+@container pas-head (max-width: 300px) {
+  .pas-pane-footer .pas-git-account-wrap,
+  .pas-pane-footer .pas-pr-controls { display: none; }
+}
+.pas-pane-details { position: absolute; z-index: 30; top: 42px; left: 10px; width: min(300px, calc(100% - 20px)); box-sizing: border-box; padding: 10px; border-radius: 10px; transform-origin: top left; transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out); }
+@starting-style { .pas-pane-details { opacity: 0; transform: scale(0.95); } }
+@media (prefers-reduced-motion: reduce) {
+  .pas-menu.pas-chat-head-more-menu,
+  .pas-pane-details,
+  .pas-chat-send-wrap .pas-send-menu,
+  .pas-chat-plus-btn,
+  .pas-chat-send-opts,
+  .pas-chat-send,
+  .pas-chat-stop {
+    transition: none;
+    transform: none;
+  }
+}
+html.pas-reduced-motion .pas-menu.pas-chat-head-more-menu,
+html.pas-reduced-motion .pas-pane-details,
+html.pas-reduced-motion .pas-chat-send-wrap .pas-send-menu,
+html.pas-reduced-motion .pas-chat-plus-btn,
+html.pas-reduced-motion .pas-chat-send-opts,
+html.pas-reduced-motion .pas-chat-send,
+html.pas-reduced-motion .pas-chat-stop {
+  transition: none;
+  transform: none;
+}
+.pas-pane-details-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 26px; font-size: 12px; }
+.pas-pane-details-row b { color: var(--mu); font-weight: 500; }
+.pas-pane-details-row > span { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pas-pane-details-row button { display: inline-grid; place-items: center; padding: 2px; border: 0; border-radius: 4px; background: transparent; color: var(--mu); cursor: pointer; }
+.pas-pane-details-row button:hover { background: var(--surf2); color: var(--tx-strong); }
+@container pas-head (max-width: 519px) { .pas-pane-state-time { display: none; } .pas-pane-header .pas-header-changes-btn > span { display: none; } }
+
+.pas-md blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+.pas-md hr {
+  border: none;
+  border-top: 1px solid var(--line);
+  margin: 12px 0;
+}
+
+/* Override legacy card treatment for inline permission requests. */
+.pas-chat-pane .pas-chat-perm {
+  width: auto;
+  max-width: 760px;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  padding: 12px;
+  gap: 10px;
+}
+.pas-chat-pane .pas-chat-mono.pas-perm-command {
+  border-radius: 0;
+  border: 1px solid var(--line);
+  background: var(--surf-inset);
+}
+.pas-chat-pane .pas-chat-perm-actions .pas-btn:last-child {
+  margin-left: auto;
+  background: transparent;
+  border-color: transparent;
+}
+
+.pas-chat-pane .pas-chat-tool,
+.pas-chat-pane .pas-chat-file-row {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  align-self: stretch;
+  flex: 0 0 30px;
+}
+.pas-chat-pane .pas-chat-tool-head { min-height: 28px; }
+.pas-chat-pane .pas-chat-tool { flex-direction: column; align-items: stretch; }
+.pas-chat-pane .pas-chat-tool-title,
+.pas-chat-pane .pas-chat-diff-path {
+  color: var(--mu);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-decoration: none;
+}
+.pas-chat-pane .pas-chat-tool-title .pas-lnkp { color: inherit; text-decoration: none; }
+.pas-chat-pane .pas-chat-tool-title .pas-lnkp:hover { text-decoration: underline; text-underline-offset: 2px; }
+.pas-chat-pane .pas-chat-diff-path:hover { text-decoration: underline; text-underline-offset: 2px; }
+.pas-chat-pane .pas-chat-tool-error { color: var(--err); flex: none; }
+.pas-chat-pane .pas-chat-tool-body-wrap { margin: 0 0 5px 4px; border-left-color: var(--err); }
+
+.pas-sb-num-stack {
+  height: 1em;
+  line-height: 1em;
+  overflow: hidden;
+}

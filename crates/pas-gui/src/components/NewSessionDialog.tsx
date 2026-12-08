@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { AlertCircle, Check, ChevronDown, FolderPlus, GitBranch } from "lucide-react";
+import {
+  CaretDown,
+  ChatCircle,
+  Check,
+  FolderPlus,
+  GitBranch,
+  Terminal,
+  TerminalWindow,
+  WarningCircle,
+} from "@phosphor-icons/react";
+import { AgentLogo } from "./AgentLogo";
 import {
   api,
   type AccountInfo,
@@ -13,8 +23,8 @@ import {
   type WorktreeRequest,
 } from "../api/pas";
 import { es } from "../i18n/es";
-import { filterAccountsByAgent, formatQuotaInline } from "../state/accounts";
-import { resolveDialogKey } from "../state/dialog";
+import { filterAccountsByAgent } from "../state/accounts";
+import { buildAgentCardOptions, resolveDialogKey } from "../state/dialog";
 import type { SplitDir } from "../state/layout";
 import {
   buildNewSessionCommand,
@@ -23,6 +33,7 @@ import {
   type AgentPreset,
 } from "../state/sessionCommand";
 import { computeWorktreePreviewPath } from "../state/worktree";
+import { agentOpenMode } from "../state/agentOpenMode";
 
 const MONTHS_ES = [
   "ene",
@@ -122,7 +133,6 @@ export function NewSessionDialog({
   const [wtSuggestedPath, setWtSuggestedPath] = useState("");
   const [wtLoadingSuggest, setWtLoadingSuggest] = useState(false);
   const [accountId, setAccountId] = useState<string | null>(null);
-  const [accountDropdownOpen, setAccountDropdownOpen] = useState(false);
   const [customCmd, setCustomCmd] = useState("");
   const [customCwd, setCustomCwd] = useState("");
   const [conversations, setConversations] = useState<ClaudeConversation[]>([]);
@@ -142,7 +152,6 @@ export function NewSessionDialog({
 
   const cardRef = useRef<HTMLFormElement | null>(null);
   const selectWrapRef = useRef<HTMLDivElement | null>(null);
-  const accountSelectWrapRef = useRef<HTMLDivElement | null>(null);
   const convSelectWrapRef = useRef<HTMLDivElement | null>(null);
   const baseSelectWrapRef = useRef<HTMLDivElement | null>(null);
   const wasOpenRef = useRef(false);
@@ -167,10 +176,9 @@ export function NewSessionDialog({
         ? defaultAccountId
         : claudeAccounts[0]?.id ?? null;
 
-    setMode("terminal");
+    setMode(agentOpenMode("claude"));
     setProjectId(initialProject);
     setDropdownOpen(false);
-    setAccountDropdownOpen(false);
     setConvDropdownOpen(false);
     setAgent("claude");
     setFolderMode("main");
@@ -249,7 +257,7 @@ export function NewSessionDialog({
   }, [selectedProject, folderMode]);
 
   useEffect(() => {
-    if (!open || existingWorktree || !selectedProject || folderMode !== "worktree") {
+    if (!open || existingWorktree || !selectedProject) {
       return;
     }
     let cancelled = false;
@@ -272,7 +280,7 @@ export function NewSessionDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, existingWorktree, selectedProject, folderMode, wtBaseTouched]);
+  }, [open, existingWorktree, selectedProject, wtBaseTouched]);
 
   useEffect(() => {
     if (!open || existingWorktree || !selectedProject || folderMode !== "worktree") {
@@ -373,15 +381,13 @@ export function NewSessionDialog({
 
   useEffect(() => {
     if (!open || suppressed) return;
-    const anyDropdownOpen =
-      dropdownOpen || accountDropdownOpen || convDropdownOpen || baseDropdownOpen;
+    const anyDropdownOpen = dropdownOpen || convDropdownOpen || baseDropdownOpen;
     const onKey = (e: KeyboardEvent) => {
       const action = resolveDialogKey(e.key, anyDropdownOpen);
       if (action === "close-dropdown") {
         e.preventDefault();
         e.stopPropagation();
         setDropdownOpen(false);
-        setAccountDropdownOpen(false);
         setConvDropdownOpen(false);
         setBaseDropdownOpen(false);
       } else if (action === "close-dialog") {
@@ -396,25 +402,17 @@ export function NewSessionDialog({
     open,
     suppressed,
     dropdownOpen,
-    accountDropdownOpen,
     convDropdownOpen,
     baseDropdownOpen,
     onClose,
   ]);
 
   useEffect(() => {
-    if (!dropdownOpen && !accountDropdownOpen && !convDropdownOpen && !baseDropdownOpen) return;
+    if (!dropdownOpen && !convDropdownOpen && !baseDropdownOpen) return;
     const onMouseDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (dropdownOpen && selectWrapRef.current && !selectWrapRef.current.contains(target)) {
         setDropdownOpen(false);
-      }
-      if (
-        accountDropdownOpen &&
-        accountSelectWrapRef.current &&
-        !accountSelectWrapRef.current.contains(target)
-      ) {
-        setAccountDropdownOpen(false);
       }
       if (
         convDropdownOpen &&
@@ -433,9 +431,7 @@ export function NewSessionDialog({
     };
     window.addEventListener("mousedown", onMouseDown);
     return () => window.removeEventListener("mousedown", onMouseDown);
-  }, [dropdownOpen, accountDropdownOpen, convDropdownOpen, baseDropdownOpen]);
-
-  if (!open) return null;
+  }, [dropdownOpen, convDropdownOpen, baseDropdownOpen]);
 
   const selectedConversation =
     conversations.find((c) => c.id === conversationId) ?? null;
@@ -521,6 +517,8 @@ export function NewSessionDialog({
     }
   }
 
+  if (!open) return null;
+
   return (
     <div
       className="pas-dialog-backdrop"
@@ -541,31 +539,125 @@ export function NewSessionDialog({
         <h4 id="new-session-title">{es.newSessionDialog.title}</h4>
 
         <div className="pas-field">
-          <label>{es.newSessionDialog.modeLabel}</label>
-          <div className="pas-seg" role="radiogroup" aria-label={es.newSessionDialog.modeLabel}>
-            {(["terminal", "chat"] as SessionMode[]).map((m) => (
-              <button
-                key={m}
-                type="button"
-                role="radio"
-                aria-checked={mode === m}
-                className={`pas-seg-btn${mode === m ? " is-active" : ""}`}
-                onClick={() => {
-                  setMode(m);
-                  setConfirmInstallAgent(null);
-                  setInstallError(null);
-                  setError(null);
-                  if (m === "chat" && agent === "custom") {
-                    setAgent("claude");
-                    const nextAccounts = filterAccountsByAgent(accounts, "claude");
+          <label>{es.newSessionDialog.agentLabel}</label>
+          <div
+            className={`pas-ag-grid${mode === "chat" ? " is-three" : ""}`}
+            role="radiogroup"
+            aria-label={es.newSessionDialog.agentLabel}
+          >
+            {buildAgentCardOptions({
+              accounts,
+              selectedAccountId: accountId ?? "",
+              labels: es.newSessionDialog.agentCardLabels,
+              emptyAccountSublabel: es.newSessionDialog.emptyAccountSublabel,
+              agySublabel: es.newSessionDialog.agySublabel,
+              customSublabel: es.newSessionDialog.customSublabel,
+            })
+              .map((card) => (
+                <button
+                  key={card.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={agent === card.value}
+                  className={`pas-ag-card${agent === card.value ? " is-active" : ""}`}
+                  data-agent={card.value === "custom" ? undefined : card.value}
+                  onClick={() => {
+                    setAgent(card.value);
+                    setMode(card.value === "custom" ? "terminal" : agentOpenMode(card.value));
+                    const nextAccounts = filterAccountsByAgent(accounts, card.value);
                     setAccountId(nextAccounts[0]?.id ?? null);
-                  }
-                }}
-              >
-                {es.newSessionDialog.modes[m]}
-              </button>
-            ))}
+                    setConvDropdownOpen(false);
+                    setConfirmInstallAgent(null);
+                    setInstallError(null);
+                    setError(null);
+                  }}
+                >
+                  {card.value === "custom" ? (
+                    <Terminal size={22} />
+                  ) : (
+                    <AgentLogo
+                      agent={card.value === "agy" ? "antigravity" : card.value}
+                      size={22}
+                    />
+                  )}
+                  <span className="pas-ag-card-label">{card.label}</span>
+                  {card.sublabel && (
+                    <small className="pas-ag-card-sub">{card.sublabel}</small>
+                  )}
+                </button>
+              ))}
           </div>
+        </div>
+
+        <div className={selectedProject && !existingWorktree ? "pas-two" : undefined}>
+          <div className="pas-field">
+            <label>{es.newSessionDialog.modeLabel}</label>
+            <div className="pas-seg2" role="radiogroup" aria-label={es.newSessionDialog.modeLabel}>
+              {(["terminal", "chat"] as SessionMode[]).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === m}
+                  className={`pas-seg2-btn${mode === m ? " is-active" : ""}`}
+                  onClick={() => {
+                    setMode(m);
+                    setConfirmInstallAgent(null);
+                    setInstallError(null);
+                    setError(null);
+                    if (m === "chat" && agent === "custom") {
+                      setAgent("claude");
+                      const nextAccounts = filterAccountsByAgent(accounts, "claude");
+                      setAccountId(nextAccounts[0]?.id ?? null);
+                    }
+                  }}
+                >
+                  {m === "terminal" ? (
+                    <TerminalWindow size={16} aria-hidden="true" />
+                  ) : (
+                    <ChatCircle size={16} aria-hidden="true" />
+                  )}
+                  <span>{es.newSessionDialog.modes[m]}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {!existingWorktree && selectedProject && (
+            <div className="pas-field">
+              <label>{es.newSessionDialog.folderLabel}</label>
+              <div
+                className="pas-seg2"
+                role="radiogroup"
+                aria-label={es.newSessionDialog.folderLabel}
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={folderMode === "main"}
+                  className={`pas-seg2-btn${folderMode === "main" ? " is-active" : ""}`}
+                  onClick={() => {
+                    setFolderMode("main");
+                    setError(null);
+                  }}
+                >
+                  {es.newSessionDialog.folderMainRepo}
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={folderMode === "worktree"}
+                  className={`pas-seg2-btn${folderMode === "worktree" ? " is-active" : ""}`}
+                  onClick={() => {
+                    setFolderMode("worktree");
+                    setError(null);
+                  }}
+                >
+                  {es.newSessionDialog.folderNewWorktree}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="pas-field">
@@ -579,17 +671,24 @@ export function NewSessionDialog({
               aria-haspopup="listbox"
               className="pas-select-trigger"
               onClick={() => {
-                setAccountDropdownOpen(false);
                 setConvDropdownOpen(false);
                 setDropdownOpen((v) => !v);
               }}
             >
               <span className="pas-select-label">
-                {selectedProject
-                  ? `${selectedProject.name} · ${shortenPath(selectedProject.path)}`
-                  : es.newSessionDialog.noProjectOption}
+                {selectedProject ? (
+                  <>
+                    <span>{selectedProject.name}</span>
+                    <span className="pas-select-option-path">
+                      {shortenPath(selectedProject.path)}
+                      {wtBase ? ` · ${wtBase}` : ""}
+                    </span>
+                  </>
+                ) : (
+                  es.newSessionDialog.noProjectOption
+                )}
               </span>
-              <ChevronDown size={14} className="pas-select-chevron" />
+              <CaretDown size={16} className="pas-select-chevron" />
             </button>
 
             {dropdownOpen && (
@@ -611,11 +710,11 @@ export function NewSessionDialog({
                       <span className="pas-select-option-text">
                         {p.name}{" "}
                         <span className="pas-select-option-path">
-                          · {shortenPath(p.path)}
+                          {shortenPath(p.path)}
                         </span>
                       </span>
                       {isSelected && (
-                        <Check size={13} style={{ color: "var(--acc)", flex: "none" }} />
+                        <Check size={16} style={{ color: "var(--acc)", flex: "none" }} />
                       )}
                     </button>
                   );
@@ -634,7 +733,7 @@ export function NewSessionDialog({
                     {es.newSessionDialog.noProjectOption}
                   </span>
                   {projectId === "" && (
-                    <Check size={13} style={{ color: "var(--acc)", flex: "none" }} />
+                    <Check size={16} style={{ color: "var(--acc)", flex: "none" }} />
                   )}
                 </button>
                 <div className="pas-menu-sep" />
@@ -648,7 +747,7 @@ export function NewSessionDialog({
                     onRequestAddProject();
                   }}
                 >
-                  <FolderPlus size={13} style={{ flex: "none" }} />
+                  <FolderPlus size={16} style={{ flex: "none" }} />
                   <span className="pas-select-option-text">
                     {es.newSessionDialog.addProjectOption}
                   </span>
@@ -672,41 +771,10 @@ export function NewSessionDialog({
           </div>
         )}
 
-        <div className="pas-field">
-          <label>{es.newSessionDialog.agentLabel}</label>
-          <div className="pas-seg" role="radiogroup" aria-label={es.newSessionDialog.agentLabel}>
-            {(
-              (mode === "chat"
-                ? ["claude", "codex", "agy"]
-                : ["claude", "codex", "agy", "custom"]) as AgentPreset[]
-            ).map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                role="radio"
-                aria-checked={agent === preset}
-                className={`pas-seg-btn${agent === preset ? " is-active" : ""}`}
-                onClick={() => {
-                  setAgent(preset);
-                  const nextAccounts = filterAccountsByAgent(accounts, preset);
-                  setAccountId(nextAccounts[0]?.id ?? null);
-                  setAccountDropdownOpen(false);
-                  setConvDropdownOpen(false);
-                  setConfirmInstallAgent(null);
-                  setInstallError(null);
-                  setError(null);
-                }}
-              >
-                {es.newSessionDialog.agents[preset]}
-              </button>
-            ))}
-          </div>
-        </div>
-
         {mode === "chat" && adapterMissing && currentAdapter && (
           <div className="pas-adapter-alert" role="status">
             <div className="pas-adapter-alert-head">
-              <AlertCircle size={14} strokeWidth={2} style={{ flex: "none", marginTop: 1 }} />
+              <WarningCircle size={16} style={{ flex: "none", marginTop: 1 }} />
               <span>
                 {currentAdapter.agent === "agy"
                   ? es.newSessionDialog.adapterMissingAgy
@@ -770,72 +838,73 @@ export function NewSessionDialog({
         {agent !== "custom" && (
           <div className="pas-field">
             <label id="ns-account-label">{es.newSessionDialog.accountLabel}</label>
-            <div ref={accountSelectWrapRef} className="pas-select-wrap">
-              <button
-                type="button"
-                role="combobox"
-                aria-labelledby="ns-account-label"
-                aria-expanded={accountDropdownOpen}
-                aria-haspopup="listbox"
-                className="pas-select-trigger"
-                disabled={agentAccounts.length === 0}
-                onClick={() => {
-                  setDropdownOpen(false);
-                  setConvDropdownOpen(false);
-                  setAccountDropdownOpen((v) => !v);
-                }}
-              >
-                <span className="pas-select-label">
-                  {selectedAccount ? (
-                    <>
-                      <span>{selectedAccount.name}</span>
-                      <span className="pas-select-inline-quota">
-                        {formatQuotaInline(
-                          quotasByAccountId.get(selectedAccount.id),
-                          es.quota.noData,
-                        )}
+            {agentAccounts.length === 0 ? (
+              <div className="pas-select-trigger" aria-live="polite">
+                {agent === "agy" ? es.newSessionDialog.agySystemAccount : es.newSessionDialog.noAccountOption}
+              </div>
+            ) : (
+              <div className="pas-account-choices" role="radiogroup" aria-labelledby="ns-account-label">
+                {agentAccounts.map((acc, index) => {
+                  const isSelected = acc.id === accountId;
+                  const quota = quotasByAccountId.get(acc.id);
+                  const quotaWindows = quota
+                    ? [
+                        quota.five_h && { text: `5 h ${Math.round(quota.five_h.used_percent)} %`, percent: quota.five_h.used_percent },
+                        quota.week && { text: `7 d ${Math.round(quota.week.used_percent)} %`, percent: quota.week.used_percent },
+                      ].filter((window): window is { text: string; percent: number } => Boolean(window))
+                    : [];
+                  return (
+                    <button
+                      key={acc.id}
+                      type="button"
+                      role="radio"
+                      aria-labelledby="ns-account-label"
+                      data-testid="account-choice"
+                      data-account-id={acc.id}
+                      aria-checked={isSelected}
+                      className={`pas-account-choice${isSelected ? " is-selected" : ""}`}
+                      onClick={() => setAccountId(acc.id)}
+                      onKeyDown={(event) => {
+                        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                        event.preventDefault();
+                        const next = event.key === "ArrowDown"
+                          ? (index + 1) % agentAccounts.length
+                          : (index - 1 + agentAccounts.length) % agentAccounts.length;
+                        setAccountId(agentAccounts[next].id);
+                        document.querySelector<HTMLButtonElement>(`[data-testid="account-choice"][data-account-id="${agentAccounts[next].id}"]`)?.focus();
+                      }}
+                    >
+                      <span className="pas-account-choice-main">
+                        <strong>{acc.name}</strong>
+                        <span
+                          className={`pas-account-choice-email${acc.identity?.email ? "" : " is-missing"}`}
+                        >
+                          {acc.identity?.email ?? "sin correo"}
+                        </span>
                       </span>
-                    </>
-                  ) : agent === "agy" ? (
-                    es.newSessionDialog.agySystemAccount
-                  ) : (
-                    es.newSessionDialog.noAccountOption
-                  )}
-                </span>
-                <ChevronDown size={14} className="pas-select-chevron" />
-              </button>
-
-              {accountDropdownOpen && agentAccounts.length > 0 && (
-                <div className="pas-select-menu" role="listbox">
-                  {agentAccounts.map((acc) => {
-                    const isSelected = acc.id === accountId;
-                    const quotaSummary = formatQuotaInline(
-                      quotasByAccountId.get(acc.id),
-                      es.quota.noData,
-                    );
-                    return (
-                      <button
-                        key={acc.id}
-                        type="button"
-                        role="option"
-                        aria-selected={isSelected}
-                        className={`pas-select-option${isSelected ? " is-selected" : ""}`}
-                        onClick={() => {
-                          setAccountId(acc.id);
-                          setAccountDropdownOpen(false);
-                        }}
-                      >
-                        <span className="pas-select-option-text">{acc.name}</span>
-                        <span className="pas-select-option-meta">{quotaSummary}</span>
-                        {isSelected && (
-                          <Check size={13} style={{ color: "var(--acc)", flex: "none" }} />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+                      {acc.identity?.plan && (
+                        <span className="pas-account-choice-plan">{acc.identity.plan}</span>
+                      )}
+                      <span className="pas-account-choice-quota">
+                        {quotaWindows.length > 0
+                          ? quotaWindows.map((window, quotaIndex) => (
+                              <span key={window.text}>
+                                {quotaIndex > 0 ? " · " : ""}
+                                <span className={window.percent >= 100 ? "is-error" : window.percent >= 80 ? "is-needed" : undefined}>
+                                  {window.text}
+                                </span>
+                              </span>
+                            ))
+                          : es.quota.noData}
+                      </span>
+                      <span className="pas-account-choice-check" aria-hidden="true">
+                        {isSelected ? <Check size={16} /> : null}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 
@@ -844,7 +913,7 @@ export function NewSessionDialog({
             <label>{es.newSessionDialog.folderLabel}</label>
             <div className="pas-input" style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <span className="pas-br">
-                <GitBranch size={10} strokeWidth={2.2} />
+                <GitBranch size={12} />
                 <span>{existingWorktree.branch}</span>
               </span>
               <span className="pas-wt-path" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -854,43 +923,7 @@ export function NewSessionDialog({
           </div>
         )}
 
-        {!existingWorktree && selectedProject && (
-          <>
-            <div className="pas-field">
-              <label>{es.newSessionDialog.folderLabel}</label>
-              <div
-                className="pas-seg"
-                role="radiogroup"
-                aria-label={es.newSessionDialog.folderLabel}
-              >
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={folderMode === "main"}
-                  className={`pas-seg-btn${folderMode === "main" ? " is-active" : ""}`}
-                  onClick={() => {
-                    setFolderMode("main");
-                    setError(null);
-                  }}
-                >
-                  {es.newSessionDialog.folderMainRepo}
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={folderMode === "worktree"}
-                  className={`pas-seg-btn${folderMode === "worktree" ? " is-active" : ""}`}
-                  onClick={() => {
-                    setFolderMode("worktree");
-                    setError(null);
-                  }}
-                >
-                  {es.newSessionDialog.folderNewWorktree}
-                </button>
-              </div>
-            </div>
-
-            {folderMode === "worktree" && (
+        {!existingWorktree && selectedProject && folderMode === "worktree" && (
               <>
                 <div className="pas-wt-row">
                   <div className="pas-field pas-wt-col-branch">
@@ -925,7 +958,6 @@ export function NewSessionDialog({
                         disabled={wtBranches.length === 0 && !wtBase}
                         onClick={() => {
                           setDropdownOpen(false);
-                          setAccountDropdownOpen(false);
                           setConvDropdownOpen(false);
                           setBaseDropdownOpen((v) => !v);
                         }}
@@ -933,7 +965,7 @@ export function NewSessionDialog({
                         <span className="pas-select-label">
                           {wtBase || es.newSessionDialog.baseBranchPlaceholder}
                         </span>
-                        <ChevronDown size={14} className="pas-select-chevron" />
+                        <CaretDown size={16} className="pas-select-chevron" />
                       </button>
 
                       {baseDropdownOpen && wtBranches.length > 0 && (
@@ -956,7 +988,7 @@ export function NewSessionDialog({
                                 <span className="pas-select-option-text">{br}</span>
                                 {isSelected && (
                                   <Check
-                                    size={13}
+                                    size={16}
                                     style={{ color: "var(--acc)", flex: "none" }}
                                   />
                                 )}
@@ -987,85 +1019,6 @@ export function NewSessionDialog({
                   ) : null}
                 </div>
               </>
-            )}
-          </>
-        )}
-
-        {mode === "terminal" && agent === "claude" && folderMode === "main" && (
-          <div className="pas-field">
-            <label id="ns-conv-label">{es.newSessionDialog.conversationLabel}</label>
-            <div ref={convSelectWrapRef} className="pas-select-wrap">
-              <button
-                type="button"
-                role="combobox"
-                aria-labelledby="ns-conv-label"
-                aria-expanded={convDropdownOpen}
-                aria-haspopup="listbox"
-                className="pas-select-trigger"
-                onClick={() => {
-                  setDropdownOpen(false);
-                  setAccountDropdownOpen(false);
-                  setConvDropdownOpen((v) => !v);
-                }}
-              >
-                <span className="pas-select-label">
-                  {selectedConversation
-                    ? `${selectedConversation.title}${
-                        selectedConversation.modified_at
-                          ? ` · ${formatConvDateShort(selectedConversation.modified_at)}`
-                          : ""
-                      }`
-                    : loadingConvs
-                      ? es.newSessionDialog.loadingConversations
-                      : es.newSessionDialog.newConversation}
-                </span>
-                <ChevronDown size={14} className="pas-select-chevron" />
-              </button>
-
-              {convDropdownOpen && (
-                <div className="pas-select-menu" role="listbox">
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={conversationId === null}
-                    className={`pas-select-option${conversationId === null ? " is-selected" : ""}`}
-                    onClick={() => {
-                      setConversationId(null);
-                      setConvDropdownOpen(false);
-                    }}
-                  >
-                    <span className="pas-select-option-text">
-                      {es.newSessionDialog.newConversation}
-                    </span>
-                    {conversationId === null && (
-                      <Check size={13} style={{ color: "var(--acc)", flex: "none" }} />
-                    )}
-                  </button>
-                  {conversations.map((conv) => {
-                    const isSelected = conv.id === conversationId;
-                    return (
-                      <button
-                        key={conv.id}
-                        type="button"
-                        role="option"
-                        aria-selected={isSelected}
-                        className={`pas-select-option${isSelected ? " is-selected" : ""}`}
-                        onClick={() => {
-                          setConversationId(conv.id);
-                          setConvDropdownOpen(false);
-                        }}
-                      >
-                        <span className="pas-select-option-text">{conv.title}</span>
-                        <span className="pas-select-option-meta">
-                          {formatConvDateFull(conv.modified_at)}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
         )}
 
         {agent === "custom" && (
@@ -1083,19 +1036,103 @@ export function NewSessionDialog({
           </div>
         )}
 
-        <div className="pas-field">
-          <label htmlFor="ns-title">{es.newSessionDialog.titleLabel}</label>
-          <input
-            id="ns-title"
-            className="pas-input"
-            type="text"
-            value={title}
-            placeholder={es.newSessionDialog.titlePlaceholder}
-            onChange={(e) => {
-              setTitleTouched(true);
-              setTitle(e.target.value);
-            }}
-          />
+        <div
+          className={
+            mode === "terminal" && agent === "claude" && folderMode === "main"
+              ? "pas-two"
+              : undefined
+          }
+        >
+          {mode === "terminal" && agent === "claude" && folderMode === "main" && (
+            <div className="pas-field">
+              <label id="ns-conv-label">{es.newSessionDialog.conversationLabel}</label>
+              <div ref={convSelectWrapRef} className="pas-select-wrap">
+                <button
+                  type="button"
+                  role="combobox"
+                  aria-labelledby="ns-conv-label"
+                  aria-expanded={convDropdownOpen}
+                  aria-haspopup="listbox"
+                  className="pas-select-trigger"
+                  onClick={() => {
+                    setDropdownOpen(false);
+                    setConvDropdownOpen((v) => !v);
+                  }}
+                >
+                  <span className="pas-select-label">
+                    {selectedConversation
+                      ? `${selectedConversation.title}${
+                          selectedConversation.modified_at
+                            ? ` · ${formatConvDateShort(selectedConversation.modified_at)}`
+                            : ""
+                        }`
+                      : loadingConvs
+                        ? es.newSessionDialog.loadingConversations
+                        : es.newSessionDialog.newConversation}
+                  </span>
+                  <CaretDown size={16} className="pas-select-chevron" />
+                </button>
+
+                {convDropdownOpen && (
+                  <div className="pas-select-menu" role="listbox">
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={conversationId === null}
+                      className={`pas-select-option${conversationId === null ? " is-selected" : ""}`}
+                      onClick={() => {
+                        setConversationId(null);
+                        setConvDropdownOpen(false);
+                      }}
+                    >
+                      <span className="pas-select-option-text">
+                        {es.newSessionDialog.newConversation}
+                      </span>
+                      {conversationId === null && (
+                        <Check size={16} style={{ color: "var(--acc)", flex: "none" }} />
+                      )}
+                    </button>
+                    {conversations.map((conv) => {
+                      const isSelected = conv.id === conversationId;
+                      return (
+                        <button
+                          key={conv.id}
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
+                          className={`pas-select-option${isSelected ? " is-selected" : ""}`}
+                          onClick={() => {
+                            setConversationId(conv.id);
+                            setConvDropdownOpen(false);
+                          }}
+                        >
+                          <span className="pas-select-option-text">{conv.title}</span>
+                          <span className="pas-select-option-meta">
+                            {formatConvDateFull(conv.modified_at)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="pas-field">
+            <label htmlFor="ns-title">{es.newSessionDialog.titleLabel}</label>
+            <input
+              id="ns-title"
+              className="pas-input"
+              type="text"
+              value={title}
+              placeholder={es.newSessionDialog.titlePlaceholder}
+              onChange={(e) => {
+                setTitleTouched(true);
+                setTitle(e.target.value);
+              }}
+            />
+          </div>
         </div>
 
         {canSplit && (
@@ -1112,6 +1149,12 @@ export function NewSessionDialog({
         {error && <p className="pas-field-error">{error}</p>}
 
         <div className="pas-dialog-actions">
+          <span className="pas-dialog-kbd-hint">
+            <b>{es.newSessionDialog.shortcutEnter}</b>{" "}
+            {es.newSessionDialog.shortcutEnterLabel} ·{" "}
+            <b>{es.newSessionDialog.shortcutEsc}</b>{" "}
+            {es.newSessionDialog.shortcutEscLabel}
+          </span>
           <button type="button" className="pas-btn" onClick={onClose}>
             {es.newSessionDialog.cancel}
           </button>

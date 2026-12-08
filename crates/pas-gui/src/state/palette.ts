@@ -1,6 +1,46 @@
-import type { ProjectInfo, SessionInfo } from "../api/pas";
+import type { ProjectInfo, SessionInfo, SessionState } from "../api/pas";
 
-export type PaletteSection = "sessions" | "projects" | "actions";
+export type PaletteSection = "sessions" | "conversations" | "projects" | "actions";
+
+export interface PaletteConversationHit {
+  session_id: string;
+  item_id: number;
+  who: string;
+  ts?: number | null;
+  snippet: string;
+  count: number;
+}
+
+function sessionDisplayTitle(title: string): string {
+  const isAbsolute = title.startsWith("/") || /^[A-Za-z]:[/\\]/.test(title);
+  if (!isAbsolute) return title;
+  const trimmed = title.replace(/[/\\]+$/, "");
+  if (!trimmed) return title;
+  return trimmed.split(/[/\\]/).pop() || title;
+}
+
+function folderBasename(path: string): string {
+  const trimmed = path.replace(/[/\\]+$/, "");
+  return trimmed.split(/[/\\]/).pop() || path;
+}
+
+export function groupConversationHits(
+  hits: readonly PaletteConversationHit[],
+): PaletteConversationHit[] {
+  const bySession = new Map<string, PaletteConversationHit>();
+  const ordered: PaletteConversationHit[] = [];
+  for (const hit of hits) {
+    const existing = bySession.get(hit.session_id);
+    if (existing) {
+      existing.count += hit.count || 1;
+    } else {
+      const copy: PaletteConversationHit = { ...hit, count: hit.count || 1 };
+      bySession.set(hit.session_id, copy);
+      ordered.push(copy);
+    }
+  }
+  return ordered;
+}
 
 export interface PaletteAction {
   id: string;
@@ -15,6 +55,13 @@ export type PaletteItem =
       label: string;
       searchText: string;
       session: SessionInfo;
+    }
+  | {
+      id: string;
+      section: "conversations";
+      label: string;
+      searchText: string;
+      hit: PaletteConversationHit;
     }
   | {
       id: string;
@@ -92,16 +139,31 @@ export function buildPaletteItems(params: {
   sessions: SessionInfo[];
   projects: ProjectInfo[];
   actions: PaletteAction[];
+  conversations?: PaletteConversationHit[];
 }): PaletteItem[] {
   const items: PaletteItem[] = [];
+  const projectsById = new Map(params.projects.map((project) => [project.id, project]));
 
   for (const session of params.sessions) {
+    const project = session.project_id ? projectsById.get(session.project_id) : undefined;
+    const projectName = project?.name ?? folderBasename(session.cwd);
+    const title = sessionDisplayTitle(session.title);
     items.push({
       id: `session:${session.id}`,
       section: "sessions",
-      label: session.title,
-      searchText: `${session.title} ${session.worktree?.branch ?? ""}`,
+      label: `${title} · ${projectName}`,
+      searchText: `${title} ${projectName} ${session.title} ${session.worktree?.branch ?? ""}`,
       session,
+    });
+  }
+
+  for (const hit of params.conversations ?? []) {
+    items.push({
+      id: `conversation:${hit.session_id}:${hit.item_id}`,
+      section: "conversations",
+      label: hit.snippet,
+      searchText: hit.snippet,
+      hit,
     });
   }
 
@@ -130,8 +192,9 @@ export function buildPaletteItems(params: {
 
 const SECTION_ORDER: Record<PaletteSection, number> = {
   sessions: 0,
-  projects: 1,
-  actions: 2,
+  conversations: 1,
+  projects: 2,
+  actions: 3,
 };
 
 export function filterPaletteItems(items: PaletteItem[], query: string): PaletteItem[] {
@@ -141,6 +204,11 @@ export function filterPaletteItems(items: PaletteItem[], query: string): Palette
   const scored: Array<{ item: PaletteItem; score: number; index: number }> = [];
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i];
+    if (item.section === "conversations") {
+      // Backend FTS5 already matched and ranked conversation hits by bm25.
+      scored.push({ item, score: 0, index: i });
+      continue;
+    }
     const score = matchWordSubsequences(trimmed, item.searchText);
     if (score !== null) {
       scored.push({ item, score, index: i });
@@ -155,4 +223,49 @@ export function filterPaletteItems(items: PaletteItem[], query: string): Palette
   });
 
   return scored.map((entry) => entry.item);
+}
+
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function titleContainsSegment(title: string, segment: string): boolean {
+  const normTitle = normalize(title);
+  const normSeg = normalize(segment.trim());
+  if (!normSeg) return true;
+  const re = new RegExp(`(^|[\\s·/._-])${escapeRegex(normSeg)}($|[\\s·/._-])`);
+  return re.test(normTitle);
+}
+
+export function formatPaletteTabLabel(
+  displayTitle: string,
+  agent: string | null,
+  project: string | undefined,
+): string {
+  const extras: string[] = [];
+  if (agent && !titleContainsSegment(displayTitle, agent)) {
+    extras.push(agent);
+  }
+  if (project && !titleContainsSegment(displayTitle, project)) {
+    extras.push(project);
+  }
+  return extras.length > 0 ? `${displayTitle} · ${extras.join(" · ")}` : displayTitle;
+}
+
+export function paletteIndicatorSpec(
+  state: SessionState | undefined,
+): { kind: "spin" | "dot"; className: string } {
+  if (state?.state === "running") {
+    return { kind: "spin", className: "pas-st-spin" };
+  }
+  if (state?.state === "waiting") {
+    return { kind: "dot", className: "pas-dot is-need is-wait" };
+  }
+  if (state?.state === "exited" && state.code !== 0) {
+    return { kind: "dot", className: "pas-dot is-err" };
+  }
+  if (state?.state === "interrupted") {
+    return { kind: "dot", className: "pas-dot is-interrupted" };
+  }
+  return { kind: "dot", className: "pas-dot is-idle" };
 }

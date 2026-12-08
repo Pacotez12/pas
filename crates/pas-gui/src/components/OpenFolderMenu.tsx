@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Code2, Copy, FolderOpen, Terminal } from "lucide-react";
+import { Code, Copy, FolderOpen, Terminal } from "@phosphor-icons/react";
 import type { OpenTarget } from "../api/pas";
 import { es } from "../i18n/es";
 
@@ -62,7 +62,7 @@ export function OpenFolderMenu({
         aria-expanded={open}
         onClick={toggleMenu}
       >
-        <FolderOpen size={12} strokeWidth={2} />
+        <FolderOpen size={16} />
       </button>
 
       {open && pos && (
@@ -81,7 +81,7 @@ export function OpenFolderMenu({
               onOpenPath(folderPath, "editor");
             }}
           >
-            <Code2 size={14} strokeWidth={2} className="pas-menu-ico" />
+            <Code size={16} className="pas-menu-ico" />
             <span>{es.contextMenu.openInEditor}</span>
             <kbd className="pas-menu-kbd">{es.contextMenu.openInEditorShortcut}</kbd>
           </button>
@@ -94,7 +94,7 @@ export function OpenFolderMenu({
               onOpenPath(folderPath, "files");
             }}
           >
-            <FolderOpen size={14} strokeWidth={2} className="pas-menu-ico" />
+            <FolderOpen size={16} className="pas-menu-ico" />
             <span>{es.contextMenu.openInFiles}</span>
           </button>
           <button
@@ -106,7 +106,7 @@ export function OpenFolderMenu({
               onOpenPath(folderPath, "terminal");
             }}
           >
-            <Terminal size={14} strokeWidth={2} className="pas-menu-ico" />
+            <Terminal size={16} className="pas-menu-ico" />
             <span>{es.contextMenu.openInTerminal}</span>
           </button>
           <button
@@ -118,7 +118,7 @@ export function OpenFolderMenu({
               onCopyPath(folderPath);
             }}
           >
-            <Copy size={14} strokeWidth={2} className="pas-menu-ico" />
+            <Copy size={16} className="pas-menu-ico" />
             <span>{es.contextMenu.copyPath}</span>
           </button>
         </div>
