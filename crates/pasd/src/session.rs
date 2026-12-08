@@ -157,6 +157,8 @@ struct TerminalSession {
     hooks_active: Arc<AtomicBool>,
     busy_patterns: Arc<Vec<Regex>>,
     idle_pending: Arc<AtomicBool>,
+    /// Hasta este instante (ms desde started_at) la salida es eco de mouse o foco, no trabajo.
+    quiet_until_ms: Arc<AtomicU64>,
 }
 
 pub struct DeferredLaunch {
@@ -307,6 +309,8 @@ fn spawn_terminal_session(
     let mut state_rx = state_tx.subscribe();
     let started_at = Instant::now();
     let last_activity_ms = Arc::new(AtomicU64::new(0));
+    let quiet_until_ms = Arc::new(AtomicU64::new(0));
+    let r_quiet_until = Arc::clone(&quiet_until_ms);
     let parser = Arc::new(Mutex::new(vt100::Parser::new(
         NonZeroU16::new(p.rows).unwrap_or(vt100::Parser::DEFAULT_ROWS),
         NonZeroU16::new(p.cols).unwrap_or(vt100::Parser::DEFAULT_COLS),
@@ -345,7 +349,9 @@ fn spawn_terminal_session(
                                     }
                                 });
                             }
-                        } else if !r_hooks_active.load(Ordering::Acquire) {
+                        } else if !r_hooks_active.load(Ordering::Acquire)
+                            && now >= r_quiet_until.load(Ordering::Acquire)
+                        {
                             // Con hooks, mandan los hooks: un repintado del TUI no es trabajo.
                             r_state.send_if_modified(|s| {
                                 if matches!(s, SessionState::Idle) {
@@ -474,6 +480,7 @@ fn spawn_terminal_session(
         hooks_active,
         busy_patterns,
         idle_pending,
+        quiet_until_ms,
     })
 }
 
@@ -1124,8 +1131,14 @@ impl Session {
         }
 
         let now = term.started_at.elapsed().as_millis() as u64;
-        term.last_activity_ms.store(now, Ordering::Release);
-        if let Ok(_guard) = term.parser.lock() {
+        let pointer = is_pointer_report(data);
+        if pointer {
+            // Mover el mouse o cambiar el foco no es trabajo, ni el redibujo que provoca.
+            term.quiet_until_ms.store(now + 500, Ordering::Release);
+        } else {
+            term.last_activity_ms.store(now, Ordering::Release);
+        }
+        if !pointer && let Ok(_guard) = term.parser.lock() {
             term.idle_pending.store(false, Ordering::Release);
             self.state_tx.send_if_modified(|s| {
                 if matches!(s, SessionState::Idle | SessionState::Waiting) {
@@ -1921,4 +1934,30 @@ fn matches_until(state: &SessionState, until: WaitUntil) -> bool {
         SessionState::Idle => matches!(until, WaitUntil::Idle),
         SessionState::Starting | SessionState::Running | SessionState::Waiting => false,
     }
+}
+
+/// Entrada hecha solo de reportes de mouse (SGR `ESC[<b;x;yM/m`, X10 `ESC[M` + 3 bytes) o de foco (`ESC[I`, `ESC[O`).
+fn is_pointer_report(mut data: &[u8]) -> bool {
+    if data.is_empty() {
+        return false;
+    }
+    while !data.is_empty() {
+        if let Some(rest) = data.strip_prefix(b"\x1b[<") {
+            let Some(end) = rest.iter().position(|b| *b == b'M' || *b == b'm') else { return false };
+            if end == 0 || !rest[..end].iter().all(|b| b.is_ascii_digit() || *b == b';') {
+                return false;
+            }
+            data = &rest[end + 1..];
+        } else if let Some(rest) = data.strip_prefix(b"\x1b[M") {
+            if rest.len() < 3 {
+                return false;
+            }
+            data = &rest[3..];
+        } else if let Some(rest) = data.strip_prefix(b"\x1b[I").or_else(|| data.strip_prefix(b"\x1b[O")) {
+            data = rest;
+        } else {
+            return false;
+        }
+    }
+    true
 }
