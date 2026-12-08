@@ -617,3 +617,121 @@ fn codex_skips_unchanged_file() {
             < 0.01
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn refresh_within_15s_no_reread() {
+    use pasd::quota::QuotaService;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let svc = QuotaService::new();
+    let reads = Arc::new(AtomicUsize::new(0));
+
+    let r1 = svc
+        .refresh(tokio::time::Instant::now(), {
+            let reads = Arc::clone(&reads);
+            move || async move {
+                reads.fetch_add(1, Ordering::SeqCst);
+            }
+        })
+        .await;
+    assert!(r1);
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+
+    // 10s later -> skipped
+    tokio::time::advance(Duration::from_secs(10)).await;
+    let r2 = svc
+        .refresh(tokio::time::Instant::now(), {
+            let reads = Arc::clone(&reads);
+            move || async move {
+                reads.fetch_add(1, Ordering::SeqCst);
+            }
+        })
+        .await;
+    assert!(!r2);
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+
+    // 6s later (total 16s) -> runs again
+    tokio::time::advance(Duration::from_secs(6)).await;
+    let r3 = svc
+        .refresh(tokio::time::Instant::now(), {
+            let reads = Arc::clone(&reads);
+            move || async move {
+                reads.fetch_add(1, Ordering::SeqCst);
+            }
+        })
+        .await;
+    assert!(r3);
+    assert_eq!(reads.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn concurrent_refresh_reads_once() {
+    use pasd::quota::QuotaService;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let svc = Arc::new(QuotaService::new());
+    let reads = Arc::new(AtomicUsize::new(0));
+    let gate = Arc::new(tokio::sync::Notify::new());
+
+    let svc1 = Arc::clone(&svc);
+    let reads1 = Arc::clone(&reads);
+    let gate1 = Arc::clone(&gate);
+    let t1 = tokio::spawn(async move {
+        svc1.refresh(tokio::time::Instant::now(), move || async move {
+            reads1.fetch_add(1, Ordering::SeqCst);
+            gate1.notified().await;
+        })
+        .await
+    });
+
+    tokio::task::yield_now().await;
+
+    let svc2 = Arc::clone(&svc);
+    let reads2 = Arc::clone(&reads);
+    let t2 = tokio::spawn(async move {
+        svc2.refresh(tokio::time::Instant::now(), move || async move {
+            reads2.fetch_add(1, Ordering::SeqCst);
+        })
+        .await
+    });
+
+    tokio::task::yield_now().await;
+    gate.notify_one();
+
+    let (a, b) = tokio::join!(t1, t2);
+    assert!(a.unwrap());
+    assert!(!b.unwrap());
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn poll_interval_5_min_without_gui() {
+    use pas_core::protocol::GuiFocusParams;
+    use pasd::manager::Manager;
+
+    let mgr = Manager::new(200);
+    let now = std::time::Instant::now();
+    // Without GUI focus report -> 5 min
+    assert_eq!(
+        mgr.current_quota_poll_interval(now),
+        Duration::from_secs(300)
+    );
+
+    // With GUI focus -> 60 s
+    mgr.set_gui_focus(GuiFocusParams {
+        focused: true,
+        session_id: None,
+    });
+    assert_eq!(
+        mgr.current_quota_poll_interval(std::time::Instant::now()),
+        Duration::from_secs(60)
+    );
+
+    // After >2 min without focus update -> back to 5 min
+    assert_eq!(
+        mgr.current_quota_poll_interval(std::time::Instant::now() + Duration::from_secs(125)),
+        Duration::from_secs(300)
+    );
+}

@@ -4,31 +4,37 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
     CancelNotification, ContentBlock, InitializeRequest, NewSessionRequest, PermissionOption,
-    PermissionOptionKind, PromptRequest, RequestPermissionOutcome, RequestPermissionRequest,
-    RequestPermissionResponse, SelectedPermissionOutcome, SessionNotification, SessionUpdate,
-    TextContent, ToolCallContent, ToolCallStatus,
+    PermissionOptionKind, PlanEntryStatus, PromptRequest, RequestPermissionOutcome,
+    RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome,
+    SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory, SessionConfigOptionValue,
+    SessionConfigSelectOptions, SessionConfigValueId, SessionModeState, SessionNotification,
+    SessionUpdate, SetSessionConfigOptionRequest, SetSessionModeRequest, TextContent,
+    ToolCallContent, ToolCallStatus,
 };
 use agent_client_protocol::{
     Agent, ByteStreams, Client, is_connection_terminated, is_incoming_transport_closed,
 };
 use pas_core::protocol::{
-    AgentKind, ChatEvent, ChatEventNotification, CreateParams, EVENT_CHAT_EVENT, Notification,
-    PermissionChoice, SessionState,
+    AgentKind, ChatEvent, ChatEventNotification, ChatModeOption, ChatModelInfo, ChatModelOption,
+    ChatModesInfo, ChatOptions, CreateParams, ERR_INVALID_PARAMS, ERR_SESSION_EXITED,
+    EVENT_CHAT_EVENT, EVENT_SESSION_STATE, Notification, PermissionChoice, PlanEntry, PlanStatus,
+    RpcError, SessionState, SessionStateEvent,
 };
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
-use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
-use crate::session::SessionError;
+use crate::session::{SessionError, StateChannel};
+use crate::store::ChatSessionPrefs;
 
 const STDERR_LIMIT_BYTES: usize = 8 * 1024;
 const STDERR_SUMMARY_CHARS: usize = 400;
@@ -61,6 +67,14 @@ pub fn resolve_adapter_command(command: &[String], agent_kind: Option<AgentKind>
 
 enum ChatCommand {
     Prompt { text: String },
+    SetMode {
+        mode_id: String,
+        reply: oneshot::Sender<Result<ChatOptions, RpcError>>,
+    },
+    SetModel {
+        value: String,
+        reply: oneshot::Sender<Result<(String, ChatOptions), RpcError>>,
+    },
     Cancel,
     Kill,
 }
@@ -75,6 +89,7 @@ struct EventSink {
     session_id: String,
     history: Arc<Mutex<Vec<ChatEvent>>>,
     history_file: Option<PathBuf>,
+    search_index: Option<Arc<crate::search::index::SearchIndex>>,
     events_tx: broadcast::Sender<Notification>,
     cwd: PathBuf,
 }
@@ -89,14 +104,20 @@ impl EventSink {
     }
 
     fn emit(&self, event: ChatEvent) {
-        if let Ok(mut guard) = self.history.lock() {
+        let item_id = if let Ok(mut guard) = self.history.lock() {
+            let idx = guard.len();
             guard.push(event.clone());
-        }
+            Some(idx)
+        } else {
+            None
+        };
         if let Some(ref path) = self.history_file
             && let Ok(line) = serde_json::to_string(&event)
             && let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path)
+            && writeln!(file, "{line}").is_ok()
+            && let (Some(index), Some(item_id)) = (&self.search_index, item_id)
         {
-            let _ = writeln!(file, "{line}");
+            let _ = index.index_event(&self.session_id, item_id, &event);
         }
         let _ = self.events_tx.send(Notification::new(
             EVENT_CHAT_EVENT,
@@ -112,7 +133,8 @@ pub struct ChatSession {
     title: String,
     agent: Option<AgentKind>,
     acp_session_id: Arc<Mutex<Option<String>>>,
-    state_tx: watch::Sender<SessionState>,
+    chat_options: Arc<Mutex<Option<ChatOptions>>>,
+    state_tx: StateChannel,
     cmd_tx: mpsc::UnboundedSender<ChatCommand>,
     history: Arc<Mutex<Vec<ChatEvent>>>,
     pending_permissions: Arc<Mutex<HashMap<String, PendingPermission>>>,
@@ -121,14 +143,19 @@ pub struct ChatSession {
 }
 
 impl ChatSession {
-    pub fn spawn(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn spawn(
         id: String,
         title: String,
         agent: Option<AgentKind>,
         p: &CreateParams,
         chats_dir: Option<&Path>,
-        state_tx: watch::Sender<SessionState>,
+        search_index: Option<Arc<crate::search::index::SearchIndex>>,
+        state_tx: StateChannel,
         events_tx: broadcast::Sender<Notification>,
+        conversation_id: Arc<RwLock<Option<String>>>,
+        initial_history: Vec<ChatEvent>,
+        initial_prefs: Option<ChatSessionPrefs>,
     ) -> Result<Self, SessionError> {
         let Some(program) = p.command.first().cloned() else {
             return Err(SessionError::Spawn {
@@ -210,11 +237,26 @@ impl ChatSession {
             }
         });
 
-        let history = Arc::new(Mutex::new(Vec::new()));
+        let has_initial_history = !initial_history.is_empty();
+        if has_initial_history
+            && let Some(ref path) = history_file
+            && let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path)
+        {
+            for (item_id, event) in initial_history.iter().enumerate() {
+                if let Ok(line) = serde_json::to_string(event)
+                    && writeln!(file, "{line}").is_ok()
+                    && let Some(ref index) = search_index
+                {
+                    let _ = index.index_event(&id, item_id, event);
+                }
+            }
+        }
+        let history = Arc::new(Mutex::new(initial_history));
         let sink = EventSink {
             session_id: id,
             history: Arc::clone(&history),
             history_file,
+            search_index,
             events_tx,
             cwd: p.cwd.clone(),
         };
@@ -224,15 +266,21 @@ impl ChatSession {
         let allowed_tools: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
         let in_flight = Arc::new(AtomicBool::new(false));
         let killed_by_user = Arc::new(AtomicBool::new(false));
+        let suppress_replay = Arc::new(AtomicBool::new(false));
         let acp_session_id_slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let chat_options_slot: Arc<Mutex<Option<ChatOptions>>> = Arc::new(Mutex::new(None));
 
         let driver_state_tx = state_tx.clone();
         let driver_pending = Arc::clone(&pending_permissions);
         let driver_allowed = Arc::clone(&allowed_tools);
         let driver_in_flight = Arc::clone(&in_flight);
         let driver_killed = Arc::clone(&killed_by_user);
+        let driver_suppress_replay = Arc::clone(&suppress_replay);
         let driver_acp_session_id = Arc::clone(&acp_session_id_slot);
+        let driver_chat_options = Arc::clone(&chat_options_slot);
+        let driver_conversation_id = conversation_id;
         let cwd = p.cwd.clone();
+        let load_conversation_id = p.env.get("PAS_LOAD_CONVERSATION_ID").cloned();
 
         tokio::spawn(async move {
             let tool_titles: Arc<Mutex<HashMap<String, String>>> =
@@ -244,6 +292,9 @@ impl ChatSession {
             let notif_titles = Arc::clone(&tool_titles);
             let notif_visuals = Arc::clone(&seen_visuals);
             let notif_chat_dir = chat_dir.clone();
+            let notif_suppress = Arc::clone(&driver_suppress_replay);
+            let notif_chat_options = Arc::clone(&driver_chat_options);
+            let notif_state_tx = driver_state_tx.clone();
 
             let perm_sink = sink.clone();
             let perm_titles = Arc::clone(&tool_titles);
@@ -259,6 +310,7 @@ impl ChatSession {
             let fg_killed = Arc::clone(&driver_killed);
             let fg_visuals = Arc::clone(&seen_visuals);
             let fg_chat_dir = chat_dir.clone();
+            let fg_chat_options = Arc::clone(&driver_chat_options);
 
             let transport = ByteStreams::new(stdin.compat_write(), stdout.compat());
 
@@ -267,12 +319,17 @@ impl ChatSession {
                 .name("pasd")
                 .on_receive_notification(
                     async move |notif: SessionNotification, _cx| {
+                        if notif_suppress.load(Ordering::Acquire) {
+                            return Ok(());
+                        }
                         handle_session_update(
                             notif.update,
                             &notif_sink,
                             &notif_titles,
                             notif_chat_dir.as_deref(),
                             &notif_visuals,
+                            Some(&notif_chat_options),
+                            Some(&notif_state_tx),
                         );
                         Ok(())
                     },
@@ -382,16 +439,111 @@ impl ChatSession {
                     agent_client_protocol::on_receive_request!(),
                 )
                 .connect_with(transport, async move |cx: ConnectionTo<Agent>| {
-                    cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
+                    let initialize = cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
                         .block_task()
                         .await?;
 
-                    let session = cx
-                        .send_request(NewSessionRequest::new(cwd))
-                        .block_task()
-                        .await?;
-                    let acp_session_id = session.session_id;
+                    let acp_session_id = if let Some(load_id) = load_conversation_id {
+                        if !initialize.agent_capabilities.load_session {
+                            return Err(agent_client_protocol::Error::method_not_found());
+                        }
+                        if has_initial_history {
+                            driver_suppress_replay.store(true, Ordering::Release);
+                        }
+                        let load_res = cx
+                            .load_session(load_id.clone(), &cwd)
+                            .block_task()
+                            .start_session()
+                            .await;
+                        driver_suppress_replay.store(false, Ordering::Release);
+                        let setup = load_res?;
+                        let sid = agent_client_protocol::v1::schema::SessionId::new(load_id);
+                        let mut initial_opts = build_chat_options(
+                            setup.response.modes,
+                            setup.response.config_options.as_deref(),
+                        );
+                        if let Some(prefs) = initial_prefs {
+                            if let Some(ref mode_id) = prefs.mode_id
+                                && initial_opts
+                                    .as_ref()
+                                    .and_then(|o| o.modes.as_ref())
+                                    .is_some_and(|m| m.available.iter().any(|a| &a.id == mode_id))
+                            {
+                                match cx
+                                    .send_request(SetSessionModeRequest::new(
+                                        sid.clone(),
+                                        mode_id.clone(),
+                                    ))
+                                    .block_task()
+                                    .await
+                                {
+                                    Ok(_) => {
+                                        if let Some(ref mut opts) = initial_opts
+                                            && let Some(ref mut modes) = opts.modes
+                                        {
+                                            modes.current = mode_id.clone();
+                                        }
+                                    }
+                                    Err(err) => {
+                                        tracing::warn!(%err, "no se pudo reaplicar el modo guardado al retomar");
+                                    }
+                                }
+                            }
+                            if let Some(ref model_val) = prefs.model_value
+                                && let Some(config_id) = initial_opts
+                                    .as_ref()
+                                    .and_then(|o| o.model.as_ref())
+                                    .filter(|m| m.options.iter().any(|opt| &opt.value == model_val))
+                                    .map(|m| m.config_id.clone())
+                            {
+                                match cx
+                                    .send_request(SetSessionConfigOptionRequest::new(
+                                        sid.clone(),
+                                        config_id,
+                                        SessionConfigOptionValue::from(SessionConfigValueId::new(
+                                            model_val.clone(),
+                                        )),
+                                    ))
+                                    .block_task()
+                                    .await
+                                {
+                                    Ok(resp) => {
+                                        if let Some(updated_model) =
+                                            extract_model(Some(&resp.config_options))
+                                            && let Some(ref mut opts) = initial_opts
+                                        {
+                                            opts.model = Some(updated_model);
+                                        } else if let Some(ref mut opts) = initial_opts
+                                            && let Some(ref mut model) = opts.model
+                                        {
+                                            model.current = model_val.clone();
+                                        }
+                                    }
+                                    Err(err) => {
+                                        tracing::warn!(%err, "no se pudo reaplicar el modelo guardado al retomar");
+                                    }
+                                }
+                            }
+                        }
+                        if let Ok(mut guard) = driver_chat_options.lock() {
+                            *guard = initial_opts;
+                        }
+                        sid
+                    } else {
+                        let new_resp = cx.send_request(NewSessionRequest::new(cwd)).block_task().await?;
+                        let initial_opts = build_chat_options(
+                            new_resp.modes,
+                            new_resp.config_options.as_deref(),
+                        );
+                        if let Ok(mut guard) = driver_chat_options.lock() {
+                            *guard = initial_opts;
+                        }
+                        new_resp.session_id
+                    };
                     if let Ok(mut slot) = driver_acp_session_id.lock() {
+                        *slot = Some(acp_session_id.0.to_string());
+                    }
+                    if let Ok(mut slot) = driver_conversation_id.write() {
                         *slot = Some(acp_session_id.0.to_string());
                     }
 
@@ -469,6 +621,138 @@ impl ChatSession {
                                             Ok(())
                                         });
                                     }
+                                    ChatCommand::SetMode { mode_id, reply } => {
+                                        let validation = {
+                                            let guard = fg_chat_options
+                                                .lock()
+                                                .expect("chat_options lock poisoned");
+                                            validate_mode_change(guard.as_ref(), &mode_id)
+                                        };
+                                        if let Err(rpc_err) = validation {
+                                            let _ = reply.send(Err(rpc_err));
+                                            continue;
+                                        }
+                                        let set_cx = cx.clone();
+                                        let set_sid = acp_session_id.clone();
+                                        let set_opts = Arc::clone(&fg_chat_options);
+                                        let set_state_tx = fg_state_tx.clone();
+                                        let set_sink = fg_sink.clone();
+                                        let _ = cx.spawn(async move {
+                                            let res = set_cx
+                                                .send_request(SetSessionModeRequest::new(
+                                                    set_sid,
+                                                    mode_id.clone(),
+                                                ))
+                                                .block_task()
+                                                .await;
+                                            match res {
+                                                Ok(_) => {
+                                                    let updated = {
+                                                        let mut guard = set_opts
+                                                            .lock()
+                                                            .expect("chat_options lock poisoned");
+                                                        if let Some(ref mut opts) = *guard
+                                                            && let Some(ref mut modes) = opts.modes
+                                                        {
+                                                            modes.current = mode_id;
+                                                        }
+                                                        guard.clone().unwrap_or(ChatOptions {
+                                                            modes: None,
+                                                            model: None,
+                                                        })
+                                                    };
+                                                    emit_chat_options_refresh(
+                                                        &set_sink.session_id,
+                                                        &set_state_tx,
+                                                        &set_sink.events_tx,
+                                                    );
+                                                    let _ = reply.send(Ok(updated));
+                                                }
+                                                Err(err) => {
+                                                    let _ = reply.send(Err(RpcError {
+                                                        code: ERR_INVALID_PARAMS,
+                                                        message: format!(
+                                                            "No pude cambiar el modo a \"{mode_id}\": {err}. Elegí otro modo o probá de nuevo."
+                                                        ),
+                                                    }));
+                                                }
+                                            }
+                                            Ok(())
+                                        });
+                                    }
+                                    ChatCommand::SetModel { value, reply } => {
+                                        let config_id = {
+                                            let guard = fg_chat_options
+                                                .lock()
+                                                .expect("chat_options lock poisoned");
+                                            validate_model_change(guard.as_ref(), &value)
+                                        };
+                                        let config_id = match config_id {
+                                            Ok(cid) => cid,
+                                            Err(rpc_err) => {
+                                                let _ = reply.send(Err(rpc_err));
+                                                continue;
+                                            }
+                                        };
+                                        let set_cx = cx.clone();
+                                        let set_sid = acp_session_id.clone();
+                                        let set_opts = Arc::clone(&fg_chat_options);
+                                        let set_state_tx = fg_state_tx.clone();
+                                        let set_sink = fg_sink.clone();
+                                        let _ = cx.spawn(async move {
+                                            let res = set_cx
+                                                .send_request(SetSessionConfigOptionRequest::new(
+                                                    set_sid,
+                                                    config_id.clone(),
+                                                    SessionConfigOptionValue::from(
+                                                        SessionConfigValueId::new(value.clone()),
+                                                    ),
+                                                ))
+                                                .block_task()
+                                                .await;
+                                            match res {
+                                                Ok(resp) => {
+                                                    let updated = {
+                                                        let mut guard = set_opts
+                                                            .lock()
+                                                            .expect("chat_options lock poisoned");
+                                                        if let Some(ref mut opts) = *guard {
+                                                            if let Some(extracted) =
+                                                                extract_model(Some(
+                                                                    &resp.config_options,
+                                                                ))
+                                                            {
+                                                                opts.model = Some(extracted);
+                                                            } else if let Some(ref mut model) =
+                                                                opts.model
+                                                            {
+                                                                model.current = value;
+                                                            }
+                                                        }
+                                                        guard.clone().unwrap_or(ChatOptions {
+                                                            modes: None,
+                                                            model: None,
+                                                        })
+                                                    };
+                                                    emit_chat_options_refresh(
+                                                        &set_sink.session_id,
+                                                        &set_state_tx,
+                                                        &set_sink.events_tx,
+                                                    );
+                                                    let _ = reply.send(Ok((config_id, updated)));
+                                                }
+                                                Err(err) => {
+                                                    let _ = reply.send(Err(RpcError {
+                                                        code: ERR_INVALID_PARAMS,
+                                                        message: format!(
+                                                            "No pude cambiar el modelo a \"{value}\": {err}. Elegí otro modelo o probá de nuevo."
+                                                        ),
+                                                    }));
+                                                }
+                                            }
+                                            Ok(())
+                                        });
+                                    }
                                     ChatCommand::Cancel => {
                                         if let Ok(mut map) = fg_pending.lock() {
                                             map.clear();
@@ -490,7 +774,15 @@ impl ChatSession {
                 .await;
 
             if driver_killed.load(Ordering::Acquire) {
-                let _ = child.kill().await;
+                if let Some(pid) = child.id() {
+                    if crate::proctree::kill_tree(pid, crate::proctree::DEFAULT_GRACE).await
+                        == crate::proctree::KillOutcome::Unverifiable
+                    {
+                        let _ = child.kill().await;
+                    }
+                } else {
+                    let _ = child.kill().await;
+                }
             }
             let code = child.wait().await.ok().and_then(|st| st.code());
             let _ = tokio::time::timeout(Duration::from_millis(200), stderr_task).await;
@@ -522,13 +814,14 @@ impl ChatSession {
                 sink.emit(ChatEvent::Error { message });
             }
 
-            let _ = driver_state_tx.send(SessionState::Exited { code });
+            driver_state_tx.send_exited(code);
         });
 
         Ok(Self {
             title,
             agent,
             acp_session_id: acp_session_id_slot,
+            chat_options: chat_options_slot,
             state_tx,
             cmd_tx,
             history,
@@ -536,6 +829,68 @@ impl ChatSession {
             in_flight,
             killed_by_user,
         })
+    }
+
+    pub fn chat_options(&self) -> Option<ChatOptions> {
+        self.chat_options.lock().ok().and_then(|g| g.clone())
+    }
+
+    pub async fn set_mode(&self, mode_id: String) -> Result<ChatOptions, RpcError> {
+        if matches!(*self.state_tx.borrow(), SessionState::Exited { .. }) {
+            return Err(RpcError {
+                code: ERR_SESSION_EXITED,
+                message: format!(
+                    "La sesión {} ya terminó. Abrí una nueva para cambiar el modo.",
+                    self.title
+                ),
+            });
+        }
+        let (tx, rx) = oneshot::channel();
+        if self.cmd_tx.send(ChatCommand::SetMode { mode_id, reply: tx }).is_err() {
+            return Err(RpcError {
+                code: ERR_SESSION_EXITED,
+                message: format!(
+                    "La sesión {} ya terminó. Abrí una nueva para cambiar el modo.",
+                    self.title
+                ),
+            });
+        }
+        rx.await.map_err(|_| RpcError {
+            code: ERR_SESSION_EXITED,
+            message: format!(
+                "La sesión {} terminó antes de aplicar el cambio de modo. Abrí una nueva y probá de nuevo.",
+                self.title
+            ),
+        })?
+    }
+
+    pub async fn set_model(&self, value: String) -> Result<(String, ChatOptions), RpcError> {
+        if matches!(*self.state_tx.borrow(), SessionState::Exited { .. }) {
+            return Err(RpcError {
+                code: ERR_SESSION_EXITED,
+                message: format!(
+                    "La sesión {} ya terminó. Abrí una nueva para cambiar el modelo.",
+                    self.title
+                ),
+            });
+        }
+        let (tx, rx) = oneshot::channel();
+        if self.cmd_tx.send(ChatCommand::SetModel { value, reply: tx }).is_err() {
+            return Err(RpcError {
+                code: ERR_SESSION_EXITED,
+                message: format!(
+                    "La sesión {} ya terminó. Abrí una nueva para cambiar el modelo.",
+                    self.title
+                ),
+            });
+        }
+        rx.await.map_err(|_| RpcError {
+            code: ERR_SESSION_EXITED,
+            message: format!(
+                "La sesión {} terminó antes de aplicar el cambio de modelo. Abrí una nueva y probá de nuevo.",
+                self.title
+            ),
+        })?
     }
 
     pub fn prompt(&self, text: String) -> Result<(), SessionError> {
@@ -631,7 +986,7 @@ impl ChatSession {
     }
 }
 
-fn set_state_if_alive(state_tx: &watch::Sender<SessionState>, next: SessionState) {
+fn set_state_if_alive(state_tx: &StateChannel, next: SessionState) {
     state_tx.send_if_modified(|s| {
         if matches!(s, SessionState::Exited { .. }) || *s == next {
             false
@@ -648,6 +1003,8 @@ fn handle_session_update(
     tool_titles: &Mutex<HashMap<String, String>>,
     chat_dir: Option<&Path>,
     seen_visuals: &Mutex<HashSet<String>>,
+    chat_options: Option<&Mutex<Option<ChatOptions>>>,
+    state_tx: Option<&StateChannel>,
 ) {
     match update {
         SessionUpdate::AgentMessageChunk(chunk) => {
@@ -719,7 +1076,230 @@ fn handle_session_update(
                 }
             }
         }
+        SessionUpdate::Plan(plan) => {
+            let entries = plan
+                .entries
+                .into_iter()
+                .map(|entry| PlanEntry {
+                    content: entry.content,
+                    status: map_plan_status(entry.status),
+                })
+                .collect();
+            sink.emit(ChatEvent::Plan { entries });
+        }
+        SessionUpdate::CurrentModeUpdate(upd) => {
+            if let Some(opts_lock) = chat_options {
+                let mut changed = false;
+                if let Ok(mut guard) = opts_lock.lock()
+                    && let Some(ref mut opts) = *guard
+                    && let Some(ref mut modes) = opts.modes
+                {
+                    let next = upd.current_mode_id.0.to_string();
+                    if modes.current != next {
+                        modes.current = next;
+                        changed = true;
+                    }
+                }
+                if changed && let Some(stx) = state_tx {
+                    emit_chat_options_refresh(&sink.session_id, stx, &sink.events_tx);
+                }
+            }
+        }
+        SessionUpdate::ConfigOptionUpdate(upd) => {
+            if let Some(opts_lock) = chat_options {
+                let next_model = extract_model(Some(&upd.config_options));
+                let next_mode_current = extract_mode_current(&upd.config_options);
+                let mut changed = false;
+                if let Ok(mut guard) = opts_lock.lock() {
+                    match *guard {
+                        Some(ref mut opts) => {
+                            if let Some(m) = next_model
+                                && opts.model.as_ref() != Some(&m)
+                            {
+                                opts.model = Some(m);
+                                changed = true;
+                            }
+                            if let Some(ref mode_id) = next_mode_current
+                                && let Some(ref mut modes) = opts.modes
+                                && &modes.current != mode_id
+                            {
+                                modes.current = mode_id.clone();
+                                changed = true;
+                            }
+                        }
+                        None => {
+                            if next_model.is_some() {
+                                *guard = Some(ChatOptions {
+                                    modes: None,
+                                    model: next_model,
+                                });
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                if changed && let Some(stx) = state_tx {
+                    emit_chat_options_refresh(&sink.session_id, stx, &sink.events_tx);
+                }
+            }
+        }
         _ => {}
+    }
+}
+
+fn emit_chat_options_refresh(
+    session_id: &str,
+    state_tx: &StateChannel,
+    events_tx: &broadcast::Sender<Notification>,
+) {
+    let state = state_tx.borrow().clone();
+    let _ = events_tx.send(Notification::new(
+        EVENT_SESSION_STATE,
+        json!(SessionStateEvent {
+            id: session_id.to_string(),
+            state,
+            last_line: None,
+            waiting_summary: None,
+            auto_close: None,
+            setup: None,
+        }),
+    ));
+}
+
+fn extract_modes(modes: Option<SessionModeState>) -> Option<ChatModesInfo> {
+    let modes = modes?;
+    if modes.available_modes.is_empty() {
+        return None;
+    }
+    Some(ChatModesInfo {
+        current: modes.current_mode_id.0.to_string(),
+        available: modes
+            .available_modes
+            .into_iter()
+            .map(|m| ChatModeOption {
+                id: m.id.0.to_string(),
+                name: m.name,
+                description: m.description,
+            })
+            .collect(),
+    })
+}
+
+fn extract_model(config_options: Option<&[SessionConfigOption]>) -> Option<ChatModelInfo> {
+    let list = config_options?;
+    let opt = list
+        .iter()
+        .find(|o| matches!(o.category, Some(SessionConfigOptionCategory::Model)))
+        .or_else(|| list.iter().find(|o| o.id.0.as_ref() == "model"))?;
+    let SessionConfigKind::Select(sel) = &opt.kind else {
+        return None;
+    };
+    let options: Vec<ChatModelOption> = match &sel.options {
+        SessionConfigSelectOptions::Ungrouped(items) => items
+            .iter()
+            .map(|item| ChatModelOption {
+                value: item.value.0.to_string(),
+                name: item.name.clone(),
+                description: item.description.clone(),
+            })
+            .collect(),
+        SessionConfigSelectOptions::Grouped(groups) => groups
+            .iter()
+            .flat_map(|g| g.options.iter())
+            .map(|item| ChatModelOption {
+                value: item.value.0.to_string(),
+                name: item.name.clone(),
+                description: item.description.clone(),
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    if options.is_empty() {
+        return None;
+    }
+    Some(ChatModelInfo {
+        config_id: opt.id.0.to_string(),
+        current: sel.current_value.0.to_string(),
+        options,
+    })
+}
+
+fn extract_mode_current(config_options: &[SessionConfigOption]) -> Option<String> {
+    let opt = config_options
+        .iter()
+        .find(|o| matches!(o.category, Some(SessionConfigOptionCategory::Mode)))?;
+    let SessionConfigKind::Select(sel) = &opt.kind else {
+        return None;
+    };
+    Some(sel.current_value.0.to_string())
+}
+
+fn build_chat_options(
+    modes: Option<SessionModeState>,
+    config_options: Option<&[SessionConfigOption]>,
+) -> Option<ChatOptions> {
+    let modes = extract_modes(modes);
+    let model = extract_model(config_options);
+    if modes.is_none() && model.is_none() {
+        None
+    } else {
+        Some(ChatOptions { modes, model })
+    }
+}
+
+fn validate_mode_change(opts: Option<&ChatOptions>, mode_id: &str) -> Result<(), RpcError> {
+    let Some(modes) = opts.and_then(|o| o.modes.as_ref()) else {
+        return Err(RpcError {
+            code: ERR_INVALID_PARAMS,
+            message: "Este agente no permite cambiar el modo de permisos desde pas. Usá las opciones propias del agente.".into(),
+        });
+    };
+    if modes.available.iter().any(|m| m.id == mode_id) {
+        return Ok(());
+    }
+    let offered = modes
+        .available
+        .iter()
+        .map(|m| m.id.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(RpcError {
+        code: ERR_INVALID_PARAMS,
+        message: format!(
+            "El agente no ofrece el modo \"{mode_id}\". Elegí uno disponible ({offered}) y probá de nuevo."
+        ),
+    })
+}
+
+fn validate_model_change(opts: Option<&ChatOptions>, value: &str) -> Result<String, RpcError> {
+    let Some(model) = opts.and_then(|o| o.model.as_ref()) else {
+        return Err(RpcError {
+            code: ERR_INVALID_PARAMS,
+            message: "Este agente no permite cambiar el modelo desde pas. Usá la configuración propia del agente.".into(),
+        });
+    };
+    if model.options.iter().any(|o| o.value == value) {
+        return Ok(model.config_id.clone());
+    }
+    let offered = model
+        .options
+        .iter()
+        .map(|o| o.value.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(RpcError {
+        code: ERR_INVALID_PARAMS,
+        message: format!(
+            "El agente no ofrece el modelo \"{value}\". Elegí uno disponible ({offered}) y probá de nuevo."
+        ),
+    })
+}
+
+fn map_plan_status(status: PlanEntryStatus) -> PlanStatus {
+    match status {
+        PlanEntryStatus::InProgress => PlanStatus::InProgress,
+        PlanEntryStatus::Completed => PlanStatus::Completed,
+        _ => PlanStatus::Pending,
     }
 }
 
@@ -923,6 +1503,7 @@ mod tests {
             session_id: "s1".into(),
             history: Arc::clone(&history),
             history_file: None,
+            search_index: None,
             events_tx,
             cwd: PathBuf::from("/"),
         };
@@ -938,11 +1519,95 @@ mod tests {
             &tool_titles,
             None,
             &seen_visuals,
+            None,
+            None,
         );
 
         assert!(
             history.lock().unwrap().is_empty(),
             "no debe emitirse tool_call sin título para un id desconocido"
         );
+    }
+
+    #[test]
+    fn current_mode_and_config_option_updates_mutate_chat_options() {
+        use agent_client_protocol::v1::schema::{
+            ConfigOptionUpdate, CurrentModeUpdate, SessionConfigSelectOption, SessionMode,
+        };
+
+        let modes = SessionModeState::new(
+            "default",
+            vec![
+                SessionMode::new("default", "Manual"),
+                SessionMode::new("plan", "Plan"),
+            ],
+        );
+        let config = vec![
+            SessionConfigOption::select(
+                "model",
+                "Model",
+                "opus",
+                vec![
+                    SessionConfigSelectOption::new("opus", "Opus 5.5"),
+                    SessionConfigSelectOption::new("sonnet", "Sonnet 5.5"),
+                ],
+            )
+            .category(SessionConfigOptionCategory::Model),
+        ];
+        let opts = Mutex::new(build_chat_options(Some(modes), Some(&config)));
+        let (state_tx, _) = StateChannel::new(SessionState::Idle, 0);
+        let (events_tx, mut rx) = broadcast::channel(16);
+        let sink = EventSink {
+            session_id: "s1".into(),
+            history: Arc::new(Mutex::new(Vec::new())),
+            history_file: None,
+            search_index: None,
+            events_tx,
+            cwd: PathBuf::from("/"),
+        };
+        let titles = Mutex::new(HashMap::new());
+        let visuals = Mutex::new(HashSet::new());
+
+        handle_session_update(
+            SessionUpdate::CurrentModeUpdate(CurrentModeUpdate::new("plan")),
+            &sink,
+            &titles,
+            None,
+            &visuals,
+            Some(&opts),
+            Some(&state_tx),
+        );
+        assert_eq!(
+            opts.lock().unwrap().as_ref().unwrap().modes.as_ref().unwrap().current,
+            "plan"
+        );
+        assert_eq!(rx.try_recv().unwrap().method, EVENT_SESSION_STATE);
+
+        let updated_cfg = vec![
+            SessionConfigOption::select(
+                "model",
+                "Model",
+                "sonnet",
+                vec![
+                    SessionConfigSelectOption::new("opus", "Opus 5.5"),
+                    SessionConfigSelectOption::new("sonnet", "Sonnet 5.5"),
+                ],
+            )
+            .category(SessionConfigOptionCategory::Model),
+        ];
+        handle_session_update(
+            SessionUpdate::ConfigOptionUpdate(ConfigOptionUpdate::new(updated_cfg)),
+            &sink,
+            &titles,
+            None,
+            &visuals,
+            Some(&opts),
+            Some(&state_tx),
+        );
+        assert_eq!(
+            opts.lock().unwrap().as_ref().unwrap().model.as_ref().unwrap().current,
+            "sonnet"
+        );
+        assert_eq!(rx.try_recv().unwrap().method, EVENT_SESSION_STATE);
     }
 }

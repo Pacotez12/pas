@@ -5,12 +5,13 @@ use std::time::Duration;
 
 use pas_core::protocol::{
     AccountInfo, AgentKind, CreateResult, EVENT_SESSION_FOCUS_REQUEST, METHOD_ACCOUNT_ADD,
-    METHOD_SESSION_CREATE, METHOD_SESSION_HOOK, METHOD_SESSION_KILL, METHOD_SESSION_SEND,
-    METHOD_SESSION_WAIT, Request, SessionFocusRequestEvent, SessionState,
+    METHOD_GUI_FOCUS, METHOD_NOTIFY_STATUS, METHOD_SESSION_CREATE, METHOD_SESSION_HOOK,
+    METHOD_SESSION_KILL, METHOD_SESSION_SEND, METHOD_SESSION_WAIT, NotifyStatusResult, Request,
+    SessionFocusRequestEvent, SessionState,
 };
 use pasd::config::Config;
 use pasd::manager::Manager;
-use pasd::notify::{Notifier, WaitingNotice};
+use pasd::notify::{FocusState, Notifier, NotifyGate, WaitingNotice};
 use pasd::rpc::dispatch;
 use pasd::store::Store;
 use serde_json::{Value, json};
@@ -62,11 +63,16 @@ fn req(method: &str, params: Value) -> Request {
 struct FakeNotifier {
     notices: Mutex<Vec<WaitingNotice>>,
     callbacks: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
+    closed: Mutex<Vec<String>>,
 }
 
 impl FakeNotifier {
     fn notices(&self) -> Vec<WaitingNotice> {
         self.notices.lock().unwrap().clone()
+    }
+
+    fn closed(&self) -> Vec<String> {
+        self.closed.lock().unwrap().clone()
     }
 
     fn click_last_open(&self) {
@@ -81,6 +87,10 @@ impl Notifier for FakeNotifier {
     fn notify_waiting(&self, notice: WaitingNotice, on_open: Box<dyn FnOnce() + Send>) {
         self.notices.lock().unwrap().push(notice);
         self.callbacks.lock().unwrap().push(on_open);
+    }
+
+    fn close(&self, session_id: &str) {
+        self.closed.lock().unwrap().push(session_id.to_string());
     }
 }
 
@@ -189,7 +199,7 @@ async fn one_notification_per_waiting_transition() {
     .expect("no llegó session.focus_request al tocar Abrir");
     assert_eq!(focus_ev.id, created.id);
 
-    // Volver a running y luego pasar de nuevo a waiting: debe disparar un 2do aviso.
+    // Volver a running y luego pasar de nuevo a waiting con otro resumen: debe disparar un 2do aviso.
     dispatch(
         &mgr,
         req(
@@ -198,7 +208,15 @@ async fn one_notification_per_waiting_transition() {
         ),
     )
     .await;
-    tokio::time::sleep(Duration::from_millis(40)).await;
+    dispatch(
+        &mgr,
+        req(
+            METHOD_SESSION_SEND,
+            json!({ "id": created.id, "text": "ask pregunta-2?" }),
+        ),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(80)).await;
     dispatch(
         &mgr,
         req(
@@ -505,4 +523,166 @@ agy = ["[invalido"]
     )
     .unwrap();
     assert!(Config::load_from_path(&cfg_path).is_err());
+}
+
+#[test]
+fn same_summary_within_60s_not_repeated() {
+    let mut gate = NotifyGate::default();
+    let focus = FocusState::default();
+    let t0 = std::time::Instant::now();
+
+    assert!(gate.should_notify("s1", "Aprobar bash", t0, &focus));
+    assert!(!gate.should_notify("s1", "Aprobar bash", t0 + Duration::from_secs(30), &focus));
+    // Different summary is allowed immediately
+    assert!(gate.should_notify("s1", "Otra pregunta", t0 + Duration::from_secs(35), &focus));
+    // Same summary after 60s is allowed again
+    assert!(gate.should_notify("s1", "Otra pregunta", t0 + Duration::from_secs(96), &focus));
+}
+
+#[test]
+fn focused_on_same_session_suppressed() {
+    let mut gate = NotifyGate::default();
+    let mut focus = FocusState::default();
+    let t0 = std::time::Instant::now();
+    focus.report(true, Some("s1".into()), t0);
+
+    assert!(!gate.should_notify("s1", "Aprobar", t0 + Duration::from_secs(5), &focus));
+    assert!(gate.should_notify("s2", "Aprobar", t0 + Duration::from_secs(5), &focus));
+}
+
+#[test]
+fn focus_report_expires_after_2_min() {
+    let mut gate = NotifyGate::default();
+    let mut focus = FocusState::default();
+    let t0 = std::time::Instant::now();
+    focus.report(true, Some("s1".into()), t0);
+
+    assert!(!gate.should_notify("s1", "Aprobar", t0 + Duration::from_secs(119), &focus));
+    assert!(gate.should_notify("s1", "Aprobar", t0 + Duration::from_secs(121), &focus));
+}
+
+#[tokio::test]
+async fn leaving_waiting_closes_notice() {
+    let notifier = Arc::new(FakeNotifier::default());
+    let mgr = Manager::with_config(
+        100,
+        Store::open_in_memory().unwrap(),
+        None,
+        None,
+        Config::default(),
+        notifier.clone(),
+    );
+
+    let r = dispatch(
+        &mgr,
+        req(
+            METHOD_SESSION_CREATE,
+            json!({
+                "command": [fake_agent_bin()],
+                "cwd": std::env::temp_dir(),
+                "title": "close-test",
+            }),
+        ),
+    )
+    .await;
+    let created: CreateResult = serde_json::from_value(r.result.unwrap()).unwrap();
+
+    // Wait for Idle then trigger Waiting via hook
+    let _ = dispatch(
+        &mgr,
+        req(
+            METHOD_SESSION_WAIT,
+            json!({ "id": created.id, "until": "idle", "timeout_ms": 3000 }),
+        ),
+    )
+    .await;
+    let _ = dispatch(
+        &mgr,
+        req(
+            METHOD_SESSION_HOOK,
+            json!({
+                "id": created.id,
+                "agent": "claude",
+                "event": "Notification",
+            }),
+        ),
+    )
+    .await;
+    wait_for_notice_count(&notifier, 1).await;
+
+    // Leave Waiting -> Running via UserPromptSubmit
+    let _ = dispatch(
+        &mgr,
+        req(
+            METHOD_SESSION_HOOK,
+            json!({
+                "id": created.id,
+                "agent": "claude",
+                "event": "UserPromptSubmit",
+            }),
+        ),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(notifier.closed(), vec![created.id.clone()]);
+
+    mgr.kill_all();
+}
+
+#[tokio::test]
+async fn no_dbus_skips_notify_and_flags_status() {
+    let notifier = Arc::new(FakeNotifier::default());
+    let mgr = Manager::with_config(
+        100,
+        Store::open_in_memory().unwrap(),
+        None,
+        None,
+        Config::default(),
+        notifier.clone(),
+    );
+    mgr.init_dbus_check(Arc::new(|| false));
+
+    let status_res = dispatch(&mgr, req(METHOD_NOTIFY_STATUS, json!({}))).await;
+    let status: NotifyStatusResult = serde_json::from_value(status_res.result.unwrap()).unwrap();
+    assert!(!status.available);
+
+    let r = dispatch(
+        &mgr,
+        req(
+            METHOD_SESSION_CREATE,
+            json!({
+                "command": [fake_agent_bin()],
+                "cwd": std::env::temp_dir(),
+            }),
+        ),
+    )
+    .await;
+    let created: CreateResult = serde_json::from_value(r.result.unwrap()).unwrap();
+
+    let _ = dispatch(
+        &mgr,
+        req(
+            METHOD_SESSION_HOOK,
+            json!({
+                "id": created.id,
+                "agent": "claude",
+                "event": "Notification",
+            }),
+        ),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(notifier.notices().is_empty());
+
+    // gui.focus with focused=true does not crash and keeps status accurate
+    let _ = dispatch(
+        &mgr,
+        req(
+            METHOD_GUI_FOCUS,
+            json!({ "focused": true, "session_id": created.id }),
+        ),
+    )
+    .await;
+
+    mgr.kill_all();
 }

@@ -1259,3 +1259,219 @@ async fn permission_tool_update_uses_permission_title_and_visual_follows_text() 
 
     dispatch(&mgr, req(METHOD_SESSION_KILL, json!({ "id": created.id }))).await;
 }
+
+#[tokio::test]
+async fn acp_plan_is_forwarded_as_chat_event() {
+    let dir = tempdir().unwrap();
+    let mgr = Manager::new(200);
+    let mut events_rx = mgr.subscribe_events();
+
+    let script = json!([
+        {
+            "type": "plan",
+            "entries": [
+                { "content": "Leer spec", "status": "completed" },
+                { "content": "Escribir test", "status": "in_progress" },
+                { "content": "Implementar", "status": "pending" }
+            ]
+        },
+        { "type": "text", "chunks": ["Plan enviado"] }
+    ])
+    .to_string();
+
+    let r = dispatch(
+        &mgr,
+        req(
+            METHOD_SESSION_CREATE,
+            json!({
+                "mode": "chat",
+                "command": [fake_acp_agent_bin()],
+                "cwd": dir.path(),
+                "title": "chat-plan",
+                "env": { "FAKE_ACP_SCRIPT": script },
+            }),
+        ),
+    )
+    .await;
+    assert!(r.error.is_none(), "error creando chat: {:?}", r.error);
+    let created: CreateResult = serde_json::from_value(r.result.unwrap()).unwrap();
+
+    wait_for_state(&mgr, &created.id, SessionState::Idle).await;
+
+    let send_res = dispatch(
+        &mgr,
+        req(
+            "chat.prompt",
+            json!({ "id": created.id, "text": "haceme un plan" }),
+        ),
+    )
+    .await;
+    assert!(
+        send_res.error.is_none(),
+        "error en chat.send: {:?}",
+        send_res.error
+    );
+
+    let mut plan_event: Option<pas_core::protocol::ChatEvent> = None;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while tokio::time::Instant::now() < deadline {
+        match tokio::time::timeout(Duration::from_millis(200), events_rx.recv()).await {
+            Ok(Ok(notif)) if notif.method == "chat.event" => {
+                if notif.params["id"] == created.id {
+                    let ev: pas_core::protocol::ChatEvent =
+                        serde_json::from_value(notif.params["event"].clone()).unwrap();
+                    if let pas_core::protocol::ChatEvent::Plan { .. } = &ev {
+                        plan_event = Some(ev);
+                    }
+                    if matches!(
+                        notif.params["event"]["type"].as_str(),
+                        Some("agent_message_end")
+                    ) {
+                        break;
+                    }
+                }
+            }
+            Ok(Ok(_)) => continue,
+            _ => break,
+        }
+    }
+
+    assert_eq!(
+        plan_event,
+        Some(pas_core::protocol::ChatEvent::Plan {
+            entries: vec![
+                pas_core::protocol::PlanEntry {
+                    content: "Leer spec".into(),
+                    status: pas_core::protocol::PlanStatus::Completed,
+                },
+                pas_core::protocol::PlanEntry {
+                    content: "Escribir test".into(),
+                    status: pas_core::protocol::PlanStatus::InProgress,
+                },
+                pas_core::protocol::PlanEntry {
+                    content: "Implementar".into(),
+                    status: pas_core::protocol::PlanStatus::Pending,
+                },
+            ],
+        })
+    );
+
+    dispatch(&mgr, req(METHOD_SESSION_KILL, json!({ "id": created.id }))).await;
+}
+
+#[tokio::test]
+async fn plan_survives_history_reload() {
+    let dir = tempdir().unwrap();
+    let sock = dir.path().join("pas.sock");
+    let chats_dir = dir.path().join("chats");
+    let store = Store::open_in_memory().unwrap();
+    let mgr = Manager::with_config(
+        200,
+        store,
+        Some(dir.path().join("accounts")),
+        Some(sock),
+        Config::default(),
+        Arc::new(FakeNotifier::default()),
+    );
+
+    let script = json!([
+        {
+            "type": "plan",
+            "entries": [
+                { "content": "Paso 1", "status": "in_progress" },
+                { "content": "Paso 2", "status": "pending" }
+            ]
+        },
+        { "type": "text", "chunks": ["ok"] }
+    ])
+    .to_string();
+
+    let r = dispatch(
+        &mgr,
+        req(
+            METHOD_SESSION_CREATE,
+            json!({
+                "mode": "chat",
+                "command": [fake_acp_agent_bin()],
+                "cwd": dir.path(),
+                "title": "chat-plan-reload",
+                "env": { "FAKE_ACP_SCRIPT": script },
+            }),
+        ),
+    )
+    .await;
+    assert!(r.error.is_none());
+    let mut events_rx = mgr.subscribe_events();
+    let created: CreateResult = serde_json::from_value(r.result.unwrap()).unwrap();
+    wait_for_state(&mgr, &created.id, SessionState::Idle).await;
+
+    let send_res = dispatch(
+        &mgr,
+        req("chat.prompt", json!({ "id": created.id, "text": "dale" })),
+    )
+    .await;
+    assert!(send_res.error.is_none());
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while tokio::time::Instant::now() < deadline {
+        match tokio::time::timeout(Duration::from_millis(200), events_rx.recv()).await {
+            Ok(Ok(notif)) if notif.method == "chat.event" && notif.params["id"] == created.id => {
+                if matches!(
+                    notif.params["event"]["type"].as_str(),
+                    Some("agent_message_end")
+                ) {
+                    break;
+                }
+            }
+            Ok(Ok(_)) => continue,
+            _ => break,
+        }
+    }
+
+    let jsonl_path = chats_dir.join(format!("{}.jsonl", created.id));
+    let raw = std::fs::read_to_string(&jsonl_path).expect("falta archivo jsonl");
+    let reloaded: Vec<pas_core::protocol::ChatEvent> = raw
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).expect("falló parsear línea jsonl"))
+        .collect();
+
+    assert!(
+        reloaded.iter().any(|e| matches!(
+            e,
+            pas_core::protocol::ChatEvent::Plan { entries } if entries.len() == 2
+        )),
+        "el plan no sobrevivió en el jsonl: {reloaded:?}"
+    );
+
+    dispatch(&mgr, req(METHOD_SESSION_KILL, json!({ "id": created.id }))).await;
+}
+
+#[test]
+fn old_history_without_plan_loads() {
+    let old_jsonl = concat!(
+        r#"{"type":"user_message","text":"hola"}"#,
+        "\n",
+        r#"{"type":"agent_chunk","text":"buenas"}"#,
+        "\n",
+        r#"{"type":"agent_message_end"}"#,
+        "\n",
+    );
+    let events: Vec<pas_core::protocol::ChatEvent> = old_jsonl
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("historial viejo debería cargar"))
+        .collect();
+    assert_eq!(events.len(), 3);
+
+    let old_session_json = json!({
+        "id": "s-old",
+        "title": "vieja",
+        "cwd": "/tmp",
+        "command": ["bash"],
+        "state": SessionState::Idle,
+        "created_at": 1_700_000_000u64,
+    });
+    let info: pas_core::protocol::SessionInfo =
+        serde_json::from_value(old_session_json).expect("SessionInfo viejo debería cargar");
+    assert_eq!(info.state_changed_at, 0);
+}

@@ -24,6 +24,7 @@ pub struct LaunchRequest {
     pub program: PathBuf,
     pub args: Vec<OsString>,
     pub cwd: Option<PathBuf>,
+    pub initial: Option<crate::launch::Initial>,
 }
 
 pub trait Launcher: Send + Sync {
@@ -140,6 +141,7 @@ pub fn open_path(
                 program,
                 args,
                 cwd: None,
+                initial: None,
             }
         }
         OpenTarget::Files => {
@@ -150,6 +152,7 @@ pub fn open_path(
                 program,
                 args: vec![dir.into_os_string()],
                 cwd: None,
+                initial: None,
             }
         }
         OpenTarget::Terminal => {
@@ -162,6 +165,7 @@ pub fn open_path(
                 program,
                 args: Vec::new(),
                 cwd: Some(dir),
+                initial: None,
             }
         }
     };

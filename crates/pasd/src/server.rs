@@ -1,15 +1,15 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use pas_core::CoreError;
 use pas_core::protocol::{
-    ERR_INVALID_PARAMS, EVENT_SESSION_OUTPUT, IdParams, METHOD_SESSION_SNAPSHOT,
+    ERR_INVALID_PARAMS, EVENT_RESYNC, EVENT_SESSION_OUTPUT, IdParams, METHOD_SESSION_SNAPSHOT,
     METHOD_SESSION_SUBSCRIBE, METHOD_SESSION_SUBSCRIBE_ALL, METHOD_SESSION_UNSUBSCRIBE,
     Notification, Request, Response, RpcError, SessionOutputEvent,
 };
@@ -18,13 +18,106 @@ use serde::Serialize;
 use serde_json::json;
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{Notify, broadcast, mpsc};
 use tokio::task::JoinHandle;
 
 use crate::manager::Manager;
 use crate::rpc;
 
 const CLIENT_OUTBOUND_QUEUE: usize = 32;
+pub const SUBSCRIBER_BUFFER_CAP_BYTES: usize = 8 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PushResult {
+    pub resynced: bool,
+}
+
+#[derive(Debug)]
+pub struct SubscriberQueue {
+    cap_bytes: usize,
+    queued_bytes: usize,
+    frames: VecDeque<Vec<u8>>,
+    closed: bool,
+}
+
+impl SubscriberQueue {
+    pub fn new(cap_bytes: usize) -> Self {
+        Self {
+            cap_bytes,
+            queued_bytes: 0,
+            frames: VecDeque::new(),
+            closed: false,
+        }
+    }
+
+    pub fn push(&mut self, frame: Vec<u8>) -> PushResult {
+        if self.closed {
+            return PushResult { resynced: false };
+        }
+        if self.queued_bytes.saturating_add(frame.len()) > self.cap_bytes {
+            self.frames.clear();
+            self.queued_bytes = 0;
+            let mut resync =
+                serde_json::to_vec(&Notification::new(EVENT_RESYNC, json!({}))).unwrap_or_default();
+            resync.push(b'\n');
+            self.queued_bytes = resync.len();
+            self.frames.push_back(resync);
+            return PushResult { resynced: true };
+        }
+        self.queued_bytes += frame.len();
+        self.frames.push_back(frame);
+        PushResult { resynced: false }
+    }
+
+    pub fn drain(&mut self) -> Vec<Vec<u8>> {
+        self.queued_bytes = 0;
+        self.frames.drain(..).collect()
+    }
+
+    pub fn close(&mut self) {
+        self.closed = true;
+    }
+}
+
+#[derive(Clone)]
+struct OutboundTx {
+    queue: Arc<Mutex<SubscriberQueue>>,
+    notify: Arc<Notify>,
+}
+
+impl OutboundTx {
+    fn new() -> (Self, Arc<Mutex<SubscriberQueue>>, Arc<Notify>) {
+        let queue = Arc::new(Mutex::new(SubscriberQueue::new(
+            SUBSCRIBER_BUFFER_CAP_BYTES,
+        )));
+        let notify = Arc::new(Notify::new());
+        (
+            Self {
+                queue: Arc::clone(&queue),
+                notify: Arc::clone(&notify),
+            },
+            queue,
+            notify,
+        )
+    }
+
+    async fn send(&self, frame: Vec<u8>) -> Result<(), ()> {
+        let closed = {
+            let mut q = self.queue.lock().map_err(|_| ())?;
+            if q.closed {
+                true
+            } else {
+                q.push(frame);
+                false
+            }
+        };
+        if closed {
+            return Err(());
+        }
+        self.notify.notify_one();
+        Ok(())
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServerError {
@@ -79,17 +172,48 @@ pub async fn serve(listener: UnixListener, mgr: Arc<Manager>) {
 async fn handle_client(stream: UnixStream, mgr: Arc<Manager>) {
     let (reader, mut writer) = stream.into_split();
     let mut reader = BufReader::new(reader);
-    let (tx, mut rx) = mpsc::channel::<Vec<u8>>(CLIENT_OUTBOUND_QUEUE);
+    let (tx, rx_queue, rx_notify) = OutboundTx::new();
+    let (pty_tx, mut pty_rx) = mpsc::channel::<Vec<u8>>(CLIENT_OUTBOUND_QUEUE);
 
     let writer_task = tokio::spawn(async move {
-        while let Some(frame) = rx.recv().await {
-            if let Err(err) = writer.write_all(&frame).await {
-                tracing::debug!("error escribiendo al cliente: {err}");
-                break;
+        loop {
+            let frames = {
+                let mut q = rx_queue.lock().expect("outbound queue poisoned");
+                q.drain()
+            };
+            for frame in frames {
+                if let Err(err) = writer.write_all(&frame).await {
+                    tracing::debug!("error escribiendo al cliente: {err}");
+                    return;
+                }
+            }
+            while let Ok(frame) = pty_rx.try_recv() {
+                if let Err(err) = writer.write_all(&frame).await {
+                    tracing::debug!("error escribiendo al cliente: {err}");
+                    return;
+                }
             }
             if let Err(err) = writer.flush().await {
                 tracing::debug!("error haciendo flush al cliente: {err}");
+                return;
+            }
+            let closed = rx_queue.lock().expect("outbound queue poisoned").closed;
+            if closed {
                 break;
+            }
+            tokio::select! {
+                _ = rx_notify.notified() => {}
+                maybe = pty_rx.recv() => {
+                    match maybe {
+                        Some(frame) => {
+                            if let Err(err) = writer.write_all(&frame).await {
+                                tracing::debug!("error escribiendo al cliente: {err}");
+                                return;
+                            }
+                        }
+                        None => break,
+                    }
+                }
             }
         }
     });
@@ -101,7 +225,7 @@ async fn handle_client(stream: UnixStream, mgr: Arc<Manager>) {
         match read_msg::<Request>(&mut reader).await {
             Ok(Some(req)) => {
                 let resp = match req.method.as_str() {
-                    METHOD_SESSION_SUBSCRIBE => handle_subscribe(&mgr, &mut subs, &tx, req),
+                    METHOD_SESSION_SUBSCRIBE => handle_subscribe(&mgr, &mut subs, &pty_tx, req),
                     METHOD_SESSION_UNSUBSCRIBE => handle_unsubscribe(&mgr, &mut subs, req),
                     METHOD_SESSION_SUBSCRIBE_ALL => {
                         handle_subscribe_all(&mgr, &mut global_sub, &tx, req)
@@ -126,14 +250,18 @@ async fn handle_client(stream: UnixStream, mgr: Arc<Manager>) {
     for (_, handle) in subs {
         handle.abort();
     }
-    drop(tx);
+    drop(pty_tx);
+    if let Ok(mut q) = tx.queue.lock() {
+        q.close();
+    }
+    tx.notify.notify_one();
     let _ = writer_task.await;
 }
 
 fn handle_subscribe_all(
     mgr: &Manager,
     global_sub: &mut Option<JoinHandle<()>>,
-    tx: &mpsc::Sender<Vec<u8>>,
+    tx: &OutboundTx,
     req: Request,
 ) -> Response {
     if let Some(prev) = global_sub.take() {
@@ -204,7 +332,7 @@ fn handle_subscribe(
                             data_b64: STANDARD.encode(&chunk),
                         }),
                     );
-                    if send_frame(&tx, &notif).await.is_err() {
+                    if send_pty_frame(&tx, &notif).await.is_err() {
                         break;
                     }
                 }
@@ -217,7 +345,7 @@ fn handle_subscribe(
                             data_b64: STANDARD.encode(&snap),
                         }),
                     );
-                    if send_frame(&tx, &notif).await.is_err() {
+                    if send_pty_frame(&tx, &notif).await.is_err() {
                         break;
                     }
                 }
@@ -259,7 +387,13 @@ fn handle_unsubscribe(
     Response::ok(id, json!({}))
 }
 
-async fn send_frame<T: Serialize>(tx: &mpsc::Sender<Vec<u8>>, msg: &T) -> Result<(), ()> {
+async fn send_frame<T: Serialize>(tx: &OutboundTx, msg: &T) -> Result<(), ()> {
+    let mut buf = serde_json::to_vec(msg).map_err(|_| ())?;
+    buf.push(b'\n');
+    tx.send(buf).await.map_err(|_| ())
+}
+
+async fn send_pty_frame<T: Serialize>(tx: &mpsc::Sender<Vec<u8>>, msg: &T) -> Result<(), ()> {
     let mut buf = serde_json::to_vec(msg).map_err(|_| ())?;
     buf.push(b'\n');
     tx.send(buf).await.map_err(|_| ())

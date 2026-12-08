@@ -7,9 +7,13 @@ use std::time::Duration;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
     AgentCapabilities, CancelNotification, ContentBlock, ContentChunk, Diff, Implementation,
-    InitializeRequest, InitializeResponse, NewSessionRequest, NewSessionResponse, PermissionOption,
-    PermissionOptionKind, PromptRequest, PromptResponse, RequestPermissionOutcome,
-    RequestPermissionRequest, SessionId, SessionNotification, SessionUpdate, StopReason,
+    InitializeRequest, InitializeResponse, LoadSessionRequest, LoadSessionResponse,
+    NewSessionRequest, NewSessionResponse, PermissionOption, PermissionOptionKind, Plan, PlanEntry,
+    PlanEntryPriority, PlanEntryStatus, PromptRequest, PromptResponse, RequestPermissionOutcome,
+    RequestPermissionRequest, SessionConfigOption, SessionConfigOptionCategory,
+    SessionConfigOptionValue, SessionConfigSelectOption, SessionId, SessionMode, SessionModeState,
+    SessionNotification, SessionUpdate, SetSessionConfigOptionRequest,
+    SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse, StopReason,
     TextContent, ToolCall, ToolCallContent, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
     ToolKind,
 };
@@ -44,6 +48,8 @@ enum Step {
         #[serde(default)]
         old_text: Option<String>,
         new_text: String,
+        #[serde(default)]
+        write_disk: bool,
     },
     Permission {
         #[serde(default)]
@@ -73,6 +79,16 @@ enum Step {
     Sleep {
         ms: u64,
     },
+    Plan {
+        entries: Vec<PlanStepEntry>,
+    },
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct PlanStepEntry {
+    content: String,
+    #[serde(default)]
+    status: Option<String>,
 }
 
 fn default_crash_code() -> i32 {
@@ -216,7 +232,17 @@ async fn run_prompt_steps(
                 path,
                 old_text,
                 new_text,
+                write_disk,
             } => {
+                if write_disk {
+                    let target = std::path::Path::new(&path);
+                    if let Some(parent) = target.parent() {
+                        if !parent.as_os_str().is_empty() {
+                            let _ = std::fs::create_dir_all(parent);
+                        }
+                    }
+                    let _ = std::fs::write(target, &new_text);
+                }
                 let tool_id = state.lock().unwrap().next_tool_call_id(id);
                 let title = title.unwrap_or_else(|| format!("Editó {path}"));
                 let mut diff = Diff::new(path, new_text);
@@ -353,10 +379,83 @@ async fn run_prompt_steps(
                     () = tokio::time::sleep(Duration::from_millis(ms)) => {}
                 }
             }
+            Step::Plan { entries } => {
+                let acp_entries = entries
+                    .into_iter()
+                    .map(|entry| {
+                        let status = match entry.status.as_deref() {
+                            Some("in_progress") => PlanEntryStatus::InProgress,
+                            Some("completed") => PlanEntryStatus::Completed,
+                            _ => PlanEntryStatus::Pending,
+                        };
+                        PlanEntry::new(entry.content, PlanEntryPriority::Medium, status)
+                    })
+                    .collect();
+                cx.send_notification(SessionNotification::new(
+                    session_id.clone(),
+                    SessionUpdate::Plan(Plan::new(acp_entries)),
+                ))?;
+            }
         }
     }
 
     Ok(StopReason::EndTurn)
+}
+
+fn no_modes() -> bool {
+    std::env::var("FAKE_ACP_NO_MODES")
+        .ok()
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+}
+
+fn append_log(line: &str) {
+    if let Ok(path) = std::env::var("FAKE_ACP_LOG")
+        && let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path)
+    {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+fn default_modes() -> SessionModeState {
+    SessionModeState::new(
+        "default",
+        vec![
+            SessionMode::new("default", "Manual")
+                .description("Always ask before making changes"),
+            SessionMode::new("acceptEdits", "Accept edits")
+                .description("Automatically accept all file edits"),
+            SessionMode::new("plan", "Plan")
+                .description("Create a plan before making changes"),
+            SessionMode::new("bypassPermissions", "Bypass permissions")
+                .description("Accepts all permissions"),
+        ],
+    )
+}
+
+fn default_config_options(current_model: &str) -> Vec<SessionConfigOption> {
+    vec![
+        SessionConfigOption::select(
+            "model",
+            "Model",
+            current_model.to_string(),
+            vec![
+                SessionConfigSelectOption::new("opus", "Opus 5.5")
+                    .description("El más capaz. Más lento y gasta más cuota."),
+                SessionConfigSelectOption::new("sonnet", "Sonnet 5.5")
+                    .description("Rápido y bueno para casi todo."),
+            ],
+        )
+        .category(SessionConfigOptionCategory::Model)
+        .description("AI model to use"),
+    ]
+}
+
+fn format_config_value(val: &SessionConfigOptionValue) -> String {
+    match val {
+        SessionConfigOptionValue::Boolean { value } => value.to_string(),
+        SessionConfigOptionValue::ValueId { value } => value.0.to_string(),
+        _ => String::new(),
+    }
 }
 
 #[tokio::main]
@@ -371,6 +470,7 @@ async fn main() -> Result<()> {
 
     let state = Arc::new(Mutex::new(AgentState::default()));
     let state_new = Arc::clone(&state);
+    let state_load = Arc::clone(&state);
     let state_cancel = Arc::clone(&state);
     let state_prompt = Arc::clone(&state);
 
@@ -381,12 +481,28 @@ async fn main() -> Result<()> {
             async move |init: InitializeRequest, responder, _cx| {
                 responder.respond(
                     InitializeResponse::new(init.protocol_version)
-                        .agent_capabilities(AgentCapabilities::new())
+                        .agent_capabilities(AgentCapabilities::new().load_session(true))
                         .agent_info(Implementation::new(
                             "fake-acp-agent",
                             env!("CARGO_PKG_VERSION"),
                         )),
                 )
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |req: LoadSessionRequest, responder, _cx| {
+                let id = req.session_id.0.to_string();
+                append_log(&format!("session/load {id}"));
+                state_load.lock().unwrap().sessions.insert(id, req.cwd);
+                let resp = if no_modes() {
+                    LoadSessionResponse::new()
+                } else {
+                    LoadSessionResponse::new()
+                        .modes(default_modes())
+                        .config_options(default_config_options("opus"))
+                };
+                responder.respond(resp)
             },
             agent_client_protocol::on_receive_request!(),
         )
@@ -399,7 +515,43 @@ async fn main() -> Result<()> {
                     st.sessions.insert(id.clone(), req.cwd);
                     id
                 };
-                responder.respond(NewSessionResponse::new(session_id))
+                append_log(&format!("session/new {session_id}"));
+                let resp = if no_modes() {
+                    NewSessionResponse::new(session_id)
+                } else {
+                    NewSessionResponse::new(session_id)
+                        .modes(default_modes())
+                        .config_options(default_config_options("opus"))
+                };
+                responder.respond(resp)
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |req: SetSessionModeRequest, responder, _cx| {
+                append_log(&format!(
+                    "session/set_mode {} {}",
+                    req.session_id.0, req.mode_id.0
+                ));
+                responder.respond(SetSessionModeResponse::new())
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |req: SetSessionConfigOptionRequest, responder, _cx| {
+                let val = format_config_value(&req.value);
+                append_log(&format!(
+                    "session/set_config_option {} {} {}",
+                    req.session_id.0, req.config_id.0, val
+                ));
+                let opts = if no_modes() {
+                    Vec::new()
+                } else if req.config_id.0.as_ref() == "model" {
+                    default_config_options(&val)
+                } else {
+                    default_config_options("opus")
+                };
+                responder.respond(SetSessionConfigOptionResponse::new(opts))
             },
             agent_client_protocol::on_receive_request!(),
         )

@@ -446,8 +446,8 @@ async fn rename_project_and_group() {
 async fn remote_group_named_after_remote_repo() {
     let tmp = tempdir().unwrap();
     let repo_with_remote = init_git_repo(
-        &tmp.path().join("suenolar"),
-        Some("git@github.com:osmar/possible_rfid.git"),
+        &tmp.path().join("tienda"),
+        Some("git@github.com:acme/pedidos_rest.git"),
     );
     let repo_local_only = init_git_repo(&tmp.path().join("experimento"), None);
     let mgr = Manager::new(200);
@@ -462,7 +462,7 @@ async fn remote_group_named_after_remote_repo() {
         .unwrap(),
     )
     .unwrap();
-    assert_eq!(p_remote.name, "suenolar");
+    assert_eq!(p_remote.name, "tienda");
 
     let p_local: ProjectInfo = serde_json::from_value(
         dispatch(
@@ -485,10 +485,10 @@ async fn remote_group_named_after_remote_repo() {
     .unwrap();
 
     let remote_group = groups.iter().find(|g| g.id == p_remote.group_id).unwrap();
-    assert_eq!(remote_group.name, "possible_rfid");
+    assert_eq!(remote_group.name, "pedidos_rest");
     assert_eq!(
         remote_group.remote_key.as_deref(),
-        Some("github.com/osmar/possible_rfid")
+        Some("github.com/acme/pedidos_rest")
     );
 
     let local_group = groups.iter().find(|g| g.id == p_local.group_id).unwrap();

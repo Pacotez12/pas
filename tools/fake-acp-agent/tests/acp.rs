@@ -5,9 +5,11 @@ use std::time::{Duration, Instant};
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
-    CancelNotification, ContentBlock, InitializeRequest, NewSessionRequest, PermissionOptionKind,
-    PromptRequest, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
-    SelectedPermissionOutcome, SessionNotification, SessionUpdate, StopReason, TextContent,
+    CancelNotification, ContentBlock, InitializeRequest, LoadSessionRequest, NewSessionRequest,
+    PermissionOptionKind, PromptRequest, RequestPermissionOutcome, RequestPermissionRequest,
+    RequestPermissionResponse, SelectedPermissionOutcome, SessionConfigKind,
+    SessionConfigOptionValue, SessionConfigValueId, SessionNotification, SessionUpdate,
+    SetSessionConfigOptionRequest, SetSessionModeRequest, StopReason, TextContent,
     ToolCallContent, ToolCallStatus,
 };
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client};
@@ -349,4 +351,108 @@ async fn script_sleep_is_cancellable() {
         "cancellation should interrupt sleep promptly, took {:?}",
         started.elapsed()
     );
+}
+
+#[tokio::test]
+async fn advertises_modes_and_model_and_logs_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let log_path = tmp.path().join("acp.log");
+    let agent = AcpAgent::new(
+        AcpAgentConfig::new(bin_path()).env("FAKE_ACP_LOG", log_path.to_str().unwrap()),
+    );
+
+    Client
+        .v1()
+        .connect_with(agent, |cx: ConnectionTo<Agent>| async move {
+            cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
+                .block_task()
+                .await?;
+            let session = cx
+                .send_request(NewSessionRequest::new(PathBuf::from("/tmp")))
+                .block_task()
+                .await?;
+
+            let modes = session.modes.expect("expected default modes");
+            assert_eq!(modes.current_mode_id.0.as_ref(), "default");
+            let mode_ids: Vec<&str> = modes.available_modes.iter().map(|m| m.id.0.as_ref()).collect();
+            assert_eq!(mode_ids, ["default", "acceptEdits", "plan", "bypassPermissions"]);
+
+            let config_options = session
+                .config_options
+                .expect("expected default config_options");
+            let model_opt = config_options
+                .iter()
+                .find(|o| o.id.0.as_ref() == "model")
+                .expect("expected model config option");
+            assert!(matches!(
+                &model_opt.kind,
+                SessionConfigKind::Select(sel) if sel.current_value.0.as_ref() == "opus"
+            ));
+
+            cx.send_request(SetSessionModeRequest::new(
+                session.session_id.clone(),
+                "plan",
+            ))
+            .block_task()
+            .await?;
+            cx.send_request(SetSessionConfigOptionRequest::new(
+                session.session_id.clone(),
+                "model",
+                SessionConfigOptionValue::from(SessionConfigValueId::new("sonnet")),
+            ))
+            .block_task()
+            .await?;
+
+            let loaded = cx
+                .send_request(LoadSessionRequest::new(
+                    session.session_id.clone(),
+                    PathBuf::from("/tmp"),
+                ))
+                .block_task()
+                .await?;
+            assert!(loaded.modes.is_some());
+            assert!(loaded.config_options.is_some());
+
+            Ok(())
+        })
+        .await
+        .expect("modes and model handshake should succeed");
+
+    let log_txt = std::fs::read_to_string(&log_path).unwrap();
+    assert!(log_txt.contains("session/set_mode fake-session-1 plan"), "{log_txt}");
+    assert!(
+        log_txt.contains("session/set_config_option fake-session-1 model sonnet"),
+        "{log_txt}"
+    );
+}
+
+#[tokio::test]
+async fn no_modes_env_omits_modes_and_config_options() {
+    let agent = AcpAgent::new(AcpAgentConfig::new(bin_path()).env("FAKE_ACP_NO_MODES", "1"));
+    Client
+        .v1()
+        .connect_with(agent, |cx: ConnectionTo<Agent>| async move {
+            cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
+                .block_task()
+                .await?;
+            let session = cx
+                .send_request(NewSessionRequest::new(PathBuf::from("/tmp")))
+                .block_task()
+                .await?;
+            assert!(session.modes.is_none());
+            assert!(session.config_options.is_none());
+
+            let loaded = cx
+                .send_request(LoadSessionRequest::new(
+                    session.session_id,
+                    PathBuf::from("/tmp"),
+                ))
+                .block_task()
+                .await?;
+            assert!(loaded.modes.is_none());
+            assert!(loaded.config_options.is_none());
+            Ok(())
+        })
+        .await
+        .expect("no-modes handshake should succeed");
 }

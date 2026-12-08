@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+: "${PAS_FAKE_GH_DIR:?PAS_FAKE_GH_DIR debe apuntar a una carpeta temporal}"
+printf '%s\n' "$*" >> "$PAS_FAKE_GH_DIR/calls"
+case "$1 $2" in
+  'auth status') if [ -f "$PAS_FAKE_GH_DIR/auth.txt" ]; then cat "$PAS_FAKE_GH_DIR/auth.txt" >&2; fi; exit "${PAS_FAKE_GH_AUTH_EXIT:-0}" ;;
+  'api user/emails') if [ -f "$PAS_FAKE_GH_DIR/emails.json" ]; then cat "$PAS_FAKE_GH_DIR/emails.json"; else exit 1; fi ;;
+  'api user') if [ -f "$PAS_FAKE_GH_DIR/user.json" ]; then cat "$PAS_FAKE_GH_DIR/user.json"; else exit 1; fi ;;
+  'repo view') printf '%s\n' '{"nameWithOwner":"example/project","defaultBranchRef":{"name":"main"}}' ;;
+  'pr list') cat "$PAS_FAKE_GH_DIR/list.json" ;;
+  'pr view') cat "$PAS_FAKE_GH_DIR/view.json" ;;
+  'pr create') if [ -f "$PAS_FAKE_GH_DIR/created-view.json" ]; then cp "$PAS_FAKE_GH_DIR/created-view.json" "$PAS_FAKE_GH_DIR/view.json"; fi; printf '%s\n' 'https://github.com/example/project/pull/54' ;;
+  'run view') cat "$PAS_FAKE_GH_DIR/log.txt" ;;
+  'api repos/example/project/pulls/54/comments') cat "$PAS_FAKE_GH_DIR/comments.json" ;;
+  'api graphql') cat "$PAS_FAKE_GH_DIR/threads.json" ;;
+  *) exit 1 ;;
+esac

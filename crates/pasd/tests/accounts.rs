@@ -100,6 +100,38 @@ async fn add_owned_creates_dir() {
 }
 
 #[tokio::test]
+async fn account_add_persists_the_selected_unused_color() {
+    let tmp = tempdir().unwrap();
+    let db = tmp.path().join("data").join("pas.db");
+    let mgr = Manager::with_store(200, Store::open(&db).unwrap());
+
+    let mut added = Vec::new();
+    for (i, agent) in ["claude", "codex", "agy"].iter().enumerate() {
+        let dir = tmp.path().join(format!("account-{i}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let response = dispatch(
+            &mgr,
+            req(
+                METHOD_ACCOUNT_ADD,
+                json!({"agent": agent, "name": format!("Cuenta {i}"), "config_dir": dir}),
+            ),
+        )
+        .await;
+        added.push(serde_json::from_value::<AccountInfo>(response.result.unwrap()).unwrap());
+    }
+
+    let listed: Vec<AccountInfo> = serde_json::from_value(
+        dispatch(&mgr, req(METHOD_ACCOUNT_LIST, json!({}))).await.result.unwrap(),
+    )
+    .unwrap();
+    for account in added {
+        let listed_account = listed.iter().find(|candidate| candidate.id == account.id).unwrap();
+        assert!(!account.color.is_empty());
+        assert_eq!(account.color, listed_account.color);
+    }
+}
+
+#[tokio::test]
 async fn add_existing_dir_not_owned() {
     let tmp = tempdir().unwrap();
     let db = tmp.path().join("data").join("pas.db");

@@ -355,6 +355,76 @@ pub fn remove(store: &Store, id: &str, confirm_loss: bool) -> Result<(), Worktre
     Ok(())
 }
 
+pub async fn remove_with_teardown(
+    store: &Store,
+    id: &str,
+    confirm_loss: bool,
+) -> Result<(), WorktreeError> {
+    let wt = store.get_worktree(id)?;
+    if wt.state == WorktreeState::Removed {
+        return Err(WorktreeError::Store(StoreError::WorktreeNotFound));
+    }
+    let project = store.get_project(&wt.project_id)?;
+    let status = inspect_status(&project.path, &wt);
+
+    let uncommitted_count = status.uncommitted.len();
+    let has_uncommitted = uncommitted_count > 0;
+    let has_unmerged = status.ahead > 0 && !status.merged;
+
+    if !confirm_loss && (has_uncommitted || has_unmerged) {
+        let message = format_loss_confirmation_message(
+            &wt.branch,
+            &wt.base,
+            uncommitted_count,
+            status.ahead,
+            has_unmerged,
+        );
+        return Err(WorktreeError::ConfirmLossRequired { message });
+    }
+
+    if !status.missing {
+        let local = store.get_setup_local(&project.id)?;
+        let local_teardown = local
+            .as_ref()
+            .map(|c| c.teardown.clone())
+            .unwrap_or_default();
+        if let Ok(resolved) = crate::setup_config::load_setup(&project.path, local) {
+            let trusted_repo = match resolved.repo_hash.as_deref() {
+                Some(hash) => store.get_setup_trust(&project.id)?.as_deref() == Some(hash),
+                None => true,
+            };
+            let teardown_cmds = if trusted_repo {
+                resolved.teardown
+            } else {
+                local_teardown
+            };
+            if !teardown_cmds.is_empty() {
+                let wt_name = wt
+                    .path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(&wt.branch);
+                if let Err(message) = crate::setup_run::run_teardown(
+                    &wt.path,
+                    &project.path,
+                    &wt.branch,
+                    wt_name,
+                    &teardown_cmds,
+                    crate::setup_run::DEFAULT_STEP_TIMEOUT,
+                )
+                .await
+                {
+                    if !confirm_loss {
+                        return Err(WorktreeError::ConfirmLossRequired { message });
+                    }
+                }
+            }
+        }
+    }
+
+    remove(store, id, confirm_loss)
+}
+
 fn format_loss_confirmation_message(
     branch: &str,
     base: &str,

@@ -12,6 +12,7 @@ pub const METHOD_SESSION_READ: &str = "session.read";
 pub const METHOD_SESSION_WAIT: &str = "session.wait";
 pub const METHOD_SESSION_KILL: &str = "session.kill";
 pub const METHOD_SESSION_REMOVE: &str = "session.remove";
+pub const METHOD_SESSION_KEEP: &str = "session.keep";
 pub const METHOD_SESSION_INPUT: &str = "session.input";
 pub const METHOD_SESSION_RESIZE: &str = "session.resize";
 pub const METHOD_SESSION_SNAPSHOT: &str = "session.snapshot";
@@ -19,6 +20,8 @@ pub const METHOD_SESSION_SUBSCRIBE: &str = "session.subscribe";
 pub const METHOD_SESSION_UNSUBSCRIBE: &str = "session.unsubscribe";
 pub const METHOD_SESSION_SUBSCRIBE_ALL: &str = "session.subscribe_all";
 pub const METHOD_SESSION_HOOK: &str = "session.hook";
+pub const METHOD_SESSION_TO_CHAT: &str = "session.to_chat";
+pub const METHOD_SESSION_RESUME: &str = "session.resume";
 pub const METHOD_PROJECT_ADD: &str = "project.add";
 pub const METHOD_PROJECT_LIST: &str = "project.list";
 pub const METHOD_PROJECT_REMOVE: &str = "project.remove";
@@ -31,17 +34,33 @@ pub const METHOD_GROUP_RENAME: &str = "group.rename";
 pub const METHOD_ACCOUNT_LIST: &str = "account.list";
 pub const METHOD_ACCOUNT_ADD: &str = "account.add";
 pub const METHOD_ACCOUNT_RENAME: &str = "account.rename";
+pub const METHOD_ACCOUNT_UPDATE: &str = "account.update";
 pub const METHOD_ACCOUNT_REMOVE: &str = "account.remove";
 pub const METHOD_ACCOUNT_INSTALL_HOOKS: &str = "account.install_hooks";
 pub const METHOD_ACCOUNT_UNINSTALL_HOOKS: &str = "account.uninstall_hooks";
 pub const METHOD_QUOTA_REPORT: &str = "quota.report";
 pub const METHOD_QUOTA_LIST: &str = "quota.list";
+pub const METHOD_QUOTA_REFRESH: &str = "quota.refresh";
+pub const METHOD_GUI_FOCUS: &str = "gui.focus";
+pub const METHOD_NOTIFY_STATUS: &str = "notify.status";
+pub const METHOD_SETUP_GET: &str = "setup.get";
+pub const METHOD_SETUP_SAVE: &str = "setup.save";
+pub const METHOD_SETUP_TRUST: &str = "setup.trust";
+pub const METHOD_SETUP_CONVERT_ORCA_YAML: &str = "setup.convert_orca_yaml";
+pub const METHOD_SETUP_RETRY: &str = "setup.retry";
+pub const METHOD_SETUP_SKIP_AND_START: &str = "setup.skip_and_start";
+pub const METHOD_SETUP_CANCEL: &str = "setup.cancel";
+pub const METHOD_SETUP_TEST: &str = "setup.test";
 pub const METHOD_CLAUDE_CONVERSATIONS: &str = "claude.conversations";
+pub const METHOD_EXTERNAL_LIST: &str = "external.list";
+pub const METHOD_EXTERNAL_RESUME: &str = "external.resume";
 pub const METHOD_CHAT_PROMPT: &str = "chat.prompt";
 pub const METHOD_CHAT_PERMISSION: &str = "chat.permission";
 pub const METHOD_CHAT_CANCEL: &str = "chat.cancel";
 pub const METHOD_CHAT_HISTORY: &str = "chat.history";
 pub const METHOD_CHAT_TERMINAL_COMMAND: &str = "chat.terminal_command";
+pub const METHOD_CHAT_SET_MODE: &str = "chat.set_mode";
+pub const METHOD_CHAT_SET_MODEL: &str = "chat.set_model";
 pub const METHOD_ACP_STATUS: &str = "acp.status";
 pub const METHOD_ACP_INSTALL: &str = "acp.install";
 pub const METHOD_WORKTREE_CREATE: &str = "worktree.create";
@@ -54,15 +73,80 @@ pub const METHOD_OPEN_PATH: &str = "open.path";
 pub const METHOD_OPEN_EXISTS: &str = "open.exists";
 pub const METHOD_PROJECT_DISCOVER: &str = "project.discover";
 pub const METHOD_ACCOUNT_DISCOVER: &str = "account.discover";
+pub const METHOD_QUICK_OPEN: &str = "quick.open";
+pub const METHOD_QUICK_NEW: &str = "quick.new";
+pub const METHOD_QUICK_LIST: &str = "quick.list";
+pub const METHOD_TERMINAL_SETTINGS: &str = "terminal.settings";
+pub const METHOD_TERMINAL_IMPORT_PREVIEW: &str = "terminal.import_preview";
+pub const METHOD_TERMINAL_IMPORT_APPLY: &str = "terminal.import_apply";
+pub const METHOD_AGENTS_VERSIONS: &str = "agents.versions";
+pub const METHOD_AGENTS_UPDATE: &str = "agents.update";
+pub const METHOD_CONFIG_WRITE_KEYBINDINGS: &str = "config.write_keybindings";
+pub const METHOD_CONFIG_READ_KEYBINDINGS: &str = "config.read_keybindings";
+pub const METHOD_SESSION_RENAME: &str = "session.rename";
+pub const METHOD_PORTS_GET: &str = "ports.get";
+pub const METHOD_PORTS_SET: &str = "ports.set";
+pub const METHOD_PORTS_WATCH: &str = "ports.watch";
+pub const METHOD_PORTS_UNWATCH: &str = "ports.unwatch";
+pub const METHOD_CHECKPOINT_LIST: &str = "checkpoint.list";
+pub const METHOD_CHECKPOINT_PLAN: &str = "checkpoint.plan";
+pub const METHOD_CHECKPOINT_RESTORE: &str = "checkpoint.restore";
+pub const METHOD_CHECKPOINT_NOTE: &str = "checkpoint.note";
+pub const METHOD_DIFF_GET: &str = "diff.get";
+pub const METHOD_NOTES_LIST: &str = "notes.list";
+pub const METHOD_NOTES_CREATE: &str = "notes.create";
+pub const METHOD_NOTES_UPDATE: &str = "notes.update";
+pub const METHOD_NOTES_DELETE: &str = "notes.delete";
+pub const METHOD_NOTES_DELETE_SENT: &str = "notes.delete_sent";
+pub const METHOD_NOTES_MARK_SENT: &str = "notes.mark_sent";
+pub const METHOD_USAGE_QUERY: &str = "usage.query";
+pub const METHOD_USAGE_RESCAN: &str = "usage.rescan";
+pub const METHOD_RECURRING_LIST: &str = "recurring.list";
+pub const METHOD_RECURRING_CREATE: &str = "recurring.create";
+pub const METHOD_RECURRING_UPDATE: &str = "recurring.update";
+pub const METHOD_RECURRING_DELETE: &str = "recurring.delete";
+pub const METHOD_RECURRING_SET_ENABLED: &str = "recurring.set_enabled";
+pub const METHOD_RECURRING_RUN_NOW: &str = "recurring.run_now";
+pub const METHOD_RECURRING_SKIP_NEXT: &str = "recurring.skip_next";
+pub const METHOD_RECURRING_TRY: &str = "recurring.try";
+pub const METHOD_RECURRING_PREVIEW: &str = "recurring.preview";
+pub const METHOD_RECURRING_WEEK: &str = "recurring.week";
+pub const METHOD_SSH_HOSTS: &str = "ssh.hosts";
+pub const METHOD_SSH_HOST_ADD: &str = "ssh.host_add";
+pub const METHOD_SSH_HOST_UPDATE: &str = "ssh.host_update";
+pub const METHOD_SSH_HOST_REMOVE: &str = "ssh.host_remove";
+pub const METHOD_SSH_REFRESH: &str = "ssh.refresh";
+pub const METHOD_SSH_CONNECT: &str = "ssh.connect";
+pub const METHOD_SSH_DISCONNECT: &str = "ssh.disconnect";
+pub const METHOD_SSH_ANSWER: &str = "ssh.answer";
+pub const METHOD_SSH_ASKPASS: &str = "ssh.askpass";
+pub const METHOD_SSH_TERMINAL_OPEN: &str = "ssh.terminal_open";
+pub const METHOD_SSH_TUNNEL_ADD: &str = "ssh.tunnel_add";
+pub const METHOD_SSH_TUNNEL_REMOVE: &str = "ssh.tunnel_remove";
+pub const METHOD_SSH_TUNNEL_START: &str = "ssh.tunnel_start";
+pub const METHOD_SSH_TUNNEL_STOP: &str = "ssh.tunnel_stop";
+pub const METHOD_SSH_TUNNEL_OPEN: &str = "ssh.tunnel_open";
+pub const METHOD_SSH_UPLOAD: &str = "ssh.upload";
+pub const METHOD_SSH_OPEN_VSCODE: &str = "ssh.open_vscode";
 
 pub const EVENT_SESSION_OUTPUT: &str = "session.output";
 pub const EVENT_SESSION_STATE: &str = "session.state";
 pub const EVENT_SESSION_CREATED: &str = "session.created";
 pub const EVENT_SESSION_REMOVED: &str = "session.removed";
+pub const EVENT_RESYNC: &str = "resync";
 pub const EVENT_SESSION_FOCUS_REQUEST: &str = "session.focus_request";
 pub const EVENT_QUOTA_CHANGED: &str = "quota.changed";
 pub const EVENT_QUOTA_WARNING: &str = "quota.warning";
 pub const EVENT_CHAT_EVENT: &str = "chat.event";
+pub const EVENT_AGENTS_UPDATE_OUTPUT: &str = "agents.update_output";
+pub const EVENT_PORTS_CHANGED: &str = "ports.changed";
+pub const EVENT_CHECKPOINT_CHANGED: &str = "checkpoint.changed";
+pub const EVENT_NOTES_CHANGED: &str = "notes.changed";
+pub const EVENT_SCHEDULED_CHANGED: &str = "scheduled.changed";
+pub const EVENT_RECURRING_CHANGED: &str = "recurring.changed";
+pub const EVENT_SSH_PROMPT: &str = "ssh.prompt";
+pub const EVENT_SSH_STATE: &str = "ssh.state";
+pub const EVENT_SSH_TUNNELS: &str = "ssh.tunnels";
 
 pub const ERR_METHOD_NOT_FOUND: i32 = -32601;
 pub const ERR_INVALID_PARAMS: i32 = -32602;
@@ -96,6 +180,24 @@ pub const ERR_PATH_NOT_FOUND: i32 = 1027;
 pub const ERR_PATH_OUTSIDE_PROJECT: i32 = 1028;
 pub const ERR_EDITOR_NOT_FOUND: i32 = 1029;
 pub const ERR_OPEN_FAILED: i32 = 1030;
+pub const ERR_DEPTH_LIMIT: i32 = 1031;
+pub const ERR_NO_CHECKPOINTS: i32 = 1032;
+pub const ERR_SESSION_ACCOUNT_MISSING: i32 = -32010;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeParams {
+    #[serde(alias = "base_hue")]
+    pub base_hue: f64,
+    #[serde(alias = "base_chroma")]
+    pub base_chroma: f64,
+    #[serde(alias = "accent_hue")]
+    pub accent_hue: f64,
+    #[serde(alias = "accent_chroma")]
+    pub accent_chroma: f64,
+    pub contrast: f64,
+    pub mode: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
@@ -163,9 +265,11 @@ pub struct RpcError {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "lowercase")]
 pub enum SessionState {
+    Starting,
     Running,
     Waiting,
     Idle,
+    Interrupted,
     Exited { code: Option<i32> },
 }
 
@@ -177,7 +281,32 @@ pub enum Mode {
     Chat,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SessionKind {
+    #[default]
+    Agent,
+    Quick,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaceRef {
+    pub project_id: String,
+    #[serde(default)]
+    pub worktree_id: Option<String>,
+    #[serde(default)]
+    pub index: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoClose {
+    #[serde(default)]
+    pub closes_at: Option<i64>,
+    #[serde(default)]
+    pub kept: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionInfo {
     pub id: String,
     pub title: String,
@@ -186,6 +315,8 @@ pub struct SessionInfo {
     pub state: SessionState,
     pub created_at: u64,
     #[serde(default)]
+    pub state_changed_at: u64,
+    #[serde(default)]
     pub project_id: Option<String>,
     #[serde(default)]
     pub account_id: Option<String>,
@@ -193,6 +324,60 @@ pub struct SessionInfo {
     pub mode: Mode,
     #[serde(default)]
     pub worktree: Option<WorktreeInfo>,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub last_line: Option<String>,
+    #[serde(default)]
+    pub waiting_summary: Option<String>,
+    #[serde(default)]
+    pub kind: SessionKind,
+    #[serde(default)]
+    pub place: Option<PlaceRef>,
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    #[serde(default)]
+    pub depth: u8,
+    #[serde(default)]
+    pub auto_close: Option<AutoClose>,
+    #[serde(default)]
+    pub setup: Option<SetupState>,
+    #[serde(default)]
+    pub pr: Option<serde_json::Value>,
+    #[serde(default)]
+    pub quota_out: Option<QuotaOut>,
+    #[serde(default)]
+    pub conversation_id: Option<String>,
+    #[serde(default)]
+    pub restored: bool,
+    #[serde(default)]
+    pub history_truncated: bool,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub chat_options: Option<ChatOptions>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QuotaOut {
+    pub agent: Option<AgentKind>,
+    pub account_id: Option<String>,
+    pub window: QuotaWindowKind,
+    pub resets_at: Option<i64>,
+    pub source: QuotaOutSource,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuotaOutSource {
+    Data,
+    Message,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListParams {
+    #[serde(default)]
+    pub include_quick: bool,
 }
 
 fn default_cols() -> u16 {
@@ -227,6 +412,10 @@ pub struct CreateParams {
     pub mode: Mode,
     #[serde(default)]
     pub worktree: Option<WorktreeRequest>,
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    #[serde(default)]
+    pub auto_close: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -275,6 +464,13 @@ pub struct IdParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResumeParams {
+    pub id: String,
+    #[serde(default)]
+    pub account_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PingResult {
     pub version: String,
 }
@@ -317,6 +513,8 @@ pub struct ProjectInfo {
     pub group_id: String,
     #[serde(default)]
     pub group_pinned: bool,
+    #[serde(default)]
+    pub remote_owner: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -356,13 +554,21 @@ pub struct SessionOutputEvent {
     pub data_b64: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionStateEvent {
     pub id: String,
     pub state: SessionState,
+    #[serde(default)]
+    pub last_line: Option<String>,
+    #[serde(default)]
+    pub waiting_summary: Option<String>,
+    #[serde(default)]
+    pub auto_close: Option<AutoClose>,
+    #[serde(default)]
+    pub setup: Option<SetupState>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionCreatedEvent {
     pub info: SessionInfo,
 }
@@ -391,7 +597,7 @@ pub struct ClaudeConversation {
     pub modified_at: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentKind {
     Claude,
@@ -419,6 +625,13 @@ impl AgentKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountIdentity {
+    pub email: String,
+    #[serde(default)]
+    pub plan: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountInfo {
     pub id: String,
     pub agent: AgentKind,
@@ -428,6 +641,19 @@ pub struct AccountInfo {
     pub created_at: u64,
     #[serde(default)]
     pub hooks_installed: bool,
+    #[serde(default)]
+    pub identity: Option<AccountIdentity>,
+    #[serde(default)]
+    pub color: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountUpdateParams {
+    pub id: String,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub email: serde_json::Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -456,6 +682,24 @@ pub struct HookParams {
     pub id: String,
     pub agent: AgentKind,
     pub event: String,
+    #[serde(default)]
+    pub prompt: Option<String>,
+    #[serde(default)]
+    pub conversation_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExternalConversation {
+    pub agent: AgentKind,
+    pub id: String,
+    pub title: String,
+    pub last_message: String,
+    pub cwd: PathBuf,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub account_id: Option<String>,
+    pub modified_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -465,6 +709,8 @@ pub struct QuotaReportParams {
     pub session_id: Option<String>,
     #[serde(default)]
     pub account_id: Option<String>,
+    #[serde(default)]
+    pub config_dir: Option<PathBuf>,
     pub payload: Value,
 }
 
@@ -533,6 +779,20 @@ pub struct ChatPermissionParams {
     pub choice: PermissionChoice,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanStatus {
+    Pending,
+    InProgress,
+    Completed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanEntry {
+    pub content: String,
+    pub status: PlanStatus,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ChatEvent {
@@ -565,9 +825,61 @@ pub enum ChatEvent {
     Visual {
         file: String,
     },
+    Plan {
+        entries: Vec<PlanEntry>,
+    },
     Error {
         message: String,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatModeOption {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatModesInfo {
+    pub current: String,
+    pub available: Vec<ChatModeOption>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatModelOption {
+    pub value: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatModelInfo {
+    pub config_id: String,
+    pub current: String,
+    pub options: Vec<ChatModelOption>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatOptions {
+    #[serde(default)]
+    pub modes: Option<ChatModesInfo>,
+    #[serde(default)]
+    pub model: Option<ChatModelInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatSetModeParams {
+    pub id: String,
+    pub mode_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatSetModelParams {
+    pub id: String,
+    pub value: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -630,6 +942,8 @@ pub struct WorktreeInfo {
     pub session_id: Option<String>,
     pub state: WorktreeState,
     pub created_at: u64,
+    #[serde(default)]
+    pub place_index: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -754,4 +1068,753 @@ pub struct DiscoveredAccount {
     pub config_dir: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub already_added_as: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuickPlaceParams {
+    pub project_id: String,
+    #[serde(default)]
+    pub worktree_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuickOpenResult {
+    pub session_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuickListParams {
+    pub project_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuickInfo {
+    pub session_id: String,
+    pub place: PlaceRef,
+    pub ordinal: u32,
+    pub state: SessionState,
+    pub has_child: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child_cmd: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalImportApplyParams {
+    #[serde(default)]
+    pub with_colors: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentsUpdateParams {
+    pub agent: AgentKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentsUpdateOutputEvent {
+    pub agent: AgentKind,
+    pub line: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeybindingsWriteParams {
+    pub json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeybindingsReadResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub json: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionRenameParams {
+    pub id: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PortsGetParams {
+    pub project_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PortsSetParams {
+    pub project_id: String,
+    pub base: u16,
+    pub size: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PortsWatchParams {
+    pub project_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PortsUnwatchParams {
+    pub watcher_id: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuiFocusParams {
+    pub focused: bool,
+    #[serde(default)]
+    pub session_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotifyStatusResult {
+    pub available: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupSource {
+    Repo,
+    Local,
+}
+
+fn default_wait_for_setup() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupConfig {
+    #[serde(default)]
+    pub copy: Vec<String>,
+    #[serde(default)]
+    pub link: Vec<String>,
+    #[serde(default)]
+    pub setup: Vec<String>,
+    #[serde(default)]
+    pub teardown: Vec<String>,
+    #[serde(default = "default_wait_for_setup")]
+    pub wait_for_setup: bool,
+}
+
+impl Default for SetupConfig {
+    fn default() -> Self {
+        Self {
+            copy: Vec::new(),
+            link: Vec::new(),
+            setup: Vec::new(),
+            teardown: Vec::new(),
+            wait_for_setup: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupStepState {
+    Pending,
+    Running,
+    Done,
+    Failed,
+    Skipped,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetupStepInfo {
+    pub label: String,
+    pub state: SetupStepState,
+    #[serde(default)]
+    pub secs: Option<f64>,
+    #[serde(default)]
+    pub exit_code: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupTrustRequired {
+    pub hash: String,
+    pub commands: Vec<String>,
+    pub file_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetupState {
+    #[serde(default)]
+    pub steps: Vec<SetupStepInfo>,
+    #[serde(default)]
+    pub current: usize,
+    #[serde(default)]
+    pub log_tail: Vec<String>,
+    #[serde(default)]
+    pub failed_message: Option<String>,
+    #[serde(default)]
+    pub failed_hint: Option<String>,
+    #[serde(default)]
+    pub error_message: Option<String>,
+    #[serde(default)]
+    pub trust_required: Option<SetupTrustRequired>,
+    #[serde(default)]
+    pub finished: bool,
+    #[serde(default)]
+    pub waiting_for_agent: bool,
+    #[serde(default)]
+    pub log_path: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupGetParams {
+    pub project_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupGetResult {
+    pub repo_config: Option<SetupConfig>,
+    pub repo_source_file: Option<String>,
+    pub has_orca_yaml: bool,
+    pub has_pas_toml: bool,
+    pub local_config: SetupConfig,
+    pub trusted: bool,
+    pub repo_hash: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupSaveParams {
+    pub project_id: String,
+    pub target: SetupSource,
+    pub config: SetupConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupTrustParams {
+    pub project_id: String,
+    pub hash: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupRetryParams {
+    pub session_id: String,
+    #[serde(default)]
+    pub from_step: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupSessionParams {
+    pub session_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckpointStateDto {
+    Ready,
+    Unavailable,
+    Pruned,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckpointInfo {
+    pub seq: u32,
+    pub label: String,
+    pub created_at: u64,
+    pub state: CheckpointStateDto,
+    #[serde(default)]
+    pub reason: Option<String>,
+    pub files: u32,
+    pub added: u32,
+    pub removed: u32,
+    #[serde(default)]
+    pub is_redo: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckpointChangeEffect {
+    Revert,
+    DeleteNew,
+    Recreate,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckpointFileChange {
+    pub path: String,
+    pub effect: CheckpointChangeEffect,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckpointRestorePlan {
+    pub seq: u32,
+    pub label: String,
+    pub created_at: u64,
+    pub changes: Vec<CheckpointFileChange>,
+    pub manual_edits: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckpointListParams {
+    pub session_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckpointSeqParams {
+    pub session_id: String,
+    pub seq: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckpointRestoreResult {
+    pub redo_seq: u32,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckpointNoteResult {
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckpointChangedEvent {
+    pub session_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DiffScope {
+    Uncommitted,
+    LastTurn,
+    Turn { seq: u32 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffGetParams {
+    pub session_id: String,
+    pub scope: DiffScope,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffFileStatus {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+    Binary,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffFile {
+    pub path: String,
+    #[serde(default)]
+    pub old_path: Option<String>,
+    pub status: DiffFileStatus,
+    pub unified: String,
+    pub lines: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffResult {
+    pub repo_root: String,
+    pub files: Vec<DiffFile>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteSide {
+    New,
+    Old,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffNoteDto {
+    pub id: i64,
+    pub session_id: String,
+    pub repo_root: String,
+    pub path: String,
+    pub side: NoteSide,
+    pub start_line: u32,
+    pub end_line: u32,
+    pub quoted: String,
+    pub body: String,
+    pub created_at: u64,
+    pub updated_at: u64,
+    #[serde(default)]
+    pub sent_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotesListParams {
+    pub session_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotesCreateParams {
+    pub session_id: String,
+    pub path: String,
+    pub side: NoteSide,
+    pub start_line: u32,
+    pub end_line: u32,
+    pub quoted: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotesUpdateParams {
+    pub id: i64,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotesIdParams {
+    pub id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotesDeleteSentParams {
+    pub session_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotesMarkSentParams {
+    pub ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotesChangedEvent {
+    pub session_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageQueryParams {
+    pub from: i64,
+    pub to: i64,
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[serde(default)]
+    pub agent: Option<AgentKind>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageRescanParams {
+    #[serde(default)]
+    pub full: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageTotals {
+    pub turns: u64,
+    pub input: u64,
+    pub cached_input: u64,
+    pub cache_write: u64,
+    pub output: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageDay {
+    pub date: String,
+    pub ts: i64,
+    pub turns: u64,
+    pub input: u64,
+    pub cached_input: u64,
+    pub cache_write: u64,
+    pub output: u64,
+    #[serde(default)]
+    pub top_project_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageProjectItem {
+    pub project_id: Option<String>,
+    pub worktree_path: Option<PathBuf>,
+    pub turns: u64,
+    pub input: u64,
+    pub cached_input: u64,
+    pub cache_write: u64,
+    pub output: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsageRow {
+    pub project_id: Option<String>,
+    pub agent: AgentKind,
+    pub account_id: Option<String>,
+    pub turns: u64,
+    pub output: u64,
+    pub cache_ratio: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsageQueryResult {
+    pub totals: UsageTotals,
+    pub previous: UsageTotals,
+    pub by_day: Vec<UsageDay>,
+    pub by_project: Vec<UsageProjectItem>,
+    pub heat: [[u64; 24]; 7],
+    pub rows: Vec<UsageRow>,
+    pub scanned_at: i64,
+    pub unreadable: BTreeMap<String, u32>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageRescanResult {
+    pub files: usize,
+    pub lines: usize,
+    pub unreadable: BTreeMap<String, u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SshHostSource {
+    Config,
+    Manual,
+}
+
+impl SshHostSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Config => "config",
+            Self::Manual => "manual",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "config" => Some(Self::Config),
+            "manual" => Some(Self::Manual),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum SshHostState {
+    Disconnected,
+    Connecting,
+    Connected,
+    Reconnecting { attempt: u32, retry_in_secs: u64 },
+    AuthFailed { message: String },
+    ReconnectFailed { message: String },
+    Error { message: String },
+}
+
+impl SshHostState {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Disconnected => "sin conectar",
+            Self::Connecting => "conectando",
+            Self::Connected => "conectado",
+            Self::Reconnecting { .. } => "reconectando",
+            Self::AuthFailed { .. } => "falló la autenticación",
+            Self::ReconnectFailed { .. } => "no se pudo reconectar",
+            Self::Error { .. } => "error",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum SshTunnelState {
+    Stopped,
+    Active,
+    Error { message: String },
+}
+
+impl SshTunnelState {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Stopped => "detenido",
+            Self::Active => "activo",
+            Self::Error { .. } => "error",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshTunnelConfig {
+    pub id: String,
+    pub local_port: u16,
+    pub remote_host: String,
+    pub remote_port: u16,
+    #[serde(default)]
+    pub is_web: bool,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshTunnelView {
+    pub id: String,
+    pub local_port: u16,
+    pub remote_host: String,
+    pub remote_port: u16,
+    pub is_web: bool,
+    pub enabled: bool,
+    pub state: SshTunnelState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshHostView {
+    pub id: String,
+    pub name: String,
+    pub source: SshHostSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
+    pub hostname: String,
+    pub user: String,
+    pub port: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_connect: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_error: Option<String>,
+    pub state: SshHostState,
+    #[serde(default)]
+    pub tunnels: Vec<SshTunnelView>,
+    #[serde(default)]
+    pub terminal_session_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshHostAddParams {
+    #[serde(default)]
+    pub name: Option<String>,
+    pub hostname: String,
+    #[serde(default)]
+    pub user: String,
+    #[serde(default = "default_ssh_port")]
+    pub port: u16,
+    #[serde(default)]
+    pub pre_connect: Option<String>,
+}
+
+fn default_ssh_port() -> u16 {
+    22
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshHostUpdateParams {
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub hostname: Option<String>,
+    #[serde(default)]
+    pub user: Option<String>,
+    #[serde(default)]
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub pre_connect: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SshPromptKind {
+    Password,
+    Passphrase,
+    HostKeyNew,
+    HostKeyChanged,
+    Otp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshPromptEvent {
+    pub request_id: String,
+    pub host: String,
+    pub text: String,
+    pub kind: SshPromptKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshStateEvent {
+    pub id: String,
+    pub state: SshHostState,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshAnswerParams {
+    pub request_id: String,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub cancel: bool,
+}
+
+impl std::fmt::Debug for SshAnswerParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SshAnswerParams")
+            .field("request_id", &self.request_id)
+            .field("text", &self.text.as_ref().map(|_| "[REDACTED]"))
+            .field("cancel", &self.cancel)
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshAskpassParams {
+    pub token: String,
+    pub prompt: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshAskpassResult {
+    #[serde(default)]
+    pub answer: Option<String>,
+}
+
+impl std::fmt::Debug for SshAskpassResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SshAskpassResult")
+            .field("answer", &self.answer.as_ref().map(|_| "[REDACTED]"))
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshTerminalOpenParams {
+    pub id: String,
+    #[serde(default = "default_cols")]
+    pub cols: u16,
+    #[serde(default = "default_rows")]
+    pub rows: u16,
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshTunnelAddParams {
+    pub host_id: String,
+    pub local_port: u16,
+    #[serde(default = "default_loopback")]
+    pub remote_host: String,
+    pub remote_port: u16,
+    #[serde(default)]
+    pub is_web: bool,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+fn default_loopback() -> String {
+    "127.0.0.1".into()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshTunnelIdParams {
+    pub host_id: String,
+    pub tunnel_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshUploadParams {
+    pub host: String,
+    pub local: PathBuf,
+    #[serde(default = "default_remote_dir")]
+    pub remote_dir: String,
+}
+
+fn default_remote_dir() -> String {
+    "~".into()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshOpenVscodeParams {
+    pub host: String,
+    #[serde(default = "default_remote_dir")]
+    pub path: String,
 }

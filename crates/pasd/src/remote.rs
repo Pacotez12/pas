@@ -76,3 +76,17 @@ pub fn read_origin_remote_key(path: &Path) -> Option<String> {
 pub fn repo_name_from_remote_key(key: &str) -> Option<&str> {
     key.rsplit('/').find(|seg| !seg.is_empty())
 }
+
+/// Extrae el dueño (usuario u organización) en minúsculas de una `remote_key` normalizada,
+/// únicamente si el host es `github.com`.
+pub fn github_owner_from_remote_key(key: &str) -> Option<String> {
+    let rest = key.strip_prefix("github.com/")?;
+    let owner = rest.split('/').next().filter(|seg| !seg.is_empty())?;
+    Some(owner.to_owned())
+}
+
+/// Lee el remoto `origin` de un repositorio git y devuelve el dueño en `github.com`, si aplica.
+pub fn read_origin_github_owner(path: &Path) -> Option<String> {
+    let key = read_origin_remote_key(path)?;
+    github_owner_from_remote_key(&key)
+}

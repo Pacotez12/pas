@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -75,23 +75,25 @@ pub fn list_conversations_in(config_dir: &Path, cwd: &Path) -> Vec<ClaudeConvers
     items.into_iter().map(|(_, conv)| conv).collect()
 }
 
-fn read_conversation_title(path: &Path) -> Option<String> {
+pub fn read_conversation_title(path: &Path) -> Option<String> {
     let file = File::open(path).ok()?;
     let reader = BufReader::new(file);
 
     let mut custom_title: Option<String> = None;
     let mut ai_title: Option<String> = None;
 
-    for line in reader.lines().take(MAX_LINES_TO_SCAN) {
-        let Ok(line) = line else {
-            break;
-        };
+    let mut seen = 0usize;
+    let _ = crate::jsonl::read_lines_bounded(reader, |line| {
+        if seen >= MAX_LINES_TO_SCAN {
+            return;
+        }
+        seen += 1;
         let trimmed = line.trim();
         if trimmed.is_empty() {
-            continue;
+            return;
         }
         let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
-            continue;
+            return;
         };
         if let Some(t) = val
             .get("customTitle")
@@ -109,7 +111,7 @@ fn read_conversation_title(path: &Path) -> Option<String> {
         {
             ai_title = Some(t.to_string());
         }
-    }
+    });
 
     custom_title.or(ai_title)
 }

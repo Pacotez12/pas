@@ -220,6 +220,7 @@ fn stage2_types_roundtrip() {
         path: PathBuf::from("/tmp/repo"),
         group_id: "g1".into(),
         group_pinned: false,
+        remote_owner: None,
     };
     assert_eq!(
         serde_json::from_str::<ProjectInfo>(&serde_json::to_string(&proj).unwrap()).unwrap(),
@@ -237,10 +238,27 @@ fn stage2_types_roundtrip() {
         command: vec!["sh".into()],
         state: SessionState::Running,
         created_at: 123,
+        state_changed_at: 123_000,
         project_id: Some("p1".into()),
         account_id: None,
         mode: pas_core::protocol::Mode::Terminal,
         worktree: None,
+        branch: None,
+        last_line: None,
+        waiting_summary: None,
+        kind: Default::default(),
+        place: None,
+        parent_id: None,
+        depth: 0,
+        auto_close: None,
+        setup: None,
+        pr: None,
+        quota_out: None,
+        conversation_id: None,
+        restored: false,
+        history_truncated: false,
+        model: None,
+        chat_options: None,
     };
     assert_eq!(
         serde_json::from_str::<SessionInfo>(&serde_json::to_string(&info).unwrap()).unwrap(),
@@ -250,6 +268,10 @@ fn stage2_types_roundtrip() {
     let state_ev = SessionStateEvent {
         id: "s1".into(),
         state: SessionState::Idle,
+        last_line: None,
+        waiting_summary: None,
+        auto_close: None,
+        setup: None,
     };
     assert_eq!(
         serde_json::from_str::<SessionStateEvent>(&serde_json::to_string(&state_ev).unwrap())

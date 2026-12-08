@@ -1,6 +1,8 @@
 use std::io::{self, Read, Write};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::ffi::OsString;
 
 use pas_core::CoreError;
 use pas_core::client::Client;
@@ -8,7 +10,30 @@ use pas_core::protocol::{AgentKind, METHOD_QUOTA_REPORT, QuotaReportParams};
 use pas_core::socket::socket_path;
 use serde_json::Value;
 
-const QUOTA_REPORT_TIMEOUT: Duration = Duration::from_millis(25);
+const QUOTA_REPORT_TIMEOUT: Duration = Duration::from_millis(40);
+
+pub fn config_dir_for_agent(agent: AgentKind, session_id: Option<&str>, home: Option<&Path>, env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    if session_id.is_some() { return None; }
+    let key = match agent { AgentKind::Claude => "CLAUDE_CONFIG_DIR", AgentKind::Codex => "CODEX_HOME", AgentKind::Agy => "GEMINI_HOME" };
+    env(key).filter(|value| !value.is_empty()).map(PathBuf::from).or_else(|| home.map(|home| home.join(match agent { AgentKind::Claude => ".claude", AgentKind::Codex => ".codex", AgentKind::Agy => ".gemini" })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    #[test]
+    fn elige_config_dir_por_agente_y_fallback_del_home() {
+        let env = |key: &str| match key {
+            "CODEX_HOME" => Some(OsString::from("/perfiles/codex")),
+            _ => None,
+        };
+        assert_eq!(config_dir_for_agent(AgentKind::Claude, None, Some(Path::new("/home/u")), &env), Some(PathBuf::from("/home/u/.claude")));
+        assert_eq!(config_dir_for_agent(AgentKind::Codex, None, Some(Path::new("/home/u")), &env), Some(PathBuf::from("/perfiles/codex")));
+        assert_eq!(config_dir_for_agent(AgentKind::Agy, None, Some(Path::new("/home/u")), &env), Some(PathBuf::from("/home/u/.gemini")));
+    }
+}
 
 pub async fn run(agent: &str, command: &[String]) -> ExitCode {
     let mut stdin_bytes = Vec::new();
@@ -42,10 +67,12 @@ async fn report_quota(agent: &str, payload: Option<Value>) {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
+    let config_dir = config_dir_for_agent(agent_kind, session_id.as_deref(), std::env::var_os("HOME").as_deref().map(Path::new), &|key| std::env::var_os(key));
     let params = QuotaReportParams {
         agent: agent_kind,
         session_id,
         account_id: None,
+        config_dir,
         payload,
     };
 
