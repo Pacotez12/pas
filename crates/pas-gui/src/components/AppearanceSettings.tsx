@@ -10,6 +10,7 @@ import {
 } from "../api/pas";
 import { es } from "../i18n/es";
 import { AppIconPicker } from "./AppIconPicker";
+import { SettingsHeader } from "./PageChrome";
 import {
   ACCENT_OPTIONS,
   DEFAULT_APPEARANCE,
@@ -119,10 +120,7 @@ export function AppearanceSettings({ initialSettings, onChanged }: AppearanceSet
 
   return (
     <section className="pas-set-col" data-testid="settings-appearance">
-      <div>
-        <h2>{es.appearance.title}</h2>
-        <p className="pas-set-hint">{es.appearance.autoSaveHint}</p>
-      </div>
+      <SettingsHeader title={es.appearance.title} summary={es.appearance.autoSaveHint} />
 
       <div className="pas-set-pan">
         <h4>

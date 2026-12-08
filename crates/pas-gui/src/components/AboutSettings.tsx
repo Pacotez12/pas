@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import pasMarkUrl from "../assets/pas-mark-sin-broche.svg";
 import { es } from "../i18n/es";
+import { SettingsHeader } from "./PageChrome";
 
 export function AboutSettings() {
   const [version, setVersion] = useState<string>("");
@@ -22,6 +23,7 @@ export function AboutSettings() {
 
   return (
     <section className="pas-set-col" data-testid="settings-about">
+      <SettingsHeader title="Acerca de pas" />
       <div className="pas-set-pan pas-about">
         <img src={pasMarkUrl} alt={es.app.name} className="pas-about-mark" />
         <p className="pas-serif pas-about-word">{es.app.name}</p>

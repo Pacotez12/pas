@@ -1841,7 +1841,7 @@ html.pas-reduced-motion .pas-state-icon.is-waiting { animation: none; }
 }
 
 .pas-accounts-inner {
-  padding: 18px 22px 28px;
+  padding: 21px 22px 28px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1989,7 +1989,7 @@ html.pas-reduced-motion .pas-state-icon.is-waiting { animation: none; }
 
 .pas-acs {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr));
+  grid-template-columns: 1fr;
   gap: 12px;
   align-items: start;
 }
@@ -2054,11 +2054,8 @@ html.pas-reduced-motion .pas-state-icon.is-waiting { animation: none; }
 .pas-acc-plan {
   flex: none;
   font-size: 11px;
-  font-weight: 700;
-  border: 1px solid var(--line-strong);
-  color: var(--tx);
-  border-radius: 5px;
-  padding: 0 6px;
+  font-weight: 500;
+  color: var(--mu);
   line-height: 17px;
 }
 
@@ -2244,7 +2241,8 @@ html.pas-reduced-motion .pas-state-icon.is-waiting { animation: none; }
   color: var(--mu);
   font-size: 12.5px;
   margin: 6px 4px;
-  align-self: center;
+  align-self: flex-start;
+  margin-left: 2px;
 }
 
 .pas-acc-lk {
@@ -2427,7 +2425,7 @@ html.pas-reduced-motion .pas-state-icon.is-waiting { animation: none; }
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 18px 22px;
+  padding: 21px 22px;
   container-type: inline-size;
 }
 
@@ -2820,6 +2818,14 @@ html.pas-reduced-motion .pas-state-icon.is-waiting { animation: none; }
 .pas-set-rule-row code { min-width: 0; overflow-wrap: anywhere; color: var(--tx-strong); font-family: var(--font-mono); font-size: 12px; }
 .pas-set-rule-row .pas-btn { margin-left: auto; flex: none; }
 .pas-set-check { display: flex; align-items: center; gap: 8px; padding-top: 2px; }
+.pas-set-check-custom { position: relative; cursor: pointer; }
+.pas-checkbox-input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.pas-checkbox-box { width: 14px; height: 14px; flex: none; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--bg); display: grid; place-items: center; }
+.pas-checkbox-input:checked + .pas-checkbox-box { background: var(--acc); border-color: var(--acc); }
+.pas-checkbox-input:checked + .pas-checkbox-box::after { content: ""; width: 6px; height: 3px; border-left: 1.5px solid var(--acc-ink); border-bottom: 1.5px solid var(--acc-ink); transform: rotate(-45deg) translateY(-1px); }
+.pas-checkbox-input:focus-visible + .pas-checkbox-box { outline: 2px solid var(--acc); outline-offset: 2px; }
+.pas-set-col:has(.pas-set-srch) { gap: 8px; }
+.pas-set-col:has(.pas-set-srch) .pas-set-pan { padding-top: 0; }
 .pas-set-add-rule { align-self: flex-start; }
 
 @container (max-width: 760px) {

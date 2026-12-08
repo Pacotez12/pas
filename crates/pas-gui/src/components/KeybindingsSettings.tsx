@@ -13,6 +13,7 @@ import {
   serializeKeybindingsDiff,
   type KeyBinding,
 } from "../state/keybindings";
+import { SettingsHeader } from "./PageChrome";
 
 interface KeybindingsSettingsProps {
   bindings: Record<string, KeyBinding | null>;
@@ -90,7 +91,7 @@ export function KeybindingsSettings({
 
   return (
     <div className="pas-set-col">
-      <h2>Atajos</h2>
+      <SettingsHeader title="Atajos" />
       <label className="pas-set-srch">
         <MagnifyingGlass size={16} aria-hidden="true" />
         <input

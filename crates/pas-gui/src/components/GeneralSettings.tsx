@@ -3,6 +3,7 @@ import { open as chooseDialog } from "@tauri-apps/plugin-dialog";
 import { Bell, FileText, FolderOpen, GearSix, Minus, Plus, X } from "@phosphor-icons/react";
 import { api, type GeneralSettings as GeneralSettingsValue } from "../api/pas";
 import { setScheduledMorning } from "../state/scheduled";
+import { SettingsHeader } from "./PageChrome";
 
 const DEFAULTS: GeneralSettingsValue = { notifications: true, quota_warn_percent: 80, editor: null, worktrees_dir: null, discover_dirs: null, scheduled_morning: "08:30", max_worker_depth: 2 };
 type GeneralField = keyof GeneralSettingsValue;
@@ -63,7 +64,7 @@ export function GeneralSettings() {
   const dirs = settings.discover_dirs ?? [];
   return (
     <section className="pas-set-col" data-testid="settings-general">
-      <div><h2>General</h2><p className="pas-set-hint">Los cambios se guardan solos.</p></div>
+      <SettingsHeader title="General" summary="Los cambios se guardan solos." />
       <div className="pas-set-pan"><h4><Bell size={16} aria-hidden="true" /> Avisos</h4><div className="pas-set-kv">
         <div style={rowStyle}><div style={copyStyle}><b style={titleStyle}>Avisos de escritorio</b><span style={descriptionStyle}>Cuando una sesión te necesita o termina.</span></div><button type="button" role="switch" aria-checked={settings.notifications} id="general-notifications" aria-label="Avisos de escritorio" className={`pas-set-tgl${settings.notifications ? " is-on" : ""}`} style={controlStyle} onClick={() => changeField("notifications", !settings.notifications)} /></div>
         <div style={rowStyle}><div style={copyStyle}><b style={titleStyle}>Avisar cuando la cuota pase el</b><span style={descriptionStyle}>Para cualquier cuenta de Claude, Codex o agy.</span>{error("quota_warn_percent")}</div><div style={{ ...controlStyle, display: "flex", alignItems: "center", gap: "6px" }}><input id="general-quota" type="text" inputMode="numeric" value={String(settings.quota_warn_percent)} style={{ ...inputStyle, width: "54px", minWidth: "54px", textAlign: "right" }} onChange={(event) => setSettings((current) => ({ ...current, quota_warn_percent: Number(event.target.value.replace(/[^0-9.]/g, "")) }))} onBlur={() => saveField("quota_warn_percent", settings.quota_warn_percent)} /><span aria-hidden="true">%</span></div></div>

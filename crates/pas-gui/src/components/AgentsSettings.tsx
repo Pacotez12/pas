@@ -3,6 +3,7 @@ import { ArrowClockwise } from "@phosphor-icons/react";
 import { api, type AgentKind, type AgentVersionInfo, type SessionMode } from "../api/pas";
 import { AgentLogo } from "./AgentLogo";
 import { agentOpenMode, saveAgentOpenMode } from "../state/agentOpenMode";
+import { SettingsHeader } from "./PageChrome";
 
 const AGENT_NAMES: Record<AgentKind, string> = {
   claude: "Claude",
@@ -75,7 +76,7 @@ export function AgentsSettings() {
 
   return (
     <div className="pas-set-col">
-      <h2>Agentes</h2>
+      <SettingsHeader title="Agentes" />
       <div className="pas-set-pan">
         <h4>
           <span>Versiones</span>

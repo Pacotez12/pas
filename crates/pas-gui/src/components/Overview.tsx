@@ -17,6 +17,7 @@ import { OverviewCard } from "./OverviewCard";
 import { StateIcon } from "./SessionStateIndicator";
 import { AgentLogo } from "./AgentLogo";
 import type { AgentLogoKind } from "./AgentLogo";
+import { PageHeader } from "./PageChrome";
 
 interface OverviewProps {
   sessions: SessionInfo[];
@@ -130,10 +131,7 @@ export function Overview({
 
   return (
     <section className="pas-ov" aria-label="Todos">
-      <div className="pas-ov-top">
-        <h1>Todos</h1>
-        <span className="pas-ov-sum">{summaryParts.join(" · ")}</span>
-        <div className="pas-ov-right">
+      <PageHeader title="Todos" summary={<span className="pas-ov-sum">{summaryParts.join(" · ")}</span>} actions={<div className="pas-ov-right">
           <div className="pas-ov-seg" role="group" aria-label="Agrupación">
             <button
               type="button"
@@ -211,8 +209,7 @@ export function Overview({
               )}
             </div>
           )}
-        </div>
-      </div>
+        </div>} />
 
       <div className="pas-ov-counts" data-testid="ov-counts">
         <div className="pas-ov-count">

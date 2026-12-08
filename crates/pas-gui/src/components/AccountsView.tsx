@@ -22,6 +22,7 @@ import {
 } from "../state/accounts";
 import { quotaRing } from "../state/sidebar";
 import { AgentLogo, type AgentLogoKind } from "./AgentLogo";
+import { PageHeader } from "./PageChrome";
 import { TextPromptDialog } from "./ProjectDialogs";
 import { canRefreshAgy } from "../state/scheduled";
 
@@ -435,12 +436,7 @@ export function AccountsView({
   return (
     <section className="pas-accounts-view" aria-label={es.accounts.title}>
       <div className="pas-accounts-inner">
-        <div className="pas-accounts-header">
-          <h1>{es.accounts.title}</h1>
-          <span className="pas-ac-sum">
-            {accountsSummaryText(totalCount, activeAgentCount)}
-          </span>
-          <div className="pas-ac-right">
+        <PageHeader className="pas-accounts-header" title={es.accounts.title} summary={accountsSummaryText(totalCount, activeAgentCount)} actions={<div className="pas-ac-right">
             <div className="pas-ov-seg" role="group" aria-label="Ordenar cuentas">
               <button
                 type="button"
@@ -479,8 +475,7 @@ export function AccountsView({
               <Plus size={16} />
               <span>{es.accounts.addAccount}</span>
             </button>
-          </div>
-        </div>
+          </div>} />
 
         {!notifyAvailable && (
           <div className="pas-acc-warn" role="status">

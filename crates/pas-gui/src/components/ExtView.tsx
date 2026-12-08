@@ -16,6 +16,7 @@ import {
   type SkillRow,
 } from "../api/pas";
 import { AgentLogo, type AgentLogoKind } from "./AgentLogo";
+import { PageHeader, PasEmpty } from "./PageChrome";
 import "./ext.css";
 
 const agents: ExtensionAgent[] = ["claude", "codex", "agy"];
@@ -55,22 +56,14 @@ export function ExtView() {
     tab === "skills" ? rows.filter((row) => !(row as SkillRow).shared) : [];
   return (
     <section className="pas-ext-view" aria-label="Skills y MCP">
-      <header className="pas-ext-head">
-        <div>
-          <h1>Skills y MCP</h1>
-          <p>
-            Revisá qué conoce cada agente y compartilo sin exponer secretos.
-          </p>
-        </div>
-        <button
+      <PageHeader title="Skills y MCP" summary="Revisá qué conoce cada agente y compartilo sin exponer secretos." actions={<button
           type="button"
           className="pas-pane-btn"
           onClick={() => void load()}
           aria-label="Actualizar extensiones"
         >
           <ArrowsClockwise size={20} />
-        </button>
-      </header>
+        </button>} />
       {error && (
         <p className="pas-ext-error" role="alert">
           {error}
@@ -104,8 +97,7 @@ export function ExtView() {
         />
       </label>
       {rows.length === 0 ? (
-        <div className="pas-ext-empty" role="status">
-          <p>
+        <PasEmpty icon={<WarningCircle />}>
             {query.trim()
               ? tab === "skills"
                 ? "No encontré skills con ese nombre."
@@ -113,8 +105,7 @@ export function ExtView() {
               : tab === "skills"
                 ? "Todavía no hay skills configuradas. Cuando agregues una en ~/.agents/skills o en algún agente, aparece acá."
                 : "Todavía no hay servidores MCP configurados en Claude, Codex ni agy."}
-          </p>
-        </div>
+        </PasEmpty>
       ) : (
         <div className="pas-ext-layout">
           <div className="pas-ext-table">

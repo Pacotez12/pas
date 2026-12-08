@@ -17,6 +17,7 @@ import {
   saveView,
   type RecurringViewMode,
 } from "../../state/recurring";
+import { PageHeader, PasEmpty } from "../PageChrome";
 import { NextUpBanner } from "./NextUpBanner";
 import { TaskCard } from "./TaskCard";
 import { TaskEditorSheet } from "./TaskEditorSheet";
@@ -193,12 +194,7 @@ export function RecurringView({
 
   return (
     <div className="rec-view" data-testid="recurring-view">
-      <header className="rec-top">
-        <h1>Recurrentes</h1>
-        {tasks.length > 0 && (
-          <span className="rec-sum">{summaryParts.join(" · ")}</span>
-        )}
-        <div className="rec-top-r">
+      <PageHeader title="Recurrentes" summary={tasks.length > 0 ? summaryParts.join(" · ") : undefined} actions={<div className="rec-top-r">
           <div className="rec-seg" role="group" aria-label="Vista de recurrentes">
             <button
               type="button"
@@ -230,8 +226,7 @@ export function RecurringView({
               <span>Nueva tarea</span>
             </button>
           )}
-        </div>
-      </header>
+        </div>} />
 
       {error && (
         <div className="pas-error-bar" role="alert">
@@ -263,17 +258,10 @@ export function RecurringView({
       {loading ? (
         <div className="rec-empty">Cargando tareas recurrentes…</div>
       ) : tasks.length === 0 ? (
-        <div className="rec-empty">
-          <div className="rec-empty-ico" aria-hidden="true">
-            <Repeat size={24} />
-          </div>
-          <p>
-            Todavía no tenés tareas recurrentes. Creá una para que pas la corra
-            sola, por ejemplo revisar los PRs cada mañana.
-          </p>
+        <PasEmpty icon={<Repeat />} action={
           <button
             type="button"
-            className="pas-btn is-primary"
+            className="pas-btn"
             onClick={() => {
               setEditingTask(null);
               setEditorOpen(true);
@@ -282,7 +270,10 @@ export function RecurringView({
             <Plus size={15} aria-hidden="true" />
             <span>Nueva tarea</span>
           </button>
-        </div>
+        }>
+            Todavía no tenés tareas recurrentes. Creá una para que pas la corra
+            sola, por ejemplo revisar los PRs cada mañana.
+        </PasEmpty>
       ) : view === "week" ? (
         <WeekAgenda
           week={fallbackWeek}

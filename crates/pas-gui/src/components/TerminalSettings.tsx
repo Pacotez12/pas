@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { DownloadSimple } from "@phosphor-icons/react";
 import { api, type TerminalCfg, type TermPreview } from "../api/pas";
+import { SettingsHeader } from "./PageChrome";
 
 interface TerminalSettingsProps {
   onApplied?: (cfg: TerminalCfg) => void;
@@ -61,7 +62,7 @@ export function TerminalSettings({ onApplied }: TerminalSettingsProps) {
 
   return (
     <div className="pas-set-col">
-      <h2>Terminal</h2>
+      <SettingsHeader title="Terminal" />
       {loading && <div className="pas-set-pan"><p className="pas-set-hint">Buscando configuración de terminal…</p></div>}
       {!loading && (!preview || dismissed) && (
         <div className="pas-set-pan">
