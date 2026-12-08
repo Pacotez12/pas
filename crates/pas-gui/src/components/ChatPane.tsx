@@ -1621,7 +1621,8 @@ export function ChatPane({
               onClose();
             }}
           >
-            <span>{es.pane.closePaneTooltip}</span>
+            <span>{es.pane.closeSession}</span>
+            <span className="pas-menu-shortcut">{es.pane.closeSessionShortcut}</span>
           </button>
         </div>
       )}

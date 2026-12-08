@@ -32,6 +32,7 @@ import { PortsSettings } from "./components/PortsSettings";
 import { ProjectSetupView } from "./components/ProjectSetupView";
 import { AddProjectDialog, TextPromptDialog } from "./components/ProjectDialogs";
 import { Sidebar } from "./components/Sidebar";
+import { SessionCloseDialog } from "./components/SessionCloseDialog";
 import { SshHostSettings } from "./components/SshHostSettings";
 import { SshPromptDialog } from "./components/SshPromptDialog";
 import { StatusBar } from "./components/StatusBar";
@@ -107,6 +108,8 @@ import {
   saveSidebarCollapsed,
   saveSidebarCompact,
   saveSidebarViewMode,
+  sessionAgentDisplayName,
+  sessionDisplayTitle,
   toggleMutedSessionId,
   type SidebarViewMode,
 } from "./state/sidebar";
@@ -120,6 +123,7 @@ import {
 import { buildReopenCommand } from "./state/sessionCommand";
 import { sshErrorMessage, type SshHostView, type SshPromptEvent } from "./state/ssh";
 import { isConfirmLossError, worktreeHasLoss } from "./state/worktree";
+import { closeSessionNeedsConfirmation } from "./state/sessionClose";
 
 type TextPromptState =
   | { kind: "rename-project"; project: ProjectInfo }
@@ -133,6 +137,11 @@ async function sessionIsGone(sessionId: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+function sessionProgram(session: SessionInfo): string {
+  const command = session.command[0] ?? "programa";
+  return command.split(/[\\/]/).pop() || command;
 }
 
 export function App() {
@@ -224,6 +233,8 @@ export function App() {
   const [connection, setConnection] = useState<ConnectionStatus>("connected");
   const [retryCountdown, setRetryCountdown] = useState<number>(2);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [pendingCloseSession, setPendingCloseSession] = useState<SessionInfo | null>(null);
+  const [closingSession, setClosingSession] = useState(false);
   const [quickList, setQuickList] = useState<QuickInfo[]>([]);
   const [quickSessionId, setQuickSessionId] = useState<string | null>(null);
   const [quickVisible, setQuickVisible] = useState(false);
@@ -927,7 +938,7 @@ export function App() {
     }
   }, []);
 
-  const handleCloseSession = useCallback(async (sessionId: string) => {
+  const removeSession = useCallback(async (sessionId: string) => {
     try {
       await api.removeSession(sessionId);
       setLayout((prev) => closePane(prev, sessionId));
@@ -942,6 +953,32 @@ export function App() {
       );
     }
   }, []);
+
+  const handleCloseSession = useCallback(async (sessionId: string) => {
+    const session = sessionsById.get(sessionId);
+    if (!session) return;
+    if (closeSessionNeedsConfirmation(session.state)) {
+      setPendingCloseSession(session);
+      return;
+    }
+    await removeSession(sessionId);
+  }, [removeSession, sessionsById]);
+
+  const confirmCloseSession = useCallback(async () => {
+    if (!pendingCloseSession) return;
+    const session = pendingCloseSession;
+    setClosingSession(true);
+    try {
+      await api.killSession(session.id);
+      await api.removeSession(session.id);
+      setPendingCloseSession(null);
+      setLayout((prev) => closePane(prev, session.id));
+    } catch (err) {
+      setErrorBanner(`No se pudo cerrar la sesión: ${String(err)}. Probá de nuevo; si sigue fallando, cerrá el proceso desde la terminal.`);
+    } finally {
+      setClosingSession(false);
+    }
+  }, [pendingCloseSession]);
 
   const handleJumpNextWaiting = useCallback(() => {
     const targetId = nextWaitingSessionId(sessions, activeSessionId);
@@ -997,7 +1034,7 @@ export function App() {
         openNewSessionModal({ dir: "col", targetSessionId: activeSessionId });
       } else if (matchesBinding(e, keybindings["close-pane"]) && activeSessionId) {
         e.preventDefault();
-        setLayout((prev) => closePane(prev, activeSessionId));
+        void handleCloseSession(activeSessionId);
       } else if (matchesBinding(e, keybindings["palette"])) {
         e.preventDefault();
         setPaletteOpen((prev) => !prev);
@@ -1065,6 +1102,7 @@ export function App() {
     activeSession,
     keybindings,
     handleJumpNextWaiting,
+    handleCloseSession,
     handleToggleSidebarCollapsed,
     openQuickTerminal,
     quickVisible,
@@ -2010,9 +2048,9 @@ export function App() {
                     onMoveToNewTab={(sessionId) =>
                       setLayout((prev) => undockPane(prev, sessionId))
                     }
-                    onClosePane={(sessionId) =>
-                      setLayout((prev) => closePane(prev, sessionId))
-                    }
+                    onClosePane={(sessionId) => {
+                      void handleCloseSession(sessionId);
+                    }}
                     onOpenInTerminal={handleOpenInTerminal}
                     onOpenPath={(path, target, line) => {
                       void handleOpenPath(path, target, line);
@@ -2079,6 +2117,17 @@ export function App() {
           void refreshAccountsAndQuotas().catch(() => {});
         }}
       />
+
+      {pendingCloseSession && (
+        <SessionCloseDialog
+          title={sessionDisplayTitle(pendingCloseSession.title)}
+          program={sessionAgentDisplayName(pendingCloseSession, accountsById) ?? sessionProgram(pendingCloseSession)}
+          agent={sessionAgentDisplayName(pendingCloseSession, accountsById)}
+          busy={closingSession}
+          onCancel={() => setPendingCloseSession(null)}
+          onConfirm={() => void confirmCloseSession()}
+        />
+      )}
 
       {quickSession && activeSession?.project_id && (
         <QuickTerminal

@@ -62,7 +62,6 @@ export const es = {
     openFolder: "Abrir carpeta",
     splitRightTooltip: "Split a la derecha (Ctrl+Shift+D)",
     splitDownTooltip: "Split abajo (Ctrl+Shift+E)",
-    closePaneTooltip: "Cerrar panel (Ctrl+Shift+W)",
     splitRight: "Dividir a la derecha",
     splitRightShortcut: "Ctrl+Shift+D",
     splitDown: "Dividir abajo",
