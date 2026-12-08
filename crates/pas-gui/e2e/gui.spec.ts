@@ -11,9 +11,38 @@ import {
   readTextContent,
   typeLineInPane,
   waitForPaneText,
+  answerTrustIfAsked,
 } from "./helpers";
 
+// Botón visible por su texto exacto (diseño Linear 2026-12-08: el hilo ya no tiene clases de la tarjeta "Turno N").
+async function clickButtonByText(b: WebdriverIO.Browser, text: string): Promise<void> {
+  await b.waitUntil(async () => {
+    for (const el of await b.$$("button")) {
+      if (!(await el.isDisplayed())) continue;
+      if (((await b.execute((e: HTMLElement) => (e.textContent ?? "").trim(), el)) as string) === text) { await el.click(); return true; }
+    }
+    return false;
+  }, { timeout: 10_000, timeoutMsg: `no apareció el botón "${text}"` });
+}
+
 describe("pas-gui e2e", () => {
+  it("muestra Programar… en el menú de sesión terminal", async () => {
+    const ctx = new E2EContext();
+    try {
+      const repoPath = ctx.createGitRepo("proyecto-programado");
+      await ctx.startPasd();
+      const browser = await ctx.openApp();
+      await addProjectViaUi(browser, repoPath);
+      await openFakeAgentSessionViaUi(browser);
+      await waitForPaneText(browser, 0, "fake-agent listo");
+      await browser.$(".pas-terminal-pane .pas-chat-head").click({ button: "right" });
+      await browser.$(".pas-chat-head-menu").waitForDisplayed({ timeout: 5_000 });
+      expect(await readTextContent(browser, ".pas-chat-head-menu")).toContain("Programar…");
+    } finally {
+      await ctx.cleanup();
+    }
+  });
+
   it("agrega un proyecto, abre fake-agent, escribe echo hola y lo muestra", async () => {
     const ctx = new E2EContext();
     try {
@@ -22,6 +51,7 @@ describe("pas-gui e2e", () => {
       const browser = await ctx.openApp();
 
       await addProjectViaUi(browser, repoPath);
+      await browser.$('button[data-sidebar-mode="project"]').click();
 
       await browser.waitUntil(
         async () => (await readTextContent(browser, ".pas-sidebar")).includes("proyecto-hola"),
@@ -140,8 +170,8 @@ describe("pas-gui e2e", () => {
 
       await browser.waitUntil(
         async () => {
-          const status = await browser.$(".pas-statusbar").getText();
-          return status.includes("Conectado a pasd") && status.includes("1 sesión");
+          const sidebar = await readTextContent(browser, ".pas-sidebar");
+          return sidebar.includes("Sesiones · 1");
         },
         { timeout: 10_000 },
       );
@@ -150,11 +180,7 @@ describe("pas-gui e2e", () => {
       await ctx.killPasd();
 
       await browser.waitUntil(
-        async () => {
-          const bannerExists = await browser.$(".pas-banner").isExisting();
-          const status = await browser.$(".pas-statusbar").getText();
-          return bannerExists && status.includes("Desconectado");
-        },
+        async () => browser.$(".pas-banner").isExisting(),
         {
           timeout: 10_000,
           timeoutMsg: "No apareció el aviso de desconexión tras matar pasd.",
@@ -170,12 +196,9 @@ describe("pas-gui e2e", () => {
       await browser.waitUntil(
         async () => {
           const bannerExists = await browser.$(".pas-banner").isExisting();
-          const status = await browser.$(".pas-statusbar").getText();
-          return (
-            !bannerExists &&
-            status.includes("Conectado a pasd") &&
-            status.includes("0 sesiones")
-          );
+          const sidebar = await readTextContent(browser, ".pas-sidebar");
+          // Desde 2026-12-08 la sesión vuelve como interrumpida y el contador cuenta todas las filas visibles.
+          return !bannerExists && sidebar.includes("Interrumpidas") && sidebar.includes("Sesiones · 1");
         },
         {
           timeout: 15_000,
@@ -183,6 +206,7 @@ describe("pas-gui e2e", () => {
         },
       );
 
+      await browser.$('button[data-sidebar-mode="project"]').click();
       const sidebarText = await readTextContent(browser, ".pas-sidebar");
       expect(sidebarText).toContain("proyecto-reconecta");
     } finally {
@@ -252,8 +276,8 @@ describe("pas-gui e2e", () => {
       await typeLineInPane(browser, 0, "echo despues-de-reabrir");
       await waitForPaneText(browser, 0, "\ndespues-de-reabrir");
 
-      const status = await browser.$(".pas-statusbar").getText();
-      expect(status).toContain("1 sesión");
+      const sidebar = await readTextContent(browser, ".pas-sidebar");
+      expect(sidebar).toContain("Sesiones · 1");
     } finally {
       await ctx.cleanup();
     }
@@ -272,12 +296,14 @@ describe("pas-gui e2e", () => {
 
       await addProjectViaUi(browser, repoPath);
 
-      // Abrir pantalla Cuentas desde el engranaje.
-      await browser.$('button[aria-label="Cuentas"]').click();
+      // Abrir pantalla Cuentas desde la barra lateral (desde 2026-12-07 el engranaje abre Ajustes).
+      for (const item of await browser.$$(".pas-nav-item")) {
+        if ((await item.getText()).includes("Cuentas")) { await item.click(); break; }
+      }
       await browser.$(".pas-accounts-view").waitForDisplayed({ timeout: 10_000 });
 
       // Agregar cuenta apuntando al tempdir.
-      await browser.$(".pas-accounts-footer button:first-child").click();
+      await browser.$('[data-testid="accounts-add"]').click();
       const nameInput = await browser.$("#acc-name");
       await nameInput.waitForDisplayed({ timeout: 10_000 });
       await nameInput.setValue("Personal");
@@ -294,25 +320,31 @@ describe("pas-gui e2e", () => {
       await dirInput.setValue(accountDir);
 
       await browser.$('.pas-dialog-card button[type="submit"]').click();
+
+      await answerTrustIfAsked(browser);
       await browser.waitUntil(
         async () =>
           browser.execute(() => document.querySelector(".pas-dialog-backdrop") === null),
         { timeout: 10_000, interval: 50 },
       );
 
-      // Verificar cuenta en la pantalla Cuentas y pastilla de cuota en la barra inferior.
+      // Verificar cuenta en la pantalla Cuentas y anillo de cuota (desde 2026-12-07 en la barra de estado, mockup anillos-lugar A).
       await browser.waitUntil(
         async () =>
           (await readTextContent(browser, ".pas-accounts-view")).includes("Personal") &&
-          (await readTextContent(browser, ".pas-statusbar")).includes("Claude · Personal") &&
-          (await readTextContent(browser, ".pas-statusbar")).includes("sin datos"),
-        { timeout: 10_000, timeoutMsg: "La cuenta o su pastilla de cuota no aparecieron." },
+          // 2026-12-08 rumbo Linear §4: logo + porcentaje al pie de la barra lateral.
+          (await browser.$('.pas-sidebar [data-testid="quota-item"]').isDisplayed()) &&
+          (await readTextContent(browser, '.pas-sidebar [data-testid="quota-list"]')).includes("—"),
+        { timeout: 10_000, timeoutMsg: "La cuenta o su anillo de cuota no aparecieron." },
       );
 
-      // Verificar diálogo de confirmación de hooks con la ruta exacta (sin instalar fuera del tempdir).
-      const installButtons = await browser.$$(".pas-acc-card button.is-primary");
-      expect(installButtons.length).toBe(2);
-      await installButtons[0].click();
+      // Verificar aviso único arriba y diálogo de confirmación de hooks desde el menú de tres puntos.
+      await browser.$(".pas-acc-warn").waitForDisplayed({ timeout: 10_000 });
+      expect(await readTextContent(browser, ".pas-acc-warn")).toContain(
+        "no tienen los hooks de pas",
+      );
+      await browser.$$(".pas-acc-card .pas-acc-lk")[0].click();
+      await browser.$(".pas-acc-overflow-menu button:first-child").click();
       await browser.$(".pas-hooks-path").waitForDisplayed({ timeout: 10_000 });
       const hooksPathText = await readTextContent(browser, ".pas-hooks-path");
       expect(hooksPathText).toBe(path.join(accountDir, "settings.json"));
@@ -323,16 +355,16 @@ describe("pas-gui e2e", () => {
         { timeout: 10_000, interval: 50 },
       );
 
-      // Verificar que la fila de agy (Predeterminada) tenga botón Instalar hooks.
-      const agyInstallBtn = await browser.$(
-        '[data-agent-group="agy"] .pas-acc-card button.is-primary',
+      // Verificar que la tarjeta de agy muestre "faltan los hooks".
+      const agyCardText = await readTextContent(
+        browser,
+        '[data-agent-group="agy"] .pas-acc-card',
       );
-      expect(await agyInstallBtn.isExisting()).toBe(true);
-      expect(await agyInstallBtn.getText()).toContain("Instalar hooks");
+      expect(agyCardText).toContain("faltan los hooks");
 
-      // Volver al workspace.
-      await browser.$(".pas-accounts-header button").click();
-      await browser.$(".pas-sidebar").waitForDisplayed({ timeout: 10_000 });
+      // Volver al workspace y cambiar a vista Proyecto para verificar el árbol.
+      await browser.$('[data-testid="sidebar-accounts-nav"]').click();
+      await browser.$('button[data-sidebar-mode="project"]').click();
 
       // Abrir sesión de Claude Code con la cuenta Personal.
       await browser.$(".pas-new-btn").click();
@@ -344,6 +376,8 @@ describe("pas-gui e2e", () => {
       expect(accountComboText).toContain("Personal");
 
       await browser.$('.pas-dialog-card button[type="submit"]').click();
+
+      await answerTrustIfAsked(browser);
       await browser.waitUntil(
         async () =>
           browser.execute(() => document.querySelector(".pas-dialog-backdrop") === null),
@@ -366,22 +400,19 @@ describe("pas-gui e2e", () => {
         stdio: ["pipe", "pipe", "pipe"],
       });
 
-      // Confirmar punto naranja en sidebar y pestaña + texto "Personal · esperando tu respuesta".
+      // Confirmar punto rosa en sidebar + texto "Personal · esperando tu respuesta".
       await browser.waitUntil(
         async () => {
           const sidebarHasWaitDot = await browser
-            .$(`.pas-sidebar .pas-ses[data-session-id="${sessionId}"] .pas-dot.is-wait`)
+            .$(`.pas-sidebar .pas-ses[data-session-id="${sessionId}"] [data-testid='state-icon'][data-state='waiting']`)
             .isExisting();
-          const tabHasWaitDot = await browser
-            .$(".pas-tabs .pas-tab.is-active .pas-dot.is-wait")
-            .isExisting();
-          const metaText = await readTextContent(
-            browser,
-            `.pas-sidebar .pas-ses[data-session-id="${sessionId}"] .pas-ses-meta`,
-          );
+          // 2026-12-08 rumbo Linear §2: la fila no tiene subtítulo; cuenta y actividad quedan en el title del nombre.
+          const metaText = String(await browser.execute(
+            (id: string) => document.querySelector(`.pas-sidebar .pas-ses[data-session-id="${id}"] .pas-srow-title`)?.getAttribute("title") ?? "",
+            sessionId,
+          ));
           return (
             sidebarHasWaitDot &&
-            tabHasWaitDot &&
             metaText.includes("Personal · esperando tu respuesta")
           );
         },
@@ -389,7 +420,7 @@ describe("pas-gui e2e", () => {
           timeout: 10_000,
           interval: 100,
           timeoutMsg:
-            "No apareció el punto naranja ni el texto 'Personal · esperando tu respuesta'.",
+            "No apareció el ícono de esperando ni 'Personal · esperando tu respuesta' en el title de la fila.",
         },
       );
 
@@ -407,7 +438,7 @@ describe("pas-gui e2e", () => {
       await browser.waitUntil(
         async () =>
           browser
-            .$(`.pas-sidebar .pas-ses[data-session-id="${sessionId}"] .pas-dot.is-ok`)
+            .$(`.pas-sidebar .pas-ses[data-session-id="${sessionId}"] [data-testid='state-icon'][data-state='running']`)
             .isExisting(),
         { timeout: 10_000, interval: 100 },
       );
@@ -421,6 +452,14 @@ describe("pas-gui e2e", () => {
     try {
       const repoPath = ctx.createGitRepo("proyecto-chat");
       ctx.createFakeAcpAdapterAlias("claude-agent-acp", [
+        {
+          type: "plan",
+          entries: [
+            { content: "Leer exportador", status: "completed" },
+            { content: "Agregar CSV", status: "in_progress" },
+            { content: "Probar vista", status: "pending" },
+          ],
+        },
         { type: "text", chunks: ["Busco ", "el archivo."] },
         { type: "tool", title: "Leyó src/export.ts", status: "completed" },
         {
@@ -468,6 +507,7 @@ describe("pas-gui e2e", () => {
       const submitBtn = await browser1.$('.pas-dialog-card button[type="submit"]');
       expect((await submitBtn.getText()).trim()).toBe("Abrir chat");
       await submitBtn.click();
+      await answerTrustIfAsked(browser1);
 
       await browser1.waitUntil(
         async () =>
@@ -475,20 +515,12 @@ describe("pas-gui e2e", () => {
         { timeout: 10_000, interval: 50 },
       );
 
-      // Confirmar que se abrió un ChatPane y que el botón Abrir en terminal aparece para Claude.
+      // Confirmar que se abrió un ChatPane y enviar mensaje con Enter desde el composer.
       await browser1.$(".pas-chat-pane").waitForDisplayed({ timeout: 10_000 });
-      await browser1.waitUntil(
-        async () =>
-          (await readTextContent(browser1, ".pas-chat-pane .pas-pane-header")).includes(
-            "Abrir en terminal",
-          ),
-        { timeout: 10_000, timeoutMsg: "No apareció 'Abrir en terminal' en el chat de Claude." },
-      );
-
-      // Enviar mensaje con Enter desde el composer.
       const composer = await browser1.$(".pas-chat-ta");
       await composer.click();
       await composer.setValue("Agregá exportación CSV");
+      await browser1.$(".pas-chat-send").waitForEnabled({ timeout: 10_000 });
       await browser1.keys(["\uE007"]);
 
       // Esperar respuesta en streaming, herramienta y tarjeta de permiso (con estado waiting).
@@ -496,11 +528,11 @@ describe("pas-gui e2e", () => {
         async () => {
           const feedText = await readTextContent(browser1, ".pas-chat-feed");
           const permExists = await browser1.$(".pas-chat-perm").isExisting();
-          const waitDot = await browser1.$(".pas-tab.is-active .pas-dot.is-wait").isExisting();
+          const waitDot = await browser1.$(".pas-sidebar [data-testid='state-icon'][data-state='waiting']").isExisting();
           return (
             feedText.includes("Agregá exportación CSV") &&
             feedText.includes("Busco el archivo.") &&
-            feedText.includes("Leyó src/export.ts") &&
+            /Leyó (1 archivo|src\/export\.ts)/.test(feedText) &&
             permExists &&
             waitDot
           );
@@ -513,45 +545,44 @@ describe("pas-gui e2e", () => {
       );
 
       // Aprobar permiso con el botón Permitir.
-      await browser1.$(".pas-chat-perm-actions button.is-primary").click();
+      await clickButtonByText(browser1, "Permitir una vez");
 
-      // Esperar permiso resuelto, diff y visual en iframe aislado.
+      // Esperar permiso resuelto, resumen de archivos en la tarjeta de tarea y visual en iframe aislado.
       await browser1.waitUntil(
         async () => {
           const permResolved =
             (await browser1.$(".pas-chat-perm").getAttribute("data-resolution")) === "allow";
           const feedText = await readTextContent(browser1, ".pas-chat-feed");
-          const diffExists = await browser1.$(".pas-chat-diff").isExisting();
+          const filesText = feedText;
           const frameExists = await browser1.$(".pas-chat-vis-frame").isExisting();
           return (
             permResolved &&
             feedText.includes("Permiso aprobado, aplico el cambio.") &&
-            diffExists &&
+            feedText.includes("To-dos") &&
+            feedText.includes("1 de 3") &&
+            filesText.includes("1 archivo") &&
+            filesText.includes("+2") &&
+            filesText.includes("−1") &&
             frameExists
           );
         },
         {
           timeout: 15_000,
           interval: 100,
-          timeoutMsg: "No aparecieron el permiso resuelto, el diff y el visual tras aprobar.",
+          timeoutMsg: "No aparecieron el permiso resuelto, la tarjeta de tarea o el visual tras aprobar.",
         },
       );
+
+      // Desplegar el diff desde "Ver cambios" (fin del turno).
+      await clickButtonByText(browser1, "Ver cambios");
+      await browser1.$(".pas-chat-diff").waitForDisplayed({ timeout: 5_000 });
+      expect(await readTextContent(browser1, ".pas-chat-diff")).toContain("src/export.ts");
 
       const sandboxAttr = await browser1.$(".pas-chat-vis-frame").getAttribute("sandbox");
       expect(sandboxAttr).toBe("allow-scripts");
       const visHeadText = await readTextContent(browser1, ".pas-chat-vis-head");
       expect(visHeadText).toContain("mockup-exportar.html");
       expect(visHeadText).toContain("Abrir en el navegador");
-
-      // Verificar títulos de herramientas (nunca el id crudo "tc-2") y orden exacto en el feed.
-      const feedSnapshot = await browser1.execute(() => {
-        const feed = document.querySelector(".pas-chat-feed");
-        const children = feed ? Array.from(feed.children) : [];
-        return children.map((el) => ({
-          cls: el.className,
-          text: (el.textContent ?? "").trim(),
-        }));
-      });
 
       const toolTitles = await browser1.execute(() =>
         Array.from(document.querySelectorAll(".pas-chat-tool-title")).map((el) =>
@@ -560,34 +591,15 @@ describe("pas-gui e2e", () => {
       );
       expect(toolTitles).not.toContain("tc-2");
       expect(toolTitles).toContain("Claude quiere ejecutar un comando");
+      // Diseño Linear: la edición es una fila de archivo (ruta + +/−), sin el verbo "Editó".
+      expect(await readTextContent(browser1, ".pas-chat-feed")).toContain("src/export.ts");
 
-      const idxPerm = feedSnapshot.findIndex(
-        (c) => c.cls.includes("pas-chat-perm") && c.text.includes("Permitido"),
+      // Verificar menú contextual en la cabecera con "Abrir en terminal".
+      await browser1.$(".pas-chat-pane .pas-chat-head").click({ button: "right" });
+      await browser1.$(".pas-chat-head-menu").waitForDisplayed({ timeout: 5_000 });
+      expect(await readTextContent(browser1, ".pas-chat-head-menu")).toContain(
+        "Abrir en terminal",
       );
-      const idxAfterAllow = feedSnapshot.findIndex(
-        (c) =>
-          c.cls.includes("pas-chat-ai") &&
-          c.text.includes("Permiso aprobado, aplico el cambio."),
-      );
-      const idxEditTool = feedSnapshot.findIndex(
-        (c) => c.cls.includes("pas-chat-tool") && c.text.includes("Editó src/export.ts"),
-      );
-      const idxDiff = feedSnapshot.findIndex(
-        (c) => c.cls.includes("pas-chat-diff") && c.text.includes("src/export.ts"),
-      );
-      const idxVisText = feedSnapshot.findIndex(
-        (c) => c.cls.includes("pas-chat-ai") && c.text.includes("Te dejo el visual:"),
-      );
-      const idxVisual = feedSnapshot.findIndex(
-        (c) => c.cls.includes("pas-chat-vis") && c.text.includes("mockup-exportar.html"),
-      );
-
-      expect(idxPerm).toBeGreaterThanOrEqual(0);
-      expect(idxAfterAllow).toBeGreaterThan(idxPerm);
-      expect(idxEditTool).toBeGreaterThan(idxAfterAllow);
-      expect(idxDiff).toBeGreaterThan(idxEditTool);
-      expect(idxVisText).toBeGreaterThan(idxDiff);
-      expect(idxVisual).toBeGreaterThan(idxVisText);
 
       // Esperar que el layout se guarde en gui-layout.json.
       await browser1.waitUntil(
@@ -605,15 +617,17 @@ describe("pas-gui e2e", () => {
           const feedText = await readTextContent(browser2, ".pas-chat-feed");
           const permResolved =
             (await browser2.$(".pas-chat-perm").getAttribute("data-resolution")) === "allow";
-          const diffCount = (await browser2.$$(".pas-chat-diff")).length;
+          const taskFilesCount = (await browser2.execute(() => Array.from(document.querySelectorAll(".pas-chat-feed button")).filter((e) => (e.textContent ?? "").trim() === "Ver cambios").length)) as number;
           const visCount = (await browser2.$$(".pas-chat-vis-frame")).length;
           const userCount = (await browser2.$$(".pas-chat-me")).length;
           return (
             feedText.includes("Agregá exportación CSV") &&
+            feedText.includes("To-dos") &&
+            feedText.includes("1 de 3") &&
             feedText.includes("Busco el archivo.") &&
             feedText.includes("Permiso aprobado, aplico el cambio.") &&
             permResolved &&
-            diffCount === 1 &&
+            taskFilesCount === 1 &&
             visCount === 1 &&
             userCount === 1
           );
@@ -694,6 +708,8 @@ describe("pas-gui e2e", () => {
       await branchInput.setValue("pas/e2e-merge");
 
       await browser.$('.pas-dialog-card button[type="submit"]').click();
+
+      await answerTrustIfAsked(browser);
       await browser.waitUntil(
         async () =>
           browser.execute(() => document.querySelector(".pas-dialog-backdrop") === null),
@@ -704,13 +720,14 @@ describe("pas-gui e2e", () => {
 
       await browser.waitUntil(
         async () => {
-          const sideBr = await readTextContent(browser, ".pas-sidebar .pas-br");
-          const paneBr = await readTextContent(browser, ".pas-pane-header .pas-br");
-          return sideBr.includes("pas/e2e-merge") && paneBr.includes("pas/e2e-merge");
+          // Desde la cabecera mínima (2026-12-07) la rama va en la franja al pie del panel;
+          // 2026-12-08 rumbo Linear §2: la fila de la barra lateral ya no tiene subtítulo con la rama.
+          const paneBr = await readTextContent(browser, '.pas-pane [data-testid="pane-footer"]');
+          return paneBr.includes("pas/e2e-merge");
         },
         {
           timeout: 10_000,
-          timeoutMsg: "La rama del worktree no apareció en la sidebar y en el encabezado del panel.",
+          timeoutMsg: "La rama del worktree no apareció en la franja del panel.",
         },
       );
 
@@ -819,6 +836,8 @@ describe("pas-gui e2e", () => {
       await branchInput.setValue("pas/e2e-loss");
 
       await browser.$('.pas-dialog-card button[type="submit"]').click();
+
+      await answerTrustIfAsked(browser);
       await browser.waitUntil(
         async () =>
           browser.execute(() => document.querySelector(".pas-dialog-backdrop") === null),
@@ -917,6 +936,7 @@ describe("pas-gui e2e", () => {
       const browser = await ctx.openApp();
 
       // 1. Agregar proyecto sugerido sin escribir ruta.
+      await browser.$('button[data-sidebar-mode="project"]').click();
       await browser.$(".pas-add-project").click();
       const suggestedRow = await browser.$(`[data-discovered-path="${suggestedRepo}"]`);
       await suggestedRow.waitForDisplayed({ timeout: 10_000 });
@@ -931,6 +951,7 @@ describe("pas-gui e2e", () => {
         { timeout: 10_000, interval: 50 },
       );
 
+      await browser.$('button[data-sidebar-mode="project"]').click();
       await browser.waitUntil(
         async () => (await readTextContent(browser, ".pas-sidebar")).includes("pockt-demo"),
         { timeout: 10_000, timeoutMsg: "El proyecto sugerido no apareció en la sidebar." },
@@ -967,6 +988,7 @@ describe("pas-gui e2e", () => {
       await browser.$(".pas-new-btn").click();
       await browser.$(".pas-dialog-card").waitForDisplayed({ timeout: 10_000 });
       await browser.$('.pas-dialog-card button[type="submit"]').click();
+      await answerTrustIfAsked(browser);
       await browser.waitUntil(
         async () =>
           browser.execute(() => document.querySelector(".pas-dialog-backdrop") === null),
@@ -987,14 +1009,12 @@ describe("pas-gui e2e", () => {
       const coords = await browser.execute(() => {
         const pane = document.querySelector(".pas-pane");
         const screen = pane?.querySelector(".xterm-screen") as HTMLElement | null;
-        const dimsText = pane?.querySelector(".pas-pane-dims")?.textContent ?? "";
         const host = pane?.querySelector(".pas-terminal-host") as
           | (HTMLDivElement & { __pasReadBuffer?: () => string })
           | null;
         if (!screen || !host?.__pasReadBuffer) return null;
-        const [colsStr, rowsStr] = dimsText.split("×");
-        const cols = Number.parseInt(colsStr, 10);
-        const rows = Number.parseInt(rowsStr, 10);
+        const cols = Number.parseInt(pane?.getAttribute("data-cols") ?? "", 10);
+        const rows = Number.parseInt(pane?.getAttribute("data-rows") ?? "", 10);
         if (!cols || !rows) return null;
         const lines = host.__pasReadBuffer().split("\n");
         let targetRow = -1;
@@ -1094,6 +1114,7 @@ describe("pas-gui e2e", () => {
       const titleInput = await browser.$("#ns-title");
       await titleInput.setValue("segunda-sesion");
       await browser.$('.pas-dialog-card button[type="submit"]').click();
+      await answerTrustIfAsked(browser);
       await browser.waitUntil(
         async () =>
           browser.execute(() => document.querySelector(".pas-dialog-backdrop") === null),
@@ -1155,6 +1176,632 @@ describe("pas-gui e2e", () => {
           timeoutMsg: "Ctrl+K no enfocó la primera sesión al presionar Enter.",
         },
       );
+    } finally {
+      await ctx.cleanup();
+    }
+  });
+
+  it("muestra grupos por estado en la barra lateral y recuerda el modo Proyecto al reiniciar", async () => {
+    const ctx = new E2EContext();
+    try {
+      const repoPath = ctx.createGitRepo("proyecto-estados");
+      await ctx.startPasd();
+      const browser1 = await ctx.openApp();
+
+      await addProjectViaUi(browser1, repoPath);
+
+      // Abrir dos sesiones falsas.
+      await openFakeAgentSessionViaUi(browser1);
+      await waitForPaneText(browser1, 0, "fake-agent listo");
+      const firstId = await browser1.$(".pas-pane").getAttribute("data-session-id");
+      expect(firstId).toBeTruthy();
+
+      await openFakeAgentSessionViaUi(browser1);
+      await waitForPaneText(browser1, 1, "fake-agent listo");
+      const panes = await browser1.$$(".pas-pane");
+      const secondId = await panes[1].getAttribute("data-session-id");
+      expect(secondId).toBeTruthy();
+
+      // Poner una en waiting y otra en running mediante hooks.
+      execFileSync(PAS_CLI_BIN, ["hook", "claude", "PermissionRequest"], {
+        env: { ...process.env, PAS_SESSION_ID: firstId!, PAS_SOCKET: ctx.socketPath },
+        input: "{}",
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      execFileSync(PAS_CLI_BIN, ["hook", "claude", "UserPromptSubmit"], {
+        env: { ...process.env, PAS_SESSION_ID: secondId!, PAS_SOCKET: ctx.socketPath },
+        input: "{}",
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+
+      await browser1.waitUntil(
+        async () => {
+          const text = await readTextContent(browser1, ".pas-sidebar");
+          return /Te necesita\s*1/.test(text) && /Trabajando\s*1/.test(text);
+        },
+        {
+          timeout: 10_000,
+          timeoutMsg: "El modo Estado no mostró 'Te necesita 1' y 'Trabajando 1'.",
+        },
+      );
+
+      // Cambiar a modo Proyecto y esperar que se persista en gui-layout.json antes de reiniciar.
+      await browser1.$('button[data-sidebar-mode="project"]').click();
+      await browser1.waitUntil(
+        async () => {
+          if (!fs.existsSync(ctx.layoutFile)) return false;
+          return fs.readFileSync(ctx.layoutFile, "utf8").includes('"sidebarMode":"project"');
+        },
+        { timeout: 10_000, interval: 50 },
+      );
+
+      await ctx.closeApp();
+      const browser2 = await ctx.openApp();
+      await browser2.$(".pas-sidebar").waitForDisplayed({ timeout: 10_000 });
+      const projectPressed = await browser2
+        .$('button[data-sidebar-mode="project"]')
+        .getAttribute("aria-pressed");
+      expect(projectPressed).toBe("true");
+    } finally {
+      await ctx.cleanup();
+    }
+  });
+
+  it("vista Todos muestra tarjetas por estado, aprueba permiso desde tarjeta y Ctrl+K tecla 2 enfoca segunda pestaña", async () => {
+    const ctx = new E2EContext();
+    try {
+      const repoPath = ctx.createGitRepo("proyecto-todos");
+      ctx.createFakeAcpAdapterAlias("claude-agent-acp", [
+        {
+          type: "permission",
+          title: "Claude quiere correr un comando",
+          detail: "npm test",
+          after_allow: "Todo ok.",
+        },
+      ]);
+      await ctx.startPasd();
+      const browser = await ctx.openApp();
+      await addProjectViaUi(browser, repoPath);
+
+      // Pestaña 1: chat con fake-acp-agent pidiendo permiso.
+      await browser.$(".pas-new-btn").click();
+      await browser.$(".pas-dialog-card").waitForDisplayed({ timeout: 10_000 });
+      for (const r of await browser.$$('.pas-dialog-card [aria-label="Modo"] button[role="radio"]')) {
+        if ((await r.getText()).trim() === "Chat") {
+          await r.click();
+          break;
+        }
+      }
+      await browser.$('.pas-dialog-card button[type="submit"]').click();
+      await answerTrustIfAsked(browser);
+      await browser.$(".pas-chat-pane").waitForDisplayed({ timeout: 10_000 });
+      const ta = await browser.$(".pas-chat-ta");
+      await ta.click();
+      await ta.setValue("Corré los tests");
+      await browser.$(".pas-chat-send").waitForEnabled({ timeout: 10_000 });
+      await browser.keys(["\uE007"]);
+      await browser.waitUntil(async () => browser.$(".pas-chat-perm").isExisting(), {
+        timeout: 15_000,
+      });
+
+      // Pestaña 2: terminal corriendo fake-agent.
+      await openFakeAgentSessionViaUi(browser);
+      await waitForPaneText(browser, 0, "fake-agent listo");
+      const panes = await browser.$$(".pas-pane");
+      const secondId = await panes[1].getAttribute("data-session-id");
+      expect(secondId).toBeTruthy();
+
+      // Abrir vista Todos (Ctrl+Shift+A).
+      await browser.execute(() => {
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "A",
+            ctrlKey: true,
+            shiftKey: true,
+            bubbles: true,
+          }),
+        );
+      });
+      await browser.$(".pas-ov").waitForDisplayed({ timeout: 10_000 });
+
+      // Media pantalla (800 px): ningún botón ni encabezado de columna se parte en dos líneas.
+      await browser.setWindowSize(800, 900);
+      await browser.waitUntil(
+        async () =>
+          browser.execute(() => {
+            const els = document.querySelectorAll<HTMLElement>(
+              ".pas-ov-seg button, .pas-ov-win-btn, .pas-ov-colh, .pas-ov-markall, .pas-ov-btn",
+            );
+            const bad = [...els].filter((el) => {
+              const lh = parseFloat(getComputedStyle(el).lineHeight) || 18;
+              const pad =
+                parseFloat(getComputedStyle(el).paddingTop) +
+                parseFloat(getComputedStyle(el).paddingBottom);
+              return el.getBoundingClientRect().height - pad >= lh * 1.6;
+            });
+            (window as unknown as { __pasBad?: string }).__pasBad = bad
+              .map((el) => `${el.className}: ${el.textContent}`)
+              .join(" | ");
+            return bad.length === 0;
+          }),
+        { timeout: 5_000 },
+      ).catch(async () => {
+        const bad = await browser.execute(
+          () => (window as unknown as { __pasBad?: string }).__pasBad ?? "",
+        );
+        throw new Error(`a 800 px se parten en dos líneas: ${bad}`);
+      });
+      await browser.setWindowSize(1200, 900);
+
+      // La tarjeta de permiso aparece en Te necesita.
+      await browser.waitUntil(
+        async () =>
+          browser.$('[data-overview-col="needs"] .pas-ov-card.is-need').isExisting(),
+        { timeout: 10_000 },
+      );
+
+      // Aprobar "Permitir una vez" desde la tarjeta la saca de Te necesita.
+      await browser
+        .$('[data-overview-col="needs"] .pas-ov-card .pas-ov-btn.is-primary')
+        .click();
+      await browser.waitUntil(
+        async () =>
+          !(await browser
+            .$('[data-overview-col="needs"] .pas-ov-card.is-need')
+            .isExisting()),
+        { timeout: 10_000 },
+      );
+
+      // Ctrl+K y tecla 2 enfoca la segunda pestaña.
+      await browser.execute(() => {
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }),
+        );
+      });
+      await browser.$(".pas-pal").waitForDisplayed({ timeout: 5_000 });
+      await browser.keys(["2"]);
+      await browser.waitUntil(
+        async () =>
+          browser.execute((expectedId: string) => {
+            const palExists = document.querySelector(".pas-pal") !== null;
+            const ovExists = document.querySelector(".pas-ov") !== null;
+            const activeTab = document.querySelector(".pas-tab.is-active");
+            const activePane = document.querySelector(
+              `.pas-pane[data-session-id="${expectedId}"]`,
+            ) as HTMLElement | null;
+            return !palExists && !ovExists && Boolean(activeTab) && Boolean(activePane?.offsetParent);
+          }, secondId!),
+        { timeout: 10_000 },
+      );
+    } finally {
+      await ctx.cleanup();
+    }
+  });
+
+  it("envía mensaje en cola si el usuario aprieta Enter inmediatamente al abrir el chat (sin waitForEnabled)", async () => {
+    const ctx = new E2EContext();
+    try {
+      const repoPath = ctx.createGitRepo("proyecto-cola");
+      ctx.createFakeAcpAdapterAlias("claude-agent-acp", [
+        {
+          type: "permission",
+          title: "Claude quiere correr un comando",
+          detail: "echo hola",
+          after_allow: "Listo.",
+        },
+      ]);
+      await ctx.startPasd();
+      const browser = await ctx.openApp();
+      await addProjectViaUi(browser, repoPath);
+
+      await browser.$(".pas-new-btn").click();
+      await browser.$(".pas-dialog-card").waitForDisplayed({ timeout: 10_000 });
+      for (const r of await browser.$$('.pas-dialog-card [aria-label="Modo"] button[role="radio"]')) {
+        if ((await r.getText()).trim() === "Chat") {
+          await r.click();
+          break;
+        }
+      }
+      await browser.$('.pas-dialog-card button[type="submit"]').click();
+      await answerTrustIfAsked(browser);
+      await browser.$(".pas-chat-pane").waitForDisplayed({ timeout: 10_000 });
+
+      const ta = await browser.$(".pas-chat-ta");
+      await ta.click();
+      await ta.setValue("Mensaje inmediato");
+      await browser.keys(["\uE007"]);
+
+      await browser.waitUntil(
+        async () => {
+          const feed = await readTextContent(browser, ".pas-chat-feed");
+          const perm = await browser.$(".pas-chat-perm").isExisting();
+          return feed.includes("Mensaje inmediato") && perm;
+        },
+        { timeout: 15_000, interval: 100 },
+      );
+    } finally {
+      await ctx.cleanup();
+    }
+  });
+
+  it("ventanas aparte A y B: aprueba permiso desde A, no duplica al reabrir y click en B enfoca en principal", async () => {
+    const ctx = new E2EContext();
+    try {
+      const repoPath = ctx.createGitRepo("proyecto-ventanas");
+      ctx.createFakeAcpAdapterAlias("claude-agent-acp", [
+        {
+          type: "permission",
+          title: "Claude quiere correr un comando",
+          detail: "npm test",
+          after_allow: "Todo ok.",
+        },
+      ]);
+      await ctx.startPasd();
+      const browser = await ctx.openApp();
+      await addProjectViaUi(browser, repoPath);
+
+      // 1) Chat pidiendo permiso.
+      await browser.$(".pas-new-btn").click();
+      await browser.$(".pas-dialog-card").waitForDisplayed({ timeout: 10_000 });
+      for (const r of await browser.$$('.pas-dialog-card [aria-label="Modo"] button[role="radio"]')) {
+        if ((await r.getText()).trim() === "Chat") {
+          await r.click();
+          break;
+        }
+      }
+      await browser.$('.pas-dialog-card button[type="submit"]').click();
+      await answerTrustIfAsked(browser);
+      await browser.$(".pas-chat-pane").waitForDisplayed({ timeout: 10_000 });
+      const ta = await browser.$(".pas-chat-ta");
+      await ta.click();
+      await ta.setValue("Corré los tests");
+      await browser.keys(["\uE007"]);
+      await browser.waitUntil(async () => browser.$(".pas-chat-perm").isExisting(), {
+        timeout: 15_000,
+      });
+
+      // 2) Terminal fake-agent en segunda pestaña.
+      await openFakeAgentSessionViaUi(browser);
+      await waitForPaneText(browser, 0, "fake-agent listo");
+      const panes = await browser.$$(".pas-pane");
+      const termSessionId = await panes[1].getAttribute("data-session-id");
+      expect(termSessionId).toBeTruthy();
+
+      // Abrir vista Todos en principal.
+      await browser.execute(() => {
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "A", ctrlKey: true, shiftKey: true, bubbles: true }),
+        );
+      });
+      await browser.$(".pas-ov").waitForDisplayed({ timeout: 10_000 });
+
+      const initialHandles = await browser.getWindowHandles();
+      expect(initialHandles).toHaveLength(1);
+      const mainHandle = initialHandles[0];
+
+      // Abrir ventana aparte A (todos).
+      await browser.$('[data-testid="overview-open-todos-win"]').click();
+      let handlesAfterA: string[] = [];
+      await browser.waitUntil(
+        async () => {
+          handlesAfterA = await browser.getWindowHandles();
+          return handlesAfterA.length === 2;
+        },
+        { timeout: 10_000 },
+      );
+      const todosHandle = handlesAfterA.find((h) => h !== mainHandle)!;
+      expect(todosHandle).toBeTruthy();
+
+      // Abrir A otra vez desde principal no duplica la ventana.
+      await browser.switchToWindow(mainHandle);
+      await browser.$('[data-testid="overview-open-todos-win"]').click();
+      await browser.pause(300);
+      expect(await browser.getWindowHandles()).toHaveLength(2);
+
+      // Aprobar el permiso desde A y ver que sale de "Te necesita" en principal.
+      await browser.switchToWindow(todosHandle);
+      await browser.$(".pas-ov-card .pas-ov-btn.is-primary").waitForDisplayed({ timeout: 10_000 });
+      await browser.$(".pas-ov-card .pas-ov-btn.is-primary").click();
+
+      await browser.switchToWindow(mainHandle);
+      await browser.waitUntil(
+        async () => {
+          const needs = await readTextContent(browser, '[data-overview-col="needs"]');
+          return !needs.includes("Permitir una vez");
+        },
+        { timeout: 10_000 },
+      );
+
+      // Abrir Mini ventana B desde el menú de "Ventana aparte".
+      await browser.$('[data-testid="overview-win-menu-btn"]').click();
+      await browser.$('[data-testid="overview-open-mini-win"]').click();
+      let handlesAfterB: string[] = [];
+      await browser.waitUntil(
+        async () => {
+          handlesAfterB = await browser.getWindowHandles();
+          return handlesAfterB.length === 3;
+        },
+        { timeout: 10_000 },
+      );
+      const miniHandle = handlesAfterB.find((h) => h !== mainHandle && h !== todosHandle)!;
+      expect(miniHandle).toBeTruthy();
+
+      // Click en la fila de la terminal en B enfoca esa sesión en principal.
+      await browser.switchToWindow(miniHandle);
+      await browser.waitUntil(
+        async () =>
+          browser.execute((expectedId: string) => {
+            const row = document.querySelector(
+              `.pas-mini-row[data-session-id="${expectedId}"]`,
+            ) as HTMLElement | null;
+            if (!row || !row.offsetParent) return false;
+            row.click();
+            return true;
+          }, termSessionId!),
+        { timeout: 10_000 },
+      );
+
+      await browser.switchToWindow(mainHandle);
+      await browser.waitUntil(
+        async () =>
+          browser.execute((expectedId: string) => {
+            const ovExists = document.querySelector(".pas-ov") !== null;
+            const activePane = document.querySelector(
+              `.pas-pane[data-session-id="${expectedId}"]`,
+            ) as HTMLElement | null;
+            return !ovExists && Boolean(activePane?.offsetParent);
+          }, termSessionId!),
+        { timeout: 10_000 },
+      );
+    } finally {
+      await ctx.cleanup();
+    }
+  });
+
+  it("checkpoints: deshacer turno, rehacer y alerta rosa por edición manual", async () => {
+    const ctx = new E2EContext();
+    try {
+      const repoPath = ctx.createGitRepo("proyecto-checkpoints");
+      const appFile = path.join(repoPath, "src", "app.ts");
+      fs.mkdirSync(path.dirname(appFile), { recursive: true });
+      fs.writeFileSync(appFile, "export const v = 1;\n", "utf8");
+      execFileSync("git", ["add", "."], { cwd: repoPath, stdio: "ignore" });
+      execFileSync("git", ["commit", "-m", "base"], { cwd: repoPath, stdio: "ignore" });
+
+      ctx.createFakeAcpAdapterAlias("claude-agent-acp", [
+        { type: "tool", title: "Editó src/app.ts", status: "completed" },
+        {
+          type: "diff",
+          path: "src/app.ts",
+          old_text: "export const v = 1;\n",
+          new_text: "export const v = 2;\n",
+          write_disk: true,
+        },
+        { type: "text", text: "Listo." },
+      ]);
+
+      await ctx.startPasd();
+      const browser = await ctx.openApp();
+
+      await addProjectViaUi(browser, repoPath);
+
+      await browser.$(".pas-new-btn").click();
+      await browser.$(".pas-dialog-card").waitForDisplayed({ timeout: 10_000 });
+      const modeRadios = await browser.$$(
+        '.pas-dialog-card [aria-label="Modo"] button[role="radio"]',
+      );
+      for (const radio of modeRadios) {
+        if ((await radio.getText()).trim() === "Chat") {
+          await radio.click();
+          break;
+        }
+      }
+      await browser.$('.pas-dialog-card button[type="submit"]').click();
+      await answerTrustIfAsked(browser);
+      await browser.waitUntil(
+        async () =>
+          browser.execute(() => document.querySelector(".pas-dialog-backdrop") === null),
+        { timeout: 10_000, interval: 50 },
+      );
+
+      await browser.$(".pas-chat-pane").waitForDisplayed({ timeout: 10_000 });
+      const composer = await browser.$(".pas-chat-ta");
+      await composer.click();
+      await composer.setValue("Cambiá v a 2");
+      await browser.$(".pas-chat-send").waitForEnabled({ timeout: 10_000 });
+      await browser.keys(["\uE007"]);
+
+      await browser.waitUntil(
+        async () => (await readTextContent(browser, ".pas-chat-feed")).includes("Listo."),
+        { timeout: 10_000 },
+      );
+      await browser.waitUntil(async () => (await readTextContent(browser, ".pas-chat-feed")).includes("Deshacer turno"), { timeout: 10_000, timeoutMsg: "falta 'Deshacer turno' al final del turno" });
+      expect(fs.readFileSync(appFile, "utf8")).toBe("export const v = 2;\n");
+
+      // Deshacer turno
+      await clickButtonByText(browser, "Deshacer turno");
+      await browser.$(".pas-undo-dlg").waitForDisplayed({ timeout: 10_000 });
+      await browser.$('[data-testid="undo-confirm-btn"]').click();
+      await browser.waitUntil(
+        async () =>
+          browser.execute(() => document.querySelector(".pas-undo-dlg") === null),
+        { timeout: 10_000, interval: 50 },
+      );
+      expect(fs.readFileSync(appFile, "utf8")).toBe("export const v = 1;\n");
+      await browser.$(".pas-redo-bar").waitForDisplayed({ timeout: 10_000 });
+
+      // Rehacer
+      await browser.$(".pas-redo-bar button").click();
+      await browser.$(".pas-undo-dlg").waitForDisplayed({ timeout: 10_000 });
+      await browser.$('[data-testid="undo-confirm-btn"]').click();
+      await browser.waitUntil(
+        async () =>
+          browser.execute(() => document.querySelector(".pas-undo-dlg") === null),
+        { timeout: 10_000, interval: 50 },
+      );
+      expect(fs.readFileSync(appFile, "utf8")).toBe("export const v = 2;\n");
+
+      // Edición manual posterior -> alerta rosa visible
+      fs.writeFileSync(appFile, "export const v = 99;\n", "utf8");
+      await clickButtonByText(browser, "Deshacer turno");
+      await browser.$(".pas-undo-dlg").waitForDisplayed({ timeout: 10_000 });
+      await browser.$('[data-testid="undo-manual-alert"]').waitForDisplayed({ timeout: 10_000 });
+    } finally {
+      await ctx.cleanup();
+    }
+  });
+
+  it("notas en diff: crea dos notas, doble click en Enviar no duplica, editar reenvía solo esa y A otra sesión escribe en terminal", async () => {
+    const ctx = new E2EContext();
+    try {
+      const repoPath = ctx.createGitRepo("proyecto-notas");
+      const appFile = path.join(repoPath, "src", "app.ts");
+      fs.mkdirSync(path.dirname(appFile), { recursive: true });
+      fs.writeFileSync(appFile, "export const a = 1;\nexport const b = 2;\n", "utf8");
+      execFileSync("git", ["add", "."], { cwd: repoPath, stdio: "ignore" });
+      execFileSync("git", ["commit", "-m", "base"], { cwd: repoPath, stdio: "ignore" });
+
+      ctx.createFakeAcpAdapterAlias("claude-agent-acp", [
+        { type: "tool", title: "Editó src/app.ts", status: "completed" },
+        {
+          type: "diff",
+          path: "src/app.ts",
+          old_text: "export const a = 1;\nexport const b = 2;\n",
+          new_text: "export const a = 10;\nexport const b = 20;\n",
+          write_disk: true,
+        },
+        { type: "text", text: "Listo." },
+      ]);
+
+      await ctx.startPasd();
+      const browser = await ctx.openApp();
+      await addProjectViaUi(browser, repoPath);
+
+      // Abrir terminal fake-agent primero (idle) para probar "A otra sesión…"
+      await openFakeAgentSessionViaUi(browser);
+      await waitForPaneText(browser, 0, "fake-agent listo");
+
+      // Abrir sesión Chat
+      await browser.$(".pas-new-btn").click();
+      await browser.$(".pas-dialog-card").waitForDisplayed({ timeout: 10_000 });
+      for (const r of await browser.$$('.pas-dialog-card [aria-label="Modo"] button[role="radio"]')) {
+        if ((await r.getText()).trim() === "Chat") {
+          await r.click();
+          break;
+        }
+      }
+      await browser.$('.pas-dialog-card button[type="submit"]').click();
+      await answerTrustIfAsked(browser);
+      await browser.waitUntil(
+        async () =>
+          browser.execute(() => document.querySelector(".pas-dialog-backdrop") === null),
+        { timeout: 10_000, interval: 50 },
+      );
+
+      await browser.$(".pas-chat-pane").waitForDisplayed({ timeout: 10_000 });
+      const ta = await browser.$(".pas-chat-ta");
+      await ta.click();
+      await ta.setValue("Cambiá a y b");
+      await browser.$(".pas-chat-send").waitForEnabled({ timeout: 10_000 });
+      await browser.keys(["\uE007"]);
+
+      await browser.waitUntil(
+        async () => (await readTextContent(browser, ".pas-chat-feed")).includes("Listo."),
+        { timeout: 10_000 },
+      );
+
+      // Abrir Cambios
+      await browser.$('.pas-chat-pane [data-testid="header-changes-btn"]').click();
+      await browser.$('[data-testid="changes-view"]').waitForDisplayed({ timeout: 10_000 });
+
+      const addButtons = await browser.$$(".pas-diff-addn");
+      expect(addButtons.length).toBeGreaterThanOrEqual(2);
+
+      // Crear nota 1 en primera línea agregada
+      await browser.execute(() => {
+        const btns = document.querySelectorAll(".pas-diff-addn");
+        (btns[2] as HTMLElement)?.click();
+      });
+      await browser.$('[data-testid="note-draft"] textarea').waitForDisplayed({ timeout: 5_000 });
+      await browser.$('[data-testid="note-draft"] textarea').setValue("Primera nota");
+      await browser.$('[data-testid="save-note-btn"]').click();
+      await browser.waitUntil(
+        async () => (await browser.$$(".pas-note:not(.is-edit)")).length === 1,
+        { timeout: 5_000 },
+      );
+
+      // Crear nota 2 en segunda línea agregada
+      await browser.execute(() => {
+        const btns = document.querySelectorAll(".pas-diff-addn");
+        (btns[3] as HTMLElement)?.click();
+      });
+      await browser.$('[data-testid="note-draft"] textarea').waitForDisplayed({ timeout: 5_000 });
+      await browser.$('[data-testid="note-draft"] textarea').setValue("Segunda nota");
+      await browser.$('[data-testid="save-note-btn"]').click();
+      await browser.waitUntil(
+        async () => (await browser.$$(".pas-note:not(.is-edit)")).length === 2,
+        { timeout: 5_000 },
+      );
+
+      // Doble click en Enviar al agente -> un solo bloque en el compositor
+      await browser.$('[data-testid="send-notes-btn"]').doubleClick();
+      await browser.$(".pas-chat-ta").waitForDisplayed({ timeout: 10_000 });
+      const composerVal = await browser.$(".pas-chat-ta").getValue();
+      const headerMatches = composerVal.match(/Revisé tus cambios y dejé estas notas:/g) ?? [];
+      expect(headerMatches).toHaveLength(1);
+      expect(composerVal).toContain("Primera nota");
+      expect(composerVal).toContain("Segunda nota");
+
+      // Volver a Cambios y verificar ambas marcadas "enviada"
+      await browser.$('.pas-chat-pane [data-testid="header-changes-btn"]').click();
+      await browser.$('[data-testid="changes-view"]').waitForDisplayed({ timeout: 10_000 });
+      await browser.waitUntil(
+        async () => (await browser.$$(".pas-note-sent")).length === 2,
+        { timeout: 5_000 },
+      );
+
+      // Editar la primera nota -> vuelve pendiente -> Enviar manda solo esa
+      await browser.$$('.pas-note button[aria-label="Editar nota"]')[0].click();
+      await browser.$(".pas-note.is-edit textarea").waitForDisplayed({ timeout: 5_000 });
+      await browser.$(".pas-note.is-edit textarea").setValue("Nota editada");
+      await browser.$(".pas-note.is-edit button:not(.is-ghost)").click();
+      await browser.waitUntil(
+        async () => (await browser.$$(".pas-note-sent")).length === 1,
+        { timeout: 5_000 },
+      );
+
+      await browser.$('[data-testid="send-notes-btn"]').click();
+      await browser.$(".pas-chat-ta").waitForDisplayed({ timeout: 10_000 });
+      const afterEditVal = await browser.$(".pas-chat-ta").getValue();
+      const blocks = afterEditVal.split("Revisé tus cambios y dejé estas notas:");
+      expect(blocks).toHaveLength(3);
+      expect(blocks[2]).toContain("Nota editada");
+      expect(blocks[2]).not.toContain("Segunda nota");
+
+      // Editar segunda nota para enviarla "A otra sesión…" (a la terminal fake-agent)
+      await browser.$('.pas-chat-pane [data-testid="header-changes-btn"]').click();
+      await browser.$('[data-testid="changes-view"]').waitForDisplayed({ timeout: 10_000 });
+      await browser.$$('.pas-note button[aria-label="Editar nota"]')[1].click();
+      await browser.$(".pas-note.is-edit textarea").waitForDisplayed({ timeout: 5_000 });
+      await browser.$(".pas-note.is-edit textarea").setValue("Para la terminal");
+      await browser.$(".pas-note.is-edit button:not(.is-ghost)").click();
+      await browser.waitUntil(
+        async () => (await browser.$$(".pas-note-sent")).length === 1,
+        { timeout: 5_000 },
+      );
+
+      await browser.$('button[aria-label="Opciones de envío"]').click();
+      const menuItems = await browser.$$(".pas-send-mi");
+      for (const item of menuItems) {
+        if ((await item.getText()).includes("A otra sesión")) {
+          await item.click();
+          break;
+        }
+      }
+      await browser.$(".pas-picker-dlg").waitForDisplayed({ timeout: 5_000 });
+      await browser.$(".pas-picker-row").click();
+
+      await waitForPaneText(browser, 0, "Para la terminal");
     } finally {
       await ctx.cleanup();
     }

@@ -37,7 +37,6 @@ function ensurePrerequisites() {
     }
   }
 }
-
 function getFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
@@ -182,6 +181,14 @@ export class E2EContext {
     fs.mkdirSync(this.homeDir, { recursive: true });
     fs.mkdirSync(this.pasDataDir, { recursive: true });
     fs.mkdirSync(path.join(this.xdgConfigHome, "pas"), { recursive: true });
+    const fakeGh = path.join(this.tmpDir, "fake-gh");
+    fs.mkdirSync(fakeGh, { recursive: true });
+    fs.copyFileSync(path.join(REPO_ROOT, "crates/pasd/tests/fixtures/gh/gh"), path.join(fakeGh, "gh"));
+    fs.chmodSync(path.join(fakeGh, "gh"), 0o755);
+    fs.writeFileSync(path.join(fakeGh, "list.json"), "[]");
+    fs.writeFileSync(path.join(fakeGh, "comments.json"), "[]");
+    fs.writeFileSync(path.join(fakeGh, "threads.json"), JSON.stringify({data:{repository:{pullRequest:{reviewThreads:{nodes:[]}}}}}));
+    this.extraPathDirs.unshift(fakeGh);
 
     this.signalHandler = () => {
       if (this.driverPid !== null) sendSignal(this.driverPid, "SIGKILL");
@@ -203,6 +210,15 @@ export class E2EContext {
     fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
     fs.writeFileSync(cfgPath, toml, "utf8");
     return cfgPath;
+  }
+
+  createFakeGitPush(): string {
+    const binDir = path.join(this.tmpDir, "fake-git-bin");
+    fs.mkdirSync(binDir, { recursive: true });
+    const log = path.join(this.tmpDir, "fake-git-push.log");
+    fs.writeFileSync(path.join(binDir, "git"), `#!/bin/sh\nif [ "$1" = push ]; then printf '%s\\n' "$*" >> "${log}"; exit 0; fi\nexec /usr/bin/git "$@"\n`, { mode: 0o755 });
+    this.extraPathDirs.unshift(binDir);
+    return log;
   }
 
   createFakeEditor(binName = "code"): { editorPath: string; logPath: string } {
@@ -256,6 +272,7 @@ export class E2EContext {
       HOME: this.homeDir,
       PAS_SOCKET: this.socketPath,
       PAS_BIN: PAS_CLI_BIN,
+      PAS_FAKE_GH_DIR: path.join(this.tmpDir, "fake-gh"),
       XDG_DATA_HOME: this.xdgDataHome,
       XDG_CONFIG_HOME: this.xdgConfigHome,
       PATH:
@@ -348,6 +365,10 @@ export class E2EContext {
       port: driverPort,
       path: "/",
       logLevel: "error",
+      // WebdriverIO 10 made `$()` strict by default. Existing acceptance
+      // selectors intentionally use comma unions for presence checks; keep
+      // their assertions unchanged while preserving the pre-10 lookup mode.
+      strictSelectors: false,
       connectionRetryTimeout: 30_000,
       connectionRetryCount: 3,
       capabilities: {
@@ -359,10 +380,16 @@ export class E2EContext {
 
     this.browser = browser;
     await browser.$(".pas-shell").waitForExist({ timeout: 15_000 });
-    await browser.$(".pas-statusbar").waitForExist({ timeout: 15_000 });
+    await browser.$(".pas-sidebar").waitForExist({ timeout: 15_000 });
     await browser.waitUntil(
-      async () => (await readTextContent(browser, ".pas-statusbar")).includes("Conectado a pasd"),
-      { timeout: 15_000, timeoutMsg: "pas-gui no mostró 'Conectado a pasd' al iniciar." },
+      async () => {
+        const banner = await browser.$(".pas-banner").isExisting();
+        const sidebar = await readTextContent(browser, ".pas-sidebar");
+        // La barra plegada (recordada entre aperturas) no muestra "Sesiones · ".
+        const collapsed = await browser.$(".pas-sidebar.is-collapsed").isExisting();
+        return !banner && (collapsed || sidebar.includes("Sesiones · "));
+      },
+      { timeout: 15_000, timeoutMsg: "pas-gui no terminó de conectar al iniciar." },
     );
     return browser;
   }
@@ -427,25 +454,49 @@ async function waitForDialogClosed(browser: Browser): Promise<void> {
 }
 
 export async function addProjectViaUi(browser: Browser, repoPath: string): Promise<void> {
+  const wasStateMode =
+    (await browser
+      .$('button[data-sidebar-mode="state"]')
+      .getAttribute("aria-pressed")) === "true";
+  if (wasStateMode) {
+    await browser.$('button[data-sidebar-mode="project"]').click();
+  }
   await browser.$(".pas-add-project").click();
   const pathInput = await browser.$("#ap-path");
   await pathInput.waitForDisplayed({ timeout: 10_000 });
   await pathInput.setValue(repoPath);
   await browser.$('.pas-dialog-card button[type="submit"]').click();
   await waitForDialogClosed(browser);
+  if (wasStateMode) {
+    await browser.$('button[data-sidebar-mode="state"]').click();
+  }
 }
 
 export async function openFakeAgentSessionViaUi(
   browser: Browser,
-  opts: { splitRightFromPane?: number } = {},
+  opts: { splitRightFromPane?: number; command?: string } = {},
 ): Promise<void> {
+  const command = opts.command ?? FAKE_AGENT_BIN;
   if (opts.splitRightFromPane !== undefined) {
     const panes = await browser.$$(".pas-pane");
     const targetPane = panes[opts.splitRightFromPane];
     if (!targetPane) {
       throw new Error(`No existe el pane ${opts.splitRightFromPane} para hacer split.`);
     }
-    await targetPane.$('button[title*="Split a la derecha"]').click();
+    await targetPane.$(".pas-pane-header").click({ button: "right" });
+    const menuItems = await browser.$$(".pas-chat-head-menu .pas-menu-item");
+    let clickedSplit = false;
+    for (const item of menuItems) {
+      const text = await item.getText();
+      if (text.includes("Dividir a la derecha")) {
+        await item.click();
+        clickedSplit = true;
+        break;
+      }
+    }
+    if (!clickedSplit) {
+      throw new Error("No apareció 'Dividir a la derecha' en el menú contextual del panel.");
+    }
   } else {
     await browser.$(".pas-new-btn").click();
   }
@@ -468,9 +519,22 @@ export async function openFakeAgentSessionViaUi(
 
   const cmdInput = await browser.$("#ns-cmd");
   await cmdInput.waitForDisplayed({ timeout: 10_000 });
-  await cmdInput.setValue(FAKE_AGENT_BIN);
+  await cmdInput.setValue(command);
+  if ((await cmdInput.getValue()) !== command) {
+    await browser.execute((val: string) => {
+      const el = document.querySelector("#ns-cmd") as HTMLInputElement | null;
+      if (!el) return;
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set;
+      setter?.call(el, val);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }, command);
+  }
 
   await browser.$('.pas-dialog-card button[type="submit"]').click();
+  if (opts.command) return; // el llamador maneja lo que aparezca después (p. ej. la pregunta de confianza)
   await waitForDialogClosed(browser);
 }
 
@@ -537,4 +601,14 @@ export async function typeLineInPane(
     { timeout: 5_000, interval: 50 },
   );
   await browser.keys([...line.split(""), "\uE007"]);
+}
+
+/** Si pas pregunta por la confianza del proyecto (primera vez con claude/codex/agy), responde explícitamente. */
+export async function answerTrustIfAsked(browser: Browser, choice: "Ahora no" | "Marcar como confiable" = "Ahora no"): Promise<void> {
+  const title = browser.$("#trust-title");
+  try { await title.waitForDisplayed({ timeout: 2_000 }); } catch { return; }
+  for (const btn of await browser.$$(".pas-dialog-card button")) {
+    if ((await btn.getText()).trim() === choice) { await btn.click(); break; }
+  }
+  await title.waitForDisplayed({ reverse: true, timeout: 5_000 });
 }
