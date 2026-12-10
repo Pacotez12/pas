@@ -81,7 +81,7 @@ describe("Auditoría A1 y E1: Cuentas y Ajustes", () => {
         return out;
       })) as string[]);
 
-      await b.$(".pas-brand-gear").click();
+      await b.$('.pas-sidebar button[aria-label="Ajustes"]').click();
       await b.$(".pas-set-nav").waitForDisplayed({ timeout: 5_000 });
       await setSection(b, "Atajos");
       problems.push(...(await b.execute(() => {

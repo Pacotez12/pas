@@ -4,7 +4,7 @@
 // Contrato: con dos interrumpidas, la X de una la cierra sin aviso de error y la otra sigue en la barra lateral,
 // en las dos vistas (Estado y Proyecto), también con doble click en la X.
 import { describe, expect, it } from "vitest";
-import { E2EContext, addProjectViaUi, answerTrustIfAsked, openFakeAgentSessionViaUi, readTextContent, waitForPaneText } from "./helpers";
+import { E2EContext, addProjectViaUi, answerTrustIfAsked, openFakeAgentSessionViaUi, readTextContent, waitForPaneText, setSidebarMode } from "./helpers";
 
 const errorText = (b: WebdriverIO.Browser) => b.execute(() => Array.from(document.querySelectorAll('[role="alert"], .pas-toast, .pas-error-banner')).map((e) => e.textContent ?? "").join(" | ")) as Promise<string>;
 
@@ -26,7 +26,7 @@ describe("Cerrar interrumpida", () => {
         await ctx.killPasd();
         await ctx.startPasd();
         await b.waitUntil(async () => (await b.$$('.pas-sidebar [data-session-id][data-state="interrupted"], .pas-sidebar .is-interrupted')).length >= 2, { timeout: 20_000, timeoutMsg: "no aparecen las dos interrumpidas" });
-        for (const seg of await b.$$(".pas-sb-seg button")) if ((await b.execute((e: HTMLElement) => e.textContent ?? "", seg)).trim() === view) { await seg.click(); break; }
+        await setSidebarMode(b, view === "Proyecto" ? "project" : "state");
         await b.pause(300);
         const ids = (await b.execute(() => Array.from(new Set(Array.from(document.querySelectorAll(".pas-sidebar [data-session-id]")).map((e) => e.getAttribute("data-session-id"))))) as string[]);
         expect(ids.length).toBe(2);

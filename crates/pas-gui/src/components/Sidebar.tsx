@@ -16,16 +16,19 @@ import {
   GitBranch,
   GitMerge,
   MagnifyingGlass,
+  NotePencil,
   PencilSimple,
   Plugs,
   PlugsConnected,
   Plus,
   Repeat,
   Rows,
+  SlidersHorizontal,
   SidebarSimple,
   SquaresFour,
   Terminal,
   TerminalWindow,
+  DotsThreeVertical,
   Trash,
   UserCircle,
   Wrench,
@@ -341,6 +344,25 @@ export function Sidebar({
     x: number;
     y: number;
   } | null>(null);
+  const [groupingMenuOpen, setGroupingMenuOpen] = useState(false);
+  const groupingRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!groupingMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (!groupingRef.current?.contains(e.target as Node)) setGroupingMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setGroupingMenuOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [groupingMenuOpen]);
+  const [showPrevious, setShowPrevious] = useState(false);
   const [flyout, setFlyout] = useState<{
     projectId: string;
     top: number;
@@ -514,35 +536,19 @@ export function Sidebar({
   }
 
   function renderRowActions(session: SessionInfo) {
-    const isMuted = mutedSessionIds?.has(session.id) ?? false;
     return (
       <div className="pas-row-acts">
         <button
           type="button"
           className="pas-row-act"
-          aria-label={es.sidebar.actionRename}
+          aria-label="Más acciones"
           onClick={(e) => {
             e.stopPropagation();
-            onRenameSession?.(session);
+            const rect = e.currentTarget.getBoundingClientRect();
+            setSessionMenu({ session, x: rect.right, y: rect.bottom + 4 });
           }}
         >
-          <PencilSimple size={14} aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          className={`pas-row-act${isMuted ? " is-active" : ""}`}
-          aria-label={isMuted ? es.sidebar.actionUnmute : es.sidebar.actionMute}
-          aria-pressed={isMuted}
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleMuteSession?.(session.id);
-          }}
-        >
-          {isMuted ? (
-            <Bell size={14} aria-hidden="true" />
-          ) : (
-            <BellSlash size={14} aria-hidden="true" />
-          )}
+          <DotsThreeVertical size={14} aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -587,12 +593,19 @@ export function Sidebar({
     ? clampMenuPosition(groupMenu.x, groupMenu.y, 200, 60)
     : null;
   const sessionMenuPos = sessionMenu
-    ? clampMenuPosition(sessionMenu.x, sessionMenu.y, 200, 60)
+    ? clampMenuPosition(sessionMenu.x, sessionMenu.y, 220, 140)
     : null;
 
   const projectsById = new Map(projects.map((p) => [p.id, p]));
   const sessionsById = new Map(sessions.map((s) => [s.id, s]));
   const stateGroups = groupByState(sessions);
+  const today = new Date(now);
+  const isToday = (session: SessionInfo) => {
+    const changed = new Date(sessionChangedAtMs(session));
+    return changed.getFullYear() === today.getFullYear() && changed.getMonth() === today.getMonth() && changed.getDate() === today.getDate();
+  };
+  const doneToday = stateGroups.done.filter(isToday);
+  const doneEarlier = stateGroups.done.filter((session) => !isToday(session));
   const shownSessionCount =
     stateGroups.needs.length +
     stateGroups.starting.length +
@@ -614,7 +627,7 @@ export function Sidebar({
     const isInterrupted = session.state.state === "interrupted";
     const needs = sessionNeedsAttention(session);
     const isCompactRow = compactRows && !needs;
-    const logoKind = sessionAgentLogoKind(session, accountsById);
+    const logoKind = sessionAgentLogoKind(session, accountsById) ?? "command";
     const account = session.account_id
       ? accountsById.get(session.account_id)
       : undefined;
@@ -666,11 +679,9 @@ export function Sidebar({
           }}
         >
           <span className="pas-st-lead">
-            {logoKind && (
-              <span className="pas-ses-logo" aria-hidden="true">
-                <AgentLogo agent={logoKind} size={15} />
-              </span>
-            )}
+            <span className="pas-ses-logo pas-agent-logo" aria-hidden="true">
+              <AgentLogo agent={logoKind} size={15} />
+            </span>
             {session.mode === "chat" ? <ChatCircle data-testid="mode-icon" data-mode="chat" size={14} aria-hidden="true" /> : <TerminalWindow data-testid="mode-icon" data-mode="terminal" size={14} aria-hidden="true" />}
             <SessionStateIndicator session={session} />
           </span>
@@ -765,8 +776,8 @@ export function Sidebar({
         <button
           type="button"
           className={`pas-brand-gear is-rail${settingsViewOpen ? " is-active" : ""}`}
-          title={es.app.settingsTooltip}
-          aria-label={es.app.settingsTooltip}
+          title="Ajustes"
+          aria-label="Ajustes"
           aria-pressed={settingsViewOpen}
           onClick={onOpenSettings}
         >
@@ -876,7 +887,7 @@ export function Sidebar({
                 onBlur={handleFlyoutBlur}
                 onClick={(e) => openFlyoutFor(project.id, e.currentTarget)}
               >
-                <ProjectAvatar project={project} size="rail" />
+                <FolderOpen className="pas-project-folder" size={17} aria-hidden="true" />
                 {urgencyClass && (
                   <i className={`pas-rail-dot ${urgencyClass}`} aria-hidden="true" />
                 )}
@@ -907,7 +918,7 @@ export function Sidebar({
             onBlur={handleFlyoutBlur}
           >
             <div className="pas-rail-flyout-hd">
-              <ProjectAvatar project={flyoutProject} size="flyout" />
+              <FolderOpen className="pas-project-folder" size={16} aria-hidden="true" />
               <span>{flyoutProject.name}</span>
             </div>
             {flyoutSessions.length === 0 ? (
@@ -980,35 +991,14 @@ export function Sidebar({
           >
             <SidebarSimple size={16} aria-hidden="true" />
           </button>
-          <button
-            type="button"
-            className={`pas-brand-gear${settingsViewOpen ? " is-active" : ""}`}
-            title={es.app.settingsTooltip}
-            aria-label={es.app.settingsTooltip}
-            aria-pressed={settingsViewOpen}
-            onClick={onOpenSettings}
-          >
-            <GearSix size={16} weight={settingsViewOpen ? "fill" : "regular"} aria-hidden="true" />
+          <button type="button" className="pas-brand-btn" aria-label={es.sidebar.search} title={`${es.sidebar.search} (${es.sidebar.searchShortcut})`} aria-pressed={paletteOpen} onClick={onOpenPalette}>
+            <MagnifyingGlass size={16} weight={paletteOpen ? "fill" : "regular"} aria-hidden="true" />
+          </button>
+          <button type="button" className="pas-brand-btn pas-new-btn" aria-label={es.sidebar.newSession} title={`${es.sidebar.newSession} (${es.sidebar.newSessionShortcut})`} onClick={onNewSession}>
+            <NotePencil size={16} aria-hidden="true" />
           </button>
         </div>
       </div>
-
-      <button type="button" className="pas-nav-item is-primary pas-new-btn" onClick={onNewSession}>
-        <Plus size={16} />
-        <span>{es.sidebar.newSession}</span>
-        <kbd>{es.sidebar.newSessionShortcut}</kbd>
-      </button>
-
-      <button
-        type="button"
-        className="pas-nav-item"
-        aria-pressed={paletteOpen}
-        onClick={onOpenPalette}
-      >
-        <MagnifyingGlass size={16} weight={paletteOpen ? "fill" : "regular"} />
-        <span>{es.sidebar.search}</span>
-        <kbd>{es.sidebar.searchShortcut}</kbd>
-      </button>
 
       <button
         type="button"
@@ -1075,53 +1065,28 @@ export function Sidebar({
 
       {onOpenExtensions && <button type="button" className="pas-nav-item" onClick={onOpenExtensions} data-testid="sidebar-extensions-nav"><Code size={16} /><span>Skills y MCP</span></button>}
 
-      <div className="pas-sb-seg">
+      <div className="pas-sb-seg" ref={groupingRef}>
         <span>
           {es.sidebar.sessionsCount(
             shownSessionCount,
           )}
         </span>
-        <div className="pas-seg-controls">
-          <div
-            className="pas-seg-sw"
-            data-sidebar-mode={viewMode}
-            role="group"
-            aria-label={es.sidebar.sessionsCount(
-              shownSessionCount,
-            )}
-          >
-            <span className="pas-sb-seg-ind" aria-hidden="true" />
-            <button
-              type="button"
-              data-sidebar-mode="state"
-              className={`pas-sb-seg-btn${viewMode === "state" ? " is-active" : ""}`}
-              aria-pressed={viewMode === "state"}
-              onClick={() => changeViewMode("state")}
-            >
-              {es.sidebar.modeState}
-            </button>
-            <button
-              type="button"
-              data-sidebar-mode="project"
-              className={`pas-sb-seg-btn${viewMode === "project" ? " is-active" : ""}`}
-              aria-pressed={viewMode === "project"}
-              onClick={() => changeViewMode("project")}
-            >
-              {es.sidebar.modeProject}
-            </button>
+        <button type="button" className="pas-grouping-trigger" aria-label="Agrupar sesiones" aria-expanded={groupingMenuOpen} onClick={() => setGroupingMenuOpen((open) => !open)}>
+          <SlidersHorizontal size={15} aria-hidden="true" />
+        </button>
+        {groupingMenuOpen && (
+          <div className="pas-sidebar-grouping-menu" role="menu">
+            <span className="pas-grouping-label">Agrupar por</span>
+            {(["state", "project"] as const).map((mode) => (
+              <button key={mode} type="button" role="menuitemradio" aria-checked={viewMode === mode} onClick={() => { changeViewMode(mode); setGroupingMenuOpen(false); }}>
+                {mode === "state" ? es.sidebar.modeState : es.sidebar.modeProject}
+              </button>
+            ))}
+            <div role="separator" />
+            <button type="button" role="menuitemcheckbox" aria-checked={compactRows} onClick={onToggleCompactRows}>{es.sidebar.compactRows}</button>
+            <button type="button" role="menuitemcheckbox" aria-checked={showPrevious} onClick={() => setShowPrevious((value) => !value)}>Mostrar Anteriores</button>
           </div>
-          <button
-            type="button"
-            className={`pas-seg-compact${compactRows ? " is-active" : ""}`}
-            data-testid="sidebar-compact"
-            title={es.sidebar.compactRows}
-            aria-label={es.sidebar.compactRows}
-            aria-pressed={compactRows}
-            onClick={onToggleCompactRows}
-          >
-            <Rows size={14} aria-hidden="true" />
-          </button>
-        </div>
+        )}
       </div>
 
       <div className="pas-sidebar-scroll">
@@ -1130,7 +1095,6 @@ export function Sidebar({
             {stateGroups.needs.length > 0 && (
               <>
                 <div className="pas-st-group">
-                  <StateIcon state={{ state: "waiting" }} hasWorked />
                   <b>{es.sidebar.stateGroups.needs}</b>
                   <span>{stateGroups.needs.length}</span>
                 </div>
@@ -1142,7 +1106,6 @@ export function Sidebar({
             {stateGroups.working.length > 0 && (
               <>
                 <div className="pas-st-group">
-                  <StateIcon state={{ state: "running" }} hasWorked />
                   <b>{es.sidebar.stateGroups.working}</b>
                   <span>{stateGroups.working.length}</span>
                 </div>
@@ -1154,7 +1117,6 @@ export function Sidebar({
             {stateGroups.starting.length > 0 && (
               <>
                 <div className="pas-st-group">
-                  <StateIcon state={{ state: "starting" }} hasWorked />
                   <b>{es.sessionState.starting}</b>
                   <span>{stateGroups.starting.length}</span>
                 </div>
@@ -1166,7 +1128,6 @@ export function Sidebar({
             {stateGroups.interrupted.length > 0 && (
               <>
                 <div className="pas-st-group">
-                  <StateIcon state={{ state: "interrupted" }} hasWorked />
                   <b>{es.sidebar.stateGroups.interrupted}</b>
                   <span>{stateGroups.interrupted.length}</span>
                 </div>
@@ -1175,16 +1136,24 @@ export function Sidebar({
                 )}
               </>
             )}
-            {stateGroups.done.length > 0 && (
+            {doneToday.length > 0 && (
               <>
                 <div className="pas-st-group">
-                  <StateIcon state={{ state: "idle" }} hasWorked />
-                  <b>{es.sidebar.stateGroups.done}</b>
-                  <span>{stateGroups.done.length}</span>
+                  <b>Hoy</b>
+                  <span>{doneToday.length}</span>
                 </div>
-                {orderSessionsWithChildren(stateGroups.done).map((r) =>
+                {orderSessionsWithChildren(doneToday).map((r) =>
                   renderStateRow(r.session, r.indented),
                 )}
+              </>
+            )}
+            {doneEarlier.length > 0 && (
+              <>
+                <button type="button" className="pas-st-group pas-st-group-toggle" onClick={() => setShowPrevious((value) => !value)}>
+                  {showPrevious ? <CaretDown size={12} /> : <CaretRight size={12} />}
+                  <b>Anteriores · {doneEarlier.length}</b>
+                </button>
+                {showPrevious && orderSessionsWithChildren(doneEarlier).map((r) => renderStateRow(r.session, r.indented))}
               </>
             )}
             <div className="pas-projects-section">
@@ -1194,11 +1163,15 @@ export function Sidebar({
                   const first = sessionsByProject.get(project.id)?.[0];
                   if (first) onSelectSession(first.id);
                 }}>
-                  <ProjectAvatar project={project} size="sm" />
+                  <FolderOpen className="pas-project-folder" size={16} aria-hidden="true" />
                   <span className="pas-rep-name">{project.name}</span>
                   <span className="pas-fam-cnt">{sessionsByProject.get(project.id)?.length ?? 0}</span>
                 </button>
               ))}
+              <button type="button" className="pas-add-project pas-proj-add-row" onClick={onAddProject}>
+                <Plus size={16} />
+                <span>{es.sidebar.addProject}</span>
+              </button>
             </div>
           </div>
         ) : (
@@ -1282,7 +1255,7 @@ export function Sidebar({
                 ) : (
                   <CaretDown size={12} />
                 )}
-                {singleProject && <ProjectAvatar project={singleProject} size="sm" />}
+                {singleProject && <FolderOpen className="pas-project-folder" size={16} aria-hidden="true" />}
                 <span className="pas-fam-name">{group.name}</span>
                 <span className="pas-fam-cnt">
                   {es.sidebar.repoCount(groupProjects.length)}
@@ -1338,7 +1311,7 @@ export function Sidebar({
                         ) : (
                           <CaretDown size={12} />
                         )}
-                        <ProjectAvatar project={project} size="sm" />
+                        <FolderOpen className="pas-project-folder" size={16} aria-hidden="true" />
                         <span className="pas-rep-name">{project.name}</span>
                         {showBase && <small>{base}</small>}
                         {isRepoClosed && repoSessions.length > 0 && (
@@ -1520,9 +1493,10 @@ export function Sidebar({
         )}
       </div>
 
-      {accounts.length > 0 && (
-        <div className="pas-quota-list" data-testid="quota-list">
-          {accounts.map((account) => {
+      <div className="pas-sidebar-bottom">
+        {accounts.length > 0 && (
+          <div className="pas-quota-list" data-testid="quota-list">
+            {accounts.map((account) => {
             const ring = quotaRing(quotasByAccountId.get(account.id), 80);
             const logoAgent = account.agent === "agy" ? "antigravity" : account.agent;
             const label = ring.percent === null ? "—" : `${ring.percent} %`;
@@ -1543,9 +1517,21 @@ export function Sidebar({
                 )}
               </button>
             );
-          })}
-        </div>
-      )}
+            })}
+          </div>
+        )}
+
+        <button
+          type="button"
+          className={`pas-sidebar-settings${settingsViewOpen ? " is-active" : ""}`}
+          aria-label="Ajustes"
+          aria-pressed={settingsViewOpen}
+          onClick={onOpenSettings}
+        >
+          <GearSix size={16} weight={settingsViewOpen ? "fill" : "regular"} aria-hidden="true" />
+          <span>Ajustes</span>
+        </button>
+      </div>
 
       {repoMenu && repoMenuPos && (
         <div
@@ -1845,6 +1831,14 @@ export function Sidebar({
           style={{ left: sessionMenuPos.left, top: sessionMenuPos.top }}
           onMouseDown={(e) => e.stopPropagation()}
         >
+          <button type="button" role="menuitem" className="pas-menu-item" onClick={() => { const target = sessionMenu.session; setSessionMenu(null); onRenameSession?.(target); }}>
+            <PencilSimple size={16} className="pas-menu-ico" />
+            Renombrar
+          </button>
+          <button type="button" role="menuitem" className="pas-menu-item" onClick={() => { const target = sessionMenu.session; setSessionMenu(null); onToggleMuteSession?.(target.id); }}>
+            {mutedSessionIds?.has(sessionMenu.session.id) ? <Bell size={16} className="pas-menu-ico" /> : <BellSlash size={16} className="pas-menu-ico" />}
+            {mutedSessionIds?.has(sessionMenu.session.id) ? "Reactivar avisos" : "Silenciar"}
+          </button>
           <button
             type="button"
             role="menuitem"

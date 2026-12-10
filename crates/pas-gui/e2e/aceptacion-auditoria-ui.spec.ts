@@ -74,7 +74,7 @@ describe("auditoría de interfaz", () => {
       const bgs = await b.execute(() => {
         const items = Array.from(document.querySelectorAll(".pas-sidebar .pas-nav-item")) as HTMLElement[];
         const ext = document.querySelector('[data-testid="sidebar-extensions-nav"]') as HTMLElement;
-        const plain = items.find((e) => /Buscar/.test(e.textContent ?? ""))!;
+        const plain = items.find((e) => /^\s*Uso/.test(e.textContent ?? ""))!; // 2026-12-08: Buscar dejó de ser ítem de la barra
         return [getComputedStyle(ext).backgroundColor, getComputedStyle(plain).backgroundColor];
       });
       expect(bgs[0]).toBe(bgs[1]);

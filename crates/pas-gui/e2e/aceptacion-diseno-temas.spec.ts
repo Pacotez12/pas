@@ -25,7 +25,7 @@ const cssVar = (b: B, name: string) =>
   }, name) as Promise<string>;
 
 async function openSettings(b: B, label: string) {
-  await b.$(".pas-brand-gear").click();
+  await b.$('.pas-sidebar button[aria-label="Ajustes"]').click();
   await b.$(".pas-set-nav").waitForDisplayed({ timeout: 5_000 });
   for (const it of await b.$$(".pas-set-nav-item")) if ((await it.getText()).trim() === label) { await it.click(); return; }
   throw new Error(`no existe la sección de Ajustes "${label}"`);

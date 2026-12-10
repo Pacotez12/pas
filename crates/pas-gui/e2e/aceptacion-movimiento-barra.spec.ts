@@ -2,7 +2,7 @@
 //  2 Grupos de la barra: cuando una sesión cambia de grupo, las filas que se movieron se animan con FLIP (Element.animate con transform,
 //    vía playFlip de state/motion.ts) y a los 400 ms todas las .pas-ses tienen transform none. El ícono de "te necesita" (state-icon waiting, desde 2026-12-08 en vez del punto) late
 //    (animation-name distinto de none) y con html.pas-reduced-motion no late.
-//  7 Selector Estado · Proyecto: indicador .pas-sb-seg-ind que se desliza (transitionProperty con transform y width, 0.3s) y cambia de lugar.
+//  7 (Retirado 2026-12-08: el selector Estado · Proyecto pasó al menú "Agrupar sesiones", mockup barra-linear aprobado.)
 // 11 Contadores de la barra de estado: al subir, el número nuevo entra con .is-roll-up (state rollDirection) y queda un solo .pas-sb-num por píldora.
 // (Copiar, tarjeta de herramienta y switch se revisan en capturas: no hay forma estable de medirlos desde webdriver.)
 import { execFileSync } from "node:child_process";
@@ -24,24 +24,6 @@ describe("Rediseño · etapa 3 · tarea 8", () => {
       await answerTrustIfAsked(b);
       await b.waitUntil(async () => (await b.$$(".pas-sidebar .pas-ses")).length === 2, { timeout: 10_000, timeoutMsg: "no hay 2 filas" });
       await b.pause(1_500);
-
-      // Selector.
-      const ind = await b.execute(() => {
-        const el = document.querySelector(".pas-sb-seg-ind");
-        if (!el) return null;
-        const cs = getComputedStyle(el);
-        return { prop: cs.transitionProperty, dur: cs.transitionDuration, x: el.getBoundingClientRect().left };
-      });
-      expect(ind, "falta .pas-sb-seg-ind").not.toBeNull();
-      expect(ind!.prop).toMatch(/transform/);
-      expect(ind!.prop).toMatch(/width/);
-      expect(ind!.dur).toMatch(/0\.3s/);
-      for (const btn of await b.$$(".pas-sb-seg-btn")) if ((await btn.getText()).trim() === "Proyecto") { await btn.click(); break; }
-      await b.pause(450);
-      const x2 = await b.execute(() => document.querySelector(".pas-sb-seg-ind")!.getBoundingClientRect().left);
-      expect(x2).toBeGreaterThan(ind!.x + 5);
-      for (const btn of await b.$$(".pas-sb-seg-btn")) if ((await btn.getText()).trim() === "Estado") { await btn.click(); break; }
-      await b.pause(450);
 
       // Espía de animate y de contadores antes del cambio de grupo.
       await b.execute(() => {

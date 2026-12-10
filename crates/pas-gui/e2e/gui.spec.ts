@@ -12,6 +12,8 @@ import {
   typeLineInPane,
   waitForPaneText,
   answerTrustIfAsked,
+  getSidebarMode,
+  setSidebarMode,
 } from "./helpers";
 
 // Botón visible por su texto exacto (diseño Linear 2026-12-08: el hilo ya no tiene clases de la tarjeta "Turno N").
@@ -51,7 +53,7 @@ describe("pas-gui e2e", () => {
       const browser = await ctx.openApp();
 
       await addProjectViaUi(browser, repoPath);
-      await browser.$('button[data-sidebar-mode="project"]').click();
+      await setSidebarMode(browser, "project");
 
       await browser.waitUntil(
         async () => (await readTextContent(browser, ".pas-sidebar")).includes("proyecto-hola"),
@@ -206,7 +208,7 @@ describe("pas-gui e2e", () => {
         },
       );
 
-      await browser.$('button[data-sidebar-mode="project"]').click();
+      await setSidebarMode(browser, "project");
       const sidebarText = await readTextContent(browser, ".pas-sidebar");
       expect(sidebarText).toContain("proyecto-reconecta");
     } finally {
@@ -364,7 +366,7 @@ describe("pas-gui e2e", () => {
 
       // Volver al workspace y cambiar a vista Proyecto para verificar el árbol.
       await browser.$('[data-testid="sidebar-accounts-nav"]').click();
-      await browser.$('button[data-sidebar-mode="project"]').click();
+      await setSidebarMode(browser, "project");
 
       // Abrir sesión de Claude Code con la cuenta Personal.
       await browser.$(".pas-new-btn").click();
@@ -936,7 +938,7 @@ describe("pas-gui e2e", () => {
       const browser = await ctx.openApp();
 
       // 1. Agregar proyecto sugerido sin escribir ruta.
-      await browser.$('button[data-sidebar-mode="project"]').click();
+      await setSidebarMode(browser, "project");
       await browser.$(".pas-add-project").click();
       const suggestedRow = await browser.$(`[data-discovered-path="${suggestedRepo}"]`);
       await suggestedRow.waitForDisplayed({ timeout: 10_000 });
@@ -951,7 +953,7 @@ describe("pas-gui e2e", () => {
         { timeout: 10_000, interval: 50 },
       );
 
-      await browser.$('button[data-sidebar-mode="project"]').click();
+      await setSidebarMode(browser, "project");
       await browser.waitUntil(
         async () => (await readTextContent(browser, ".pas-sidebar")).includes("pockt-demo"),
         { timeout: 10_000, timeoutMsg: "El proyecto sugerido no apareció en la sidebar." },
@@ -1217,16 +1219,16 @@ describe("pas-gui e2e", () => {
       await browser1.waitUntil(
         async () => {
           const text = await readTextContent(browser1, ".pas-sidebar");
-          return /Te necesita\s*1/.test(text) && /Trabajando\s*1/.test(text);
+          return /Te necesitan\s*1/.test(text) && /Trabajando\s*1/.test(text);
         },
         {
           timeout: 10_000,
-          timeoutMsg: "El modo Estado no mostró 'Te necesita 1' y 'Trabajando 1'.",
+          timeoutMsg: "El modo Estado no mostró 'Te necesitan 1' y 'Trabajando 1'.",
         },
       );
 
       // Cambiar a modo Proyecto y esperar que se persista en gui-layout.json antes de reiniciar.
-      await browser1.$('button[data-sidebar-mode="project"]').click();
+      await setSidebarMode(browser1, "project");
       await browser1.waitUntil(
         async () => {
           if (!fs.existsSync(ctx.layoutFile)) return false;
@@ -1238,10 +1240,7 @@ describe("pas-gui e2e", () => {
       await ctx.closeApp();
       const browser2 = await ctx.openApp();
       await browser2.$(".pas-sidebar").waitForDisplayed({ timeout: 10_000 });
-      const projectPressed = await browser2
-        .$('button[data-sidebar-mode="project"]')
-        .getAttribute("aria-pressed");
-      expect(projectPressed).toBe("true");
+      expect(await getSidebarMode(browser2)).toBe("project");
     } finally {
       await ctx.cleanup();
     }

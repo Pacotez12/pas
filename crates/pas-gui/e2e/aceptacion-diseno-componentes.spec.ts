@@ -45,9 +45,7 @@ describe("Rediseño · etapa 2 · tarea 3", () => {
       const b = await ctx.openApp();
       await b.setWindowSize(1400, 900);
 
-      const kbd = await style(b, ".pas-new-btn kbd", ["border-radius"]);
-      expect(kbd, "falta la tecla dentro de Nueva sesión").not.toBeNull();
-      expect(kbd!["border-radius"]).toBe("4px");
+      // 2026-12-08 (mockup barra-linear): Nueva sesión es un ícono y el atajo va en el tooltip; ya no hay tecla en la barra.
 
       await b.$(".pas-new-btn").click();
       await b.$(".pas-dialog-card").waitForDisplayed({ timeout: 10_000 });
@@ -70,7 +68,7 @@ describe("Rediseño · etapa 2 · tarea 3", () => {
       expect(String(focused!["box-shadow"]).replace(/\s+/g, "")).toContain(acc.replace(/\)$/, ""));
 
       await b.keys(["Escape"]);
-      await b.$(".pas-brand-gear").click();
+      await b.$('.pas-sidebar button[aria-label="Ajustes"]').click();
       await b.$(".pas-set-nav").waitForDisplayed({ timeout: 5_000 });
       const sw = await style(b, "[role='switch']", []);
       expect(sw, "no hay switch en Ajustes").not.toBeNull();

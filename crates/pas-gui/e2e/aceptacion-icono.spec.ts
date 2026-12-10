@@ -15,7 +15,7 @@ import { E2EContext, REPO_ROOT } from "./helpers";
 type B = WebdriverIO.Browser;
 
 async function openApariencia(b: B) {
-  await b.$(".pas-brand-gear").click();
+  await b.$('.pas-sidebar button[aria-label="Ajustes"]').click();
   await b.$(".pas-set-nav-item").waitForDisplayed({ timeout: 5_000 });
   for (const it of await b.$$(".pas-set-nav-item")) if ((await it.getText()).trim() === "Apariencia") { await it.click(); break; }
   await b.$('[data-testid="app-icon-card"]').waitForDisplayed({ timeout: 5_000 });

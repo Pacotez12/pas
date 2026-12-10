@@ -6,7 +6,7 @@
   border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
-  padding: 14px 12px;
+  padding: 10px 12px;
   gap: 4px;
   min-height: 0;
 }
@@ -15,21 +15,21 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 4px 6px 12px;
+  padding: 0 6px 4px;
   flex: none;
 }
 
 .pas-brand-mark {
-  width: 40px;
-  height: 40px;
-  border-radius: 11px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
   display: block;
   flex: none;
 }
 
 .pas-brand-name {
   font-weight: 800;
-  font-size: 24px;
+  font-size: 18px;
   line-height: 1.1;
   color: var(--tx-strong);
   letter-spacing: -0.02em;
@@ -53,6 +53,14 @@
   color: var(--mu);
   flex: none;
   transition: background-color 140ms ease, color 140ms ease, transform 140ms var(--ease-out);
+}
+
+.pas-brand-btn.pas-new-btn {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--mu);
+  font-weight: inherit;
 }
 
 .pas-brand-btn:active,
@@ -284,8 +292,13 @@
   padding-right: 2px;
 }
 
-.pas-quota-list { flex: none; display: grid; gap: 2px; padding: 8px 10px 10px; border-top: 1px solid var(--line); }
-.pas-quota-item { position: relative; min-width: 0; display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; gap: 7px; min-height: 24px; padding: 2px 4px; color: var(--mu); background: transparent; border: 0; border-radius: 6px; text-align: start; }
+.pas-sidebar-bottom { flex: none; display: flex; align-items: center; min-width: 0; border-top: 1px solid var(--line); }
+.pas-quota-list { flex: 1 1 auto; min-width: 0; display: flex; gap: 8px; padding: 3px 4px 3px 6px; overflow: hidden; }
+.pas-quota-item { position: relative; min-width: 0; height: 24px; min-height: 24px; max-height: 24px; display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; gap: 7px; padding: 0 4px; color: var(--mu); background: transparent; border: 0; border-radius: 6px; text-align: start; line-height: 20px; }
+.pas-quota-item { flex: 0 1 auto; grid-template-columns: 16px auto; gap: 6px; }
+/* El nombre va en el tooltip y en aria-label; en la fila, logo + % sin partir. */
+.pas-quota-item > span:first-of-type:not(.pas-quota-pop) { display: none; }
+.pas-quota-item b { white-space: nowrap; }
 .pas-quota-item > span:not(.pas-quota-pop) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pas-quota-item b { color: var(--mu); font-variant-numeric: tabular-nums; }
 .pas-quota-item b.is-warn { color: var(--need); }
@@ -303,9 +316,28 @@
 }
 
 .pas-st-group b {
-  color: var(--tx);
-  font-weight: 600;
+  color: var(--mu);
+  font-weight: 500;
 }
+
+.pas-st-group { font-size: 11.5px; }
+.pas-st-group-toggle { width: calc(100% - 12px); border: 0; text-align: left; cursor: pointer; }
+.pas-project-folder { color: var(--mu); flex: none; }
+.pas-sidebar-settings { flex: none; display: grid; place-items: center; width: 28px; height: 24px; margin-right: 6px; padding: 0; border: 0; border-radius: 6px; color: var(--mu); }
+.pas-sidebar-settings span { display: none; }
+.pas-sidebar-settings.is-active { background: var(--surf2); color: var(--tx-strong); }
+.pas-sidebar-settings:hover { background: var(--surf); color: var(--tx-strong); }
+
+.pas-sb-seg { position: relative; }
+.pas-grouping-trigger { width: 24px; height: 24px; display: grid; place-items: center; border: 0; border-radius: 6px; color: var(--mu); }
+.pas-grouping-trigger:hover { background: var(--surf); color: var(--tx-strong); }
+.pas-sidebar-grouping-menu { position: absolute; z-index: 5; top: 30px; right: 0; width: 190px; padding: 4px; background: var(--panel-elevated); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+.pas-sidebar-grouping-menu button { display: flex; align-items: center; width: 100%; min-height: 28px; padding: 4px 8px; border: 0; border-radius: 5px; background: transparent; color: var(--tx); text-align: left; font-size: 12px; }
+.pas-sidebar-grouping-menu button:hover { background: var(--surf); }
+.pas-sidebar-grouping-menu button[aria-checked="true"]::before { content: "✓"; width: 16px; color: var(--acc); }
+.pas-sidebar-grouping-menu button[aria-checked="false"]::before { content: ""; width: 16px; }
+.pas-grouping-label { display: block; padding: 6px 8px 4px; color: var(--mu); font-size: 11.5px; }
+.pas-sidebar-grouping-menu [role="separator"] { height: 1px; margin: 4px 2px; background: var(--line); }
 
 .pas-fam {
   width: 100%;
@@ -514,6 +546,7 @@
   gap: 6px;
   flex: none;
   min-width: max-content;
+  justify-self: end;
 }
 
 /* El subtítulo pertenece a la columna del texto, no a la columna de hora. */

@@ -107,7 +107,7 @@ describe("Auditoría H1 y V1: un solo encabezado y un solo estado vacío", () =>
         if (e.align !== e0.align) problems.push(`vacío ${v}: alineación ${e.align}, ${v0}: ${e0.align}`);
       }
 
-      await b.$(".pas-brand-gear").click();
+      await b.$('.pas-sidebar button[aria-label="Ajustes"]').click();
       await b.$(".pas-set-nav").waitForDisplayed({ timeout: 5_000 });
       const n = (await b.$$(".pas-set-nav-item")).length;
       let setX: number | null = null;

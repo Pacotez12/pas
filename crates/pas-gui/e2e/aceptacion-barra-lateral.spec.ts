@@ -3,9 +3,8 @@
 // Escrita por el orquestador; no se cambia para que pase.
 //
 // Contrato de DOM:
-//  - Cada fila de proyecto de la barra completa tiene [data-testid="project-avatar"]: un <img> con
-//    src https://github.com/<owner>.png?size=64 si el proyecto tiene dueño en GitHub, o, sin dueño o si la foto no carga,
-//    iniciales (projectInitials) sobre su color fijo.
+//  - (Actualizado 2026-12-08, mockup barra-linear aprobado) Cada fila de proyecto de la barra completa tiene una carpeta gris
+//    (.pas-project-folder) y ningún [data-testid="project-avatar"].
 //  - Ctrl+B alterna barra completa ↔ franja (la franja es la barra plegada de hoy, .pas-sidebar.is-collapsed).
 //  - La franja muestra un [data-testid="rail-repo"] por proyecto (mismo orden que la barra), con su foto o iniciales,
 //    y NO muestra un ícono por sesión (.pas-rail-ses desaparece).
@@ -15,7 +14,7 @@
 //    el botón elegido del selector Estado/Proyecto tiene fondo --surf3.
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { E2EContext, addProjectViaUi, answerTrustIfAsked, openFakeAgentSessionViaUi } from "./helpers";
+import { E2EContext, setSidebarMode, addProjectViaUi, answerTrustIfAsked, openFakeAgentSessionViaUi } from "./helpers";
 
 type B = WebdriverIO.Browser;
 
@@ -52,20 +51,13 @@ describe("Barra lateral", () => {
       await openFakeAgentSessionViaUi(b);
       await answerTrustIfAsked(b);
 
-      // Vista por proyecto: cada proyecto con su avatar.
-      await b.$('[data-sidebar-mode="project"]').click();
-      await b.waitUntil(async () => (await b.$$('[data-testid="project-avatar"]')).length >= 2, {
+      // Vista por proyecto (2026-12-08, mockup barra-linear aprobado: carpeta gris en vez de avatar).
+      await setSidebarMode(b, "project");
+      await b.waitUntil(async () => (await b.$$(".pas-sidebar .pas-project-folder")).length >= 2, {
         timeout: 5_000,
-        timeoutMsg: "las filas de proyecto no tienen project-avatar",
+        timeoutMsg: "las filas de proyecto no tienen carpeta",
       });
-      const avatars = (await b.execute(() =>
-        [...document.querySelectorAll('[data-testid="project-avatar"]')].map((el) => ({
-          src: el instanceof HTMLImageElement ? el.getAttribute("src") : (el.querySelector("img")?.getAttribute("src") ?? null),
-          text: (el as HTMLElement).innerText.trim(),
-        })),
-      )) as { src: string | null; text: string }[];
-      expect(avatars.some((a) => a.src === "https://github.com/example-org.png?size=64" || a.text === "PA"), JSON.stringify(avatars)).toBe(true);
-      expect(avatars.some((a) => a.text === "SI" && !a.src), JSON.stringify(avatars)).toBe(true);
+      expect((await b.$$('.pas-sidebar [data-testid="project-avatar"]')).length, "sin avatar de proyecto").toBe(0);
 
       // Filas (Tarea 4).
       expect(await css(b, ".pas-ses.is-active", "background-image"), "2026-12-08 rumbo Linear: fila activa neutra, sin degradado").not.toContain("linear-gradient");
@@ -75,8 +67,6 @@ describe("Barra lateral", () => {
         return el ? { h: Math.round(el.getBoundingClientRect().height), r: getComputedStyle(el).borderRadius } : null;
       })) as { h: number; r: string } | null;
       expect(normal.h).toBe(28); // 2026-12-08 rumbo Linear §2: filas de 28 px
-      // 2026-12-07 Tarea 8: el fondo del elegido lo pinta el indicador que se desliza (.pas-sb-seg-ind), no el botón.
-      expect(await css(b, ".pas-sb-seg-ind", "background-color")).toBe(await resolveVar(b, "--surf3"));
 
       // Ctrl+B: franja con repos.
       await b.execute(() => (document.activeElement as HTMLElement | null)?.blur()); // foco fuera de la terminal: ahí Ctrl+B es del shell

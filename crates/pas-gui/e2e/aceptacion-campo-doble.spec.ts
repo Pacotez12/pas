@@ -38,7 +38,7 @@ describe("Campo dentro de campo", () => {
       problems.push(...(await nested(b, "Skills y MCP")));
       const q = b.$('[aria-label="Buscar skill o servidor"]'); await q.click(); await b.pause(200);
       problems.push(...(await nested(b, "Skills y MCP con foco")));
-      await b.$(".pas-brand-gear").click();
+      await b.$('.pas-sidebar button[aria-label="Ajustes"]').click();
       await b.$(".pas-set-nav").waitForDisplayed({ timeout: 5_000 });
       for (const it of await b.$$(".pas-set-nav-item")) if (String(await b.execute((e: HTMLElement) => (e.textContent ?? "").trim(), it)) === "Atajos") { await it.click(); break; }
       await b.pause(400);

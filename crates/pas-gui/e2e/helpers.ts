@@ -453,23 +453,39 @@ async function waitForDialogClosed(browser: Browser): Promise<void> {
   }
 }
 
-export async function addProjectViaUi(browser: Browser, repoPath: string): Promise<void> {
-  const wasStateMode =
-    (await browser
-      .$('button[data-sidebar-mode="state"]')
-      .getAttribute("aria-pressed")) === "true";
-  if (wasStateMode) {
-    await browser.$('button[data-sidebar-mode="project"]').click();
+/** Modo de agrupar de la barra lateral (desde 2026-12-08 está en el menú "Agrupar sesiones"). */
+export async function getSidebarMode(browser: Browser): Promise<"state" | "project"> {
+  await browser.$('.pas-sidebar button[aria-label="Agrupar sesiones"]').click();
+  await browser.$("[role=menu] [role=menuitemradio]").waitForDisplayed({ timeout: 3_000 });
+  const mode = (await browser.execute(() => {
+    const on = Array.from(document.querySelectorAll("[role=menu] [role=menuitemradio]")).find((e) => e.getAttribute("aria-checked") === "true") as HTMLElement | undefined;
+    return on?.innerText.trim().startsWith("Proyecto") ? "project" : "state";
+  })) as "state" | "project";
+  await browser.keys("Escape");
+  await browser.pause(200);
+  return mode;
+}
+
+export async function setSidebarMode(browser: Browser, mode: "state" | "project"): Promise<void> {
+  await browser.$('.pas-sidebar button[aria-label="Agrupar sesiones"]').click();
+  await browser.$("[role=menu] [role=menuitemradio]").waitForDisplayed({ timeout: 3_000 });
+  const label = mode === "project" ? "Proyecto" : "Estado";
+  for (const item of await browser.$$("[role=menu] [role=menuitemradio]")) {
+    if (String(await browser.execute((e: HTMLElement) => e.innerText.trim(), item as unknown as HTMLElement)).startsWith(label)) { await item.click(); break; }
   }
+  await browser.pause(400);
+}
+
+export async function addProjectViaUi(browser: Browser, repoPath: string): Promise<void> {
+  const wasStateMode = !(await browser.$(".pas-add-project").isDisplayed().catch(() => false)) && (await getSidebarMode(browser)) === "state";
+  if (wasStateMode) await setSidebarMode(browser, "project");
   await browser.$(".pas-add-project").click();
   const pathInput = await browser.$("#ap-path");
   await pathInput.waitForDisplayed({ timeout: 10_000 });
   await pathInput.setValue(repoPath);
   await browser.$('.pas-dialog-card button[type="submit"]').click();
   await waitForDialogClosed(browser);
-  if (wasStateMode) {
-    await browser.$('button[data-sidebar-mode="state"]').click();
-  }
+  if (wasStateMode) await setSidebarMode(browser, "state");
 }
 
 export async function openFakeAgentSessionViaUi(

@@ -129,7 +129,7 @@ describe("Estados con íconos y modo por agente", () => {
       if (mode !== "terminal") problems.push(`ícono de modo de la fila: ${mode}`);
 
       // Ajustes → Agentes: modo por agente, y Nueva sesión lo respeta.
-      await b.$(".pas-brand-gear").click();
+      await b.$('.pas-sidebar button[aria-label="Ajustes"]').click();
       for (const t of await b.$$("button, [role='tab']")) if ((await t.getText()).trim() === "Agentes") { await t.click(); break; }
       const ctl = b.$('[data-testid="agent-open-mode"][data-agent="agy"]');
       await ctl.waitForDisplayed({ timeout: 5_000, timeoutMsg: "Ajustes → Agentes no tiene el modo por agente" });

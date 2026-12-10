@@ -32,7 +32,7 @@ async function overflowRight(b: B, sel: string): Promise<string[]> {
   }, sel) as Promise<string[]>;
 }
 async function openSettings(b: B, section: string) {
-  await b.$(".pas-brand-gear").click();
+  await b.$('.pas-sidebar button[aria-label="Ajustes"]').click();
   await b.$(".pas-set-nav").waitForDisplayed({ timeout: 5_000 });
   for (const it of await b.$$(".pas-set-nav-item")) if ((await it.getText()).trim() === section) { await it.click(); return; }
   throw new Error("no hay sección " + section);

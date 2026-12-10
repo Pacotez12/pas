@@ -7,9 +7,9 @@
 //     Desde 2026-12-07 (mockup anillos-lugar, opción A) los anillos de cuota viven a la derecha de esta barra;
 //     el botón "te necesita" no lleva porcentajes.
 //  2. Barra lateral:
-//     - Botón `[data-testid="sidebar-compact"]` (aria-pressed) que pasa a una línea las filas que no piden nada
+//     - "Filas compactas" (menuitemcheckbox del menú "Agrupar sesiones", desde 2026-12-08) pasa a una línea las filas que no piden nada
 //       (sin subtítulo). Las que te necesitan siguen con subtítulo.
-//     - Al pasar el mouse por una fila aparecen botones con aria-label "Renombrar", "Silenciar" y "Cerrar", superpuestos:
+//     - Al pasar el mouse por una fila aparecen botones con aria-label "Más acciones" y "Cerrar" (desde 2026-12-08, mockup barra-linear; Renombrar y Silenciar están en el menú), superpuestos:
 //       el título no se mueve.
 //     - Botón `[data-testid="sidebar-collapse"]` que pliega la barra a una columna de logos con punto de estado
 //       (ancho ≤ 72 px) y la vuelve a abrir. Se recuerda al reabrir la app.
@@ -66,9 +66,14 @@ describe("ideas de Orca 1 y 2", () => {
       }, { timeout: 3_000, timeoutMsg: "el botón no salta a la sesión que espera" });
 
       // 2a. Filas compactas.
-      const compact = b.$('[data-testid="sidebar-compact"]');
-      await compact.click();
-      expect(await compact.getAttribute("aria-pressed")).toBe("true");
+      // Desde 2026-12-08 (mockup barra-linear) "Filas compactas" está en el menú "Agrupar sesiones".
+      await b.$('.pas-sidebar button[aria-label="Agrupar sesiones"]').click();
+      await b.$("[role=menu]").waitForDisplayed({ timeout: 3_000 });
+      let compactChecked: string | null = null;
+      for (const it of await b.$$("[role=menu] [role=menuitemcheckbox]")) if (String(await b.execute((e: HTMLElement) => e.innerText.trim(), it as unknown as HTMLElement)) === "Filas compactas") { await it.click(); await b.pause(200); compactChecked = "clicked"; break; }
+      expect(compactChecked, "falta Filas compactas en el menú").not.toBeNull();
+      await b.keys("Escape");
+      await b.pause(300);
       const subs = await b.execute(() => Array.from(document.querySelectorAll(".pas-sidebar [data-session-id]")).map((r) => ({
         needs: /te necesita|permiso/i.test(r.textContent ?? "") || r.querySelector(".is-need, [data-state='waiting']") !== null,
         h: r.getBoundingClientRect().height }))) as { needs: boolean; h: number }[];
@@ -79,18 +84,20 @@ describe("ideas de Orca 1 y 2", () => {
       // 2b. Acciones al pasar el mouse sin mover el título.
       const rowSel = ".pas-sidebar [data-session-id]";
       const titleBefore = await b.execute((s: string) => { const t = document.querySelector(s)!.querySelector("b, strong, .pas-srow-title, span"); return t ? t.getBoundingClientRect().left : -1; }, rowSel) as number;
+      // El menú "Agrupar sesiones" cierra con el puntero encima de una fila: sacarlo antes, si no WebKit no registra el hover.
+      await b.$(".pas-main, main, .pas-workspace").moveTo().catch(() => undefined);
       await b.$(rowSel).moveTo();
-      for (const lbl of ["Renombrar", "Silenciar", "Cerrar"]) {
+      for (const lbl of ["Más acciones", "Cerrar"]) {
         await b.$(`${rowSel} [aria-label="${lbl}"]`).waitForDisplayed({ timeout: 2_000, timeoutMsg: `no aparece ${lbl} al pasar el mouse` });
       }
       const titleAfter = await b.execute((s: string) => { const t = document.querySelector(s)!.querySelector("b, strong, .pas-srow-title, span"); return t ? t.getBoundingClientRect().left : -1; }, rowSel) as number;
       expect(titleAfter).toBe(titleBefore);
       // 2b'. (auditoría 2026-12-07, ítem 27) Los botones no tapan texto a medias: el título visible termina antes
-      //      del primer botón y se corta con «…»; los 3 botones miden lo mismo y están alineados; sin tooltip nativo (title).
+      //      del primer botón y se corta con «…»; los botones miden lo mismo y están alineados; sin tooltip nativo (title).
       const acts = await b.execute((s: string) => {
         const row = document.querySelector(s)!;
         const t = row.querySelector(".pas-srow-title") as HTMLElement;
-        const btns = ["Renombrar", "Silenciar", "Cerrar"].map((l) => row.querySelector(`[aria-label="${l}"]`) as HTMLElement);
+        const btns = ["Más acciones", "Cerrar"].map((l) => row.querySelector(`[aria-label="${l}"]`) as HTMLElement);
         const tr = t.getBoundingClientRect();
         const rs = btns.map((x) => x.getBoundingClientRect());
         return {

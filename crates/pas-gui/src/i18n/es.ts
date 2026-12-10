@@ -2,7 +2,7 @@ export const es = {
   app: {
     name: "pas",
     searchTooltip: "Abrir rápido (Ctrl+K)",
-    settingsTooltip: "Cuentas",
+    settingsTooltip: "Ajustes",
   },
   sidebar: {
     newSession: "Nueva sesión",
@@ -14,9 +14,9 @@ export const es = {
     modeState: "Estado",
     modeProject: "Proyecto",
     stateGroups: {
-      needs: "Te necesita",
+      needs: "Te necesitan",
       working: "Trabajando",
-      done: "Terminó",
+      done: "Hoy",
       interrupted: "Interrumpidas",
     },
     emptySessions: "Todavía no tenés sesiones abiertas.",

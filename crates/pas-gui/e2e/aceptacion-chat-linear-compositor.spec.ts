@@ -86,7 +86,7 @@ describe("Chat Linear · compositor y cabecera", () => {
         return /Cambios\s*1/.test(t);
       }, { timeout: 20_000, timeoutMsg: "'Cambios' no muestra la cantidad" });
 
-      await b.$('.pas-chat-pane [aria-label="Más acciones"], [aria-label="Más acciones"]').click();
+      await b.$('.pas-chat-pane [aria-label="Más acciones"]').click(); // 2026-12-08: las filas de la barra también tienen "Más acciones"
       const items = (await b.execute(() => Array.from(document.querySelectorAll('[role="menu"] [role="menuitem"]')).map((e) => (e.textContent ?? "").trim()))) as string[];
       for (const n of ["Dividir a la derecha", "Dividir abajo", "Renombrar", "Cerrar sesión"]) {
         expect(items.some((t) => t.startsWith(n)), `falta '${n}' en Más acciones`).toBe(true);

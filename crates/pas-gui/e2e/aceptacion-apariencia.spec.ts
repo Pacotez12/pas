@@ -17,7 +17,7 @@ type B = WebdriverIO.Browser;
 const lum = (rgb: string) => { const [r, g, bl] = rgb.match(/\d+/g)!.map(Number); return (0.2126 * r + 0.7152 * g + 0.0722 * bl) / 255; };
 const bodyBg = (b: B) => b.execute(() => getComputedStyle(document.body).backgroundColor) as Promise<string>;
 async function openAppearance(b: B) {
-  await b.$(".pas-brand-gear").click();
+  await b.$('.pas-sidebar button[aria-label="Ajustes"]').click();
   await b.$(".pas-set-nav").waitForDisplayed({ timeout: 5_000 });
   const labels: string[] = [];
   for (const it of await b.$$(".pas-set-nav-item")) labels.push((await it.getText()).trim());

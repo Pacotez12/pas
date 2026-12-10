@@ -84,7 +84,7 @@ describe("Rumbo Linear: sin pastillas", () => {
 
       for (const v of ["Todos", "Uso", "Recurrentes", "Cuentas", "Skills y MCP"]) { await nav(b, v); problems.push(...(await pills(b, v))); }
 
-      await b.$(".pas-brand-gear").click();
+      await b.$('.pas-sidebar button[aria-label="Ajustes"]').click();
       await b.$(".pas-set-nav").waitForDisplayed({ timeout: 5_000 });
       for (const sec of ["General", "Agentes", "Git"]) {
         for (const it of await b.$$(".pas-set-nav-item")) if (String(await b.execute((e: HTMLElement) => (e.textContent ?? "").trim(), it)) === sec) { await it.click(); break; }

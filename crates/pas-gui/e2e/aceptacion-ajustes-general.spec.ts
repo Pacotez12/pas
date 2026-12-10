@@ -13,7 +13,7 @@ describe("Ajustes · General", () => {
       await ctx.startPasd();
       const b = await ctx.openApp();
 
-      await b.$(".pas-brand-gear").click();
+      await b.$('.pas-sidebar button[aria-label="Ajustes"]').click();
       const general = b.$('[data-testid="settings-general"]');
       await general.waitForDisplayed({ timeout: 5_000, timeoutMsg: "el engranaje no abrió Ajustes · General" });
       expect(await b.$(".pas-set-nav-item.is-active").getText()).toContain("General");

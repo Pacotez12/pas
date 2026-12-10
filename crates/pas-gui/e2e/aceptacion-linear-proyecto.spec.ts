@@ -2,7 +2,7 @@
 // tienen que ser las mismas que en "Estado": 28 px, un renglón, sin subtítulo, título centrado con los íconos,
 // hora a la derecha y columnas alineadas entre filas. Escrita por el orquestador; no se cambia para que pase.
 import { describe, expect, it } from "vitest";
-import { E2EContext, addProjectViaUi, answerTrustIfAsked, openFakeAgentSessionViaUi, waitForPaneText } from "./helpers";
+import { E2EContext, addProjectViaUi, answerTrustIfAsked, openFakeAgentSessionViaUi, waitForPaneText, setSidebarMode } from "./helpers";
 
 describe("Rumbo Linear: filas en vista Proyecto", () => {
   it("misma fila densa y alineada que en Estado", async () => {
@@ -15,8 +15,11 @@ describe("Rumbo Linear: filas en vista Proyecto", () => {
       await addProjectViaUi(b, repo);
       for (let i = 0; i < 2; i++) { await openFakeAgentSessionViaUi(b, {}); await answerTrustIfAsked(b); }
       await waitForPaneText(b, 0, "fake-agent listo");
-      for (const seg of await b.$$(".pas-sb-seg button")) if ((await b.execute((e: HTMLElement) => e.textContent ?? "", seg)).trim() === "Proyecto") { await seg.click(); break; }
+      await setSidebarMode(b, "project");
       await b.pause(400);
+      // Con el puntero encima, una fila muestra sus acciones en lugar de la hora (mockup barra-linear): medir sin hover.
+      await b.$(".pas-main, main, .pas-workspace").moveTo().catch(() => undefined);
+      await b.pause(300);
       const rows = (await b.execute(() => {
         const out: { h: number; sub: boolean; titleMid: number; iconMids: number[]; timeRight: number | null; titleLeft: number }[] = [];
         for (const r of Array.from(document.querySelectorAll(".pas-sidebar button[data-session-id], .pas-sidebar .pas-ses"))) {

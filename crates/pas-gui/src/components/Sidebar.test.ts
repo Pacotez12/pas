@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -105,13 +107,38 @@ function baseProps(overrides: Record<string, unknown> = {}) {
 }
 
 describe("Sidebar (avatares, franja de repos y filas)", () => {
-  it("muestra foto del dueño de GitHub e iniciales de fallback en la vista por proyecto", () => {
+  it("mantiene cabecera, cuotas y horas en filas compactas", () => {
+    const css = fs.readFileSync(path.resolve(__dirname, "../sidebar.css"), "utf8");
+    expect(css).toMatch(/\.pas-brand-btn\.pas-new-btn\s*\{[^}]*margin:\s*0/);
+    expect(css).toMatch(/\.pas-quota-item\s*\{[^}]*height:\s*24px/);
+    expect(css).toMatch(/\.pas-st-right\s*\{[^}]*justify-self:\s*end/);
+  });
+
+  it("renderiza la cabecera Linear y filas de sesiones con logo del agente", () => {
+    const html = renderToStaticMarkup(createElement(Sidebar, baseProps({
+      viewMode: "state",
+      sessions: [
+        ...baseProps().sessions,
+        makeSession("s-done", { state: "exited", code: 0 }, { state_changed_at: Date.now() }),
+      ],
+    })));
+
+    expect(html).toContain('aria-label="Buscar"');
+    expect(html).toContain('aria-label="Nueva sesión"');
+    expect(html).toContain('aria-label="Ajustes"');
+    expect(html).toContain('aria-label="Agrupar sesiones"');
+    expect(html).toContain(">Te necesitan<");
+    expect(html).toContain(">Hoy<");
+    expect(html).not.toContain(">Te necesita<");
+    expect(html).not.toContain(">Terminó<");
+    expect(html).toContain("pas-agent-logo");
+  });
+
+  it("muestra carpetas grises para los proyectos en la vista por proyecto", () => {
     const html = renderToStaticMarkup(createElement(Sidebar, baseProps()));
-    expect(html).toContain('data-testid="project-avatar"');
-    expect(html).toContain("https://github.com/pacotez12.png?size=64");
-    expect(html).toContain('referrerPolicy="no-referrer"');
-    expect(html).toContain('loading="lazy"');
-    expect(html).toContain(">SI<");
+    expect(html).toContain("pas-project-folder");
+    expect(html).not.toContain("project-avatar");
+    expect(html).not.toContain("background-color");
   });
 
   it("marca las filas interrumpidas con is-interrupted", () => {

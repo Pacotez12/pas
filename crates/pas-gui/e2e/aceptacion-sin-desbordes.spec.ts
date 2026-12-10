@@ -109,7 +109,7 @@ describe("Sin desbordes", () => {
             await check(name, w, collapsed);
           }
           // Cada sección de Ajustes.
-          await b.$(".pas-brand-gear").click();
+          await b.$('.pas-sidebar button[aria-label="Ajustes"]').click();
           await b.$(".pas-set-nav").waitForDisplayed({ timeout: 5_000 });
           const n = (await b.$$(".pas-set-nav-item")).length;
           for (let i = 0; i < n; i++) {

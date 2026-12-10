@@ -212,16 +212,12 @@ describe("ideas de Orca 2: Sidebar compacto, acciones hover y modo plegado", () 
     };
   }
 
-  it("muestra acciones Renombrar, Silenciar y Cerrar dentro de cada fila de sesión sin atributo title", () => {
+  it("muestra el menú de acciones y Cerrar dentro de cada fila de sesión", () => {
     const html = renderToStaticMarkup(createElement(Sidebar, baseSidebarProps()));
-    expect(html).toContain('data-testid="sidebar-compact"');
-    expect(html).toContain('aria-pressed="false"');
+    expect(html).toContain('aria-label="Agrupar sesiones"');
     expect(html).toContain('data-testid="sidebar-collapse"');
-    expect(html).toContain('aria-label="Renombrar"');
-    expect(html).toContain('aria-label="Silenciar"');
+    expect(html).toContain('aria-label="Más acciones"');
     expect(html).toContain('aria-label="Cerrar"');
-    expect(html).not.toContain('title="Renombrar"');
-    expect(html).not.toContain('title="Silenciar"');
     expect(html).not.toContain('title="Cerrar"');
   });
 

@@ -2,7 +2,7 @@
 // Escrita por el orquestador; no se cambia para que pase.
 import net from "node:net";
 import { describe, expect, it } from "vitest";
-import { E2EContext, addProjectViaUi, answerTrustIfAsked, openFakeAgentSessionViaUi } from "./helpers";
+import { E2EContext, addProjectViaUi, answerTrustIfAsked, openFakeAgentSessionViaUi, setSidebarMode } from "./helpers";
 
 function rpc(socket: string, method: string, params: unknown): Promise<any> {
   return new Promise((resolve, reject) => {
@@ -45,7 +45,7 @@ describe("P12 puertos en la GUI", () => {
       expect(await strip.getText()).toMatch(/python/);
 
       // Proyectos → ⋯ → Puertos: la tabla muestra el bloque y lo que escucha.
-      for (const x of await b.$$(".pas-sidebar button")) if ((await x.getText()).trim() === "Proyecto") { await x.click(); break; }
+      await setSidebarMode(b, "project");
       const fam = (await b.$$(".pas-fam"))[0];
       await fam.click({ button: "right" });
       await b.$(".pas-menu").waitForDisplayed({ timeout: 3_000 });
