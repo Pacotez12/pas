@@ -716,8 +716,7 @@ html.pas-reduced-motion .pas-state-icon.is-waiting { animation: none; }
   margin: 8px 12px;
   padding: 10px 14px;
   border: 1px solid var(--line);
-  border-left: 3px solid var(--mu);
-  border-radius: 10px;
+  border-radius: 6px;
   background: var(--surf);
 }
 .pas-interrupted-copy { display: grid; gap: 2px; flex: 1; min-width: 0; }

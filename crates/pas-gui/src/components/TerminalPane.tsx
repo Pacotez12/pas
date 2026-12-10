@@ -719,7 +719,7 @@ export function TerminalPane({
             <b>{es.pane.interruptedMessage}</b>
             <span>{es.pane.interruptedDetail}{session?.history_truncated ? " Historial recortado." : ""}</span>
           </div>
-          <button type="button" className="pas-btn pas-btn-sm" onClick={() => void onCloseInterrupted?.()}>
+          <button type="button" className="pas-btn pas-btn-sm is-ghost" onClick={() => void onCloseInterrupted?.()}>
             {es.pane.closeExited}
           </button>
           <button type="button" className="pas-btn pas-btn-sm is-primary" onClick={() => void Promise.resolve(onResumeInterrupted?.()).catch((err) => {

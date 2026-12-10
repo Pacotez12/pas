@@ -78,6 +78,22 @@ describe("Rumbo Linear: controles sin forma de píldora", () => {
       await b.$(".pas-sidebar [data-session-id]").click();
       await b.$('[data-testid="interrupted-band"]').waitForDisplayed({ timeout: 5_000 });
       problems.push(...(await pildoras(b, "franja interrumpida")));
+      // 2026-12-09 (captura del usuario "pildoras aun!!"): la franja no es una tarjeta redondeada con barra a la izquierda;
+      // radio ≤ 6 px, borde izquierdo igual a los otros, y el botón secundario sin caja (sin fondo ni borde en reposo).
+      problems.push(...((await b.execute(() => {
+        const out: string[] = [];
+        const band = document.querySelector('[data-testid="interrupted-band"]') as HTMLElement;
+        const cs = getComputedStyle(band);
+        if (parseFloat(cs.borderTopLeftRadius) > 6) out.push(`franja: radio ${cs.borderTopLeftRadius} (máx 6px)`);
+        if (parseFloat(cs.borderLeftWidth) > parseFloat(cs.borderTopWidth)) out.push(`franja: barra a la izquierda de ${cs.borderLeftWidth}`);
+        const sec = Array.from(band.querySelectorAll("button")).find((x) => (x as HTMLElement).innerText.trim() === "Cerrar") as HTMLElement | undefined;
+        if (sec) {
+          const bs = getComputedStyle(sec);
+          if (!/rgba\([^)]*,\s*0\)|transparent/.test(bs.backgroundColor)) out.push(`franja: "Cerrar" tiene fondo ${bs.backgroundColor}`);
+          if (parseFloat(bs.borderTopWidth) > 0 && bs.borderTopStyle !== "none" && !/rgba\([^)]*,\s*0\)|transparent/.test(bs.borderTopColor)) out.push("franja: \"Cerrar\" tiene borde");
+        } else out.push('franja: no encuentro "Cerrar"');
+        return out;
+      })) as string[]));
 
       // Chat (compositor) y una sesión que te necesita para Todos.
       await b.$(".pas-new-btn").click();
@@ -93,7 +109,7 @@ describe("Rumbo Linear: controles sin forma de píldora", () => {
 
       for (const v of ["Todos", "Uso", "Recurrentes", "Cuentas", "Skills y MCP"]) { await nav(b, v); problems.push(...(await pildoras(b, v))); }
 
-      await b.$(".pas-brand-gear").click();
+      await b.$('.pas-sidebar button[aria-label="Ajustes"]').click();
       await b.$(".pas-set-nav").waitForDisplayed({ timeout: 5_000 });
       const n = (await b.$$(".pas-set-nav-item")).length;
       for (let i = 0; i < n; i++) {
