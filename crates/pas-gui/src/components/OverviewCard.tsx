@@ -5,6 +5,7 @@ import {
   TerminalWindow,
 } from "@phosphor-icons/react";
 import type { PermissionChoice } from "../api/pas";
+import { es } from "../i18n/es";
 import type { OverviewCard as OverviewCardModel } from "../state/overview";
 import { formatCountdown } from "../state/sidebar";
 import { AgentLogo } from "./AgentLogo";
@@ -197,7 +198,7 @@ export function OverviewCard({
             <div className="pas-ov-sub">
               {card.summary.todos && (
                 <span>
-                  To-dos {card.summary.todos.done} de {card.summary.todos.total}
+                  {es.chat.todosTitle} {es.chat.todosProgress(card.summary.todos.done, card.summary.todos.total)}
                 </span>
               )}
               {card.summary.todos && card.summary.files && <span>·</span>}

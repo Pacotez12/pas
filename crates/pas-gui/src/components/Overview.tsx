@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
-import { ArrowSquareOut, CaretDown, CaretUp, Checks } from "@phosphor-icons/react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowSquareOut, CaretDown, CaretUp, Checks, Plus } from "@phosphor-icons/react";
+import pasMarkUrl from "../assets/pas-mark-sin-broche.svg";
 import type {
   AccountInfo,
   PermissionChoice,
@@ -11,7 +12,13 @@ import { api } from "../api/pas";
 import { es } from "../i18n/es";
 import "../overview.css";
 import type { ChatItem } from "../state/chat";
-import { buildOverview, countFinishedToday, doneColumnLabels } from "../state/overview";
+import {
+  buildOverview,
+  doneColumnLabels,
+  outsideConversationKey,
+  resolveOverviewVisibility,
+  resumeOutsideConversation,
+} from "../state/overview";
 import type { SidebarViewMode } from "../state/sidebar";
 import { OverviewCard } from "./OverviewCard";
 import { StateIcon } from "./SessionStateIndicator";
@@ -53,7 +60,7 @@ export function Overview({
   onPermission,
   onReopenSession,
   onMarkAllSeen,
-  onNewSession: _onNewSession,
+  onNewSession,
   onOpenWindow,
 }: OverviewProps) {
   const [now, setNow] = useState<number>(() => Date.now());
@@ -62,6 +69,8 @@ export function Overview({
   const [outside, setOutside] = useState<ExternalConversation[]>([]);
   const [selectedOutside, setSelectedOutside] = useState<string | null>(null);
   const [outsideError, setOutsideError] = useState<string | null>(null);
+  const [resumingOutsideKey, setResumingOutsideKey] = useState<string | null>(null);
+  const resumingOutsideRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     void api.externalList().then(setOutside).catch((err) => setOutsideError(String(err)));
@@ -91,23 +100,6 @@ export function Overview({
     return () => window.clearInterval(id);
   }, [hasActiveTimers]);
 
-  const outsideSection = (
-    <section data-testid="outside-conversations" className="pas-ov-outside" aria-label="Fuera de pas">
-      <h2>Fuera de pas</h2>
-      {outsideError && <p role="alert">{outsideError}</p>}
-      {outside.map((item) => {
-        const key = `${item.agent}:${item.id}`;
-        const selected = selectedOutside === key;
-        const logo: AgentLogoKind = item.agent === "agy" ? "antigravity" : item.agent;
-        return <article key={key} data-testid="outside-row" data-id={item.id} className={selected ? "is-selected" : ""} onClick={() => setSelectedOutside(key)}>
-          <AgentLogo agent={logo} />
-          <div><strong>{item.title || "Sin título"}</strong><p>{item.last_message}</p><small>{item.cwd}</small></div>
-          {selected && <button type="button" onClick={(e) => { e.stopPropagation(); void api.externalResume(item.agent, item.id).then((session) => onOpenSession(session.id)).catch((err) => setOutsideError(String(err))); }}>Seguir en pas</button>}
-        </article>;
-      })}
-    </section>
-  );
-
   const columns = buildOverview({
     sessions,
     projectsById,
@@ -118,16 +110,66 @@ export function Overview({
     now,
   });
 
-  const needsCount = sessions.filter((s) => s.state.state === "waiting").length;
-  const workingCount = sessions.filter((s) => s.state.state === "running").length;
-  const finishedTodayCount = countFinishedToday(sessions, now);
   const summaryParts = [
     sessions.length === 1 ? "1 sesión" : `${sessions.length} sesiones`,
   ];
+  const needsCount = sessions.filter((s) => s.state.state === "waiting").length;
+  const workingCount = sessions.filter((s) => s.state.state === "running").length;
   if (needsCount > 0) summaryParts.push(needsCount === 1 ? "1 te necesita" : `${needsCount} te necesitan`);
   if (workingCount > 0) summaryParts.push(`${workingCount} trabajando`);
   const doneColumn = columns.find((col) => col.id === "done");
   const inactive = doneColumn?.inactive ?? [];
+  const { showEmptyState, showInactive, showOutside } = resolveOverviewVisibility({
+    sessionCount: sessions.length,
+    viewMode,
+    inactiveCount: inactive.length,
+    outsideCount: outside.length,
+    hasOutsideError: outsideError !== null,
+  });
+
+  const outsideSection = showOutside ? (
+    <section data-testid="outside-conversations" className="pas-ov-outside" aria-label="Fuera de pas">
+      <h2>Fuera de pas</h2>
+      {outsideError && <p role="alert">{outsideError}</p>}
+      {outside.map((item) => {
+        const key = outsideConversationKey(item);
+        const selected = selectedOutside === key;
+        const logo: AgentLogoKind = item.agent === "agy" ? "antigravity" : item.agent;
+        return <article key={key} data-testid="outside-row" data-id={item.id} className={selected ? "is-selected" : ""} onClick={() => setSelectedOutside(key)}>
+          <AgentLogo agent={logo} />
+          <div><strong>{item.title || "Sin título"}</strong><p>{item.last_message}</p><small>{item.cwd}</small></div>
+          {selected && (
+            <button
+              type="button"
+              disabled={resumingOutsideKey === key}
+              onClick={(e) => {
+                e.stopPropagation();
+                void resumeOutsideConversation({
+                  item,
+                  inFlight: resumingOutsideRef.current,
+                  invoke: (agent, id, opts) => api.externalResume(agent, id, opts),
+                  onStart: (k) => {
+                    setOutsideError(null);
+                    setResumingOutsideKey(k);
+                  },
+                  onDone: () => setResumingOutsideKey(null),
+                  onOpenSession: (sessionId) => {
+                    setOutside((prev) =>
+                      prev.filter((x) => outsideConversationKey(x) !== key),
+                    );
+                    onOpenSession(sessionId);
+                  },
+                  onError: (err) => setOutsideError(err),
+                });
+              }}
+            >
+              Seguir en pas
+            </button>
+          )}
+        </article>;
+      })}
+    </section>
+  ) : null;
 
   return (
     <section className="pas-ov" aria-label="Todos">
@@ -211,96 +253,92 @@ export function Overview({
           )}
         </div>} />
 
-      <div className="pas-ov-counts" data-testid="ov-counts">
-        <div className="pas-ov-count">
-          <p className="pas-serif" style={{ color: "var(--need)" }}>{needsCount}</p>
-          <small>{es.overview.counts.needs}</small>
+      {showEmptyState ? (
+        <div className={`pas-ov-empty${showOutside ? " has-outside" : ""}`} role="status">
+          <img src={pasMarkUrl} alt="" className="pas-ov-empty-mark" />
+          <p>{es.overview.emptyBody}</p>
+          <button
+            type="button"
+            className="pas-empty-cta"
+            onClick={onNewSession}
+          >
+            <Plus size={16} aria-hidden="true" />
+            <span>{es.overview.emptyAction}</span>
+          </button>
         </div>
-        <div className="pas-ov-count">
-          <p className="pas-serif">{workingCount}</p>
-          <small>{es.overview.counts.working}</small>
-        </div>
-        <div className="pas-ov-count">
-          <p className="pas-serif" style={{ color: "var(--mu)" }}>{finishedTodayCount}</p>
-          <small>{es.overview.counts.finishedToday}</small>
-        </div>
-      </div>
+      ) : (
+        <div className={`pas-ov-cols${viewMode === "project" ? " is-project" : ""}`}>
+          {columns.map((col) => {
+            const isDone = col.id === "done";
+            const doneLabels = isDone
+              ? doneColumnLabels(col.cards.length, col.inactive?.length ?? 0)
+              : null;
+            return (
+              <div key={col.id} className="pas-ov-col" data-overview-col={col.id}>
+                <div className="pas-ov-colh">
+                  {col.id === "needs" && <StateIcon state={{ state: "waiting" }} hasWorked />}
+                  {col.id === "working" && <StateIcon state={{ state: "running" }} hasWorked />}
+                  {col.id === "done" && <StateIcon state={{ state: "idle" }} hasWorked />}
+                  {col.id === "interrupted" && <StateIcon state={{ state: "interrupted" }} hasWorked />}
+                  <span>{col.title}</span>
+                  <small>
+                    {doneLabels?.count ?? col.cards.length}
+                  </small>
+                  {isDone && col.cards.length > 0 && (
+                    <button
+                      type="button"
+                      className="pas-ov-markall"
+                      onClick={() =>
+                        onMarkAllSeen(col.cards.map((c) => c.sessionId))
+                      }
+                    >
+                      <Checks size={16} />
+                      <span>Marcar vistas</span>
+                    </button>
+                  )}
+                </div>
 
-      <div className={`pas-ov-cols${viewMode === "project" ? " is-project" : ""}`}>
-        {columns.map((col) => {
-          const isDone = col.id === "done";
-          const doneLabels = isDone
-            ? doneColumnLabels(col.cards.length, col.inactive?.length ?? 0)
-            : null;
-          return (
-            <div key={col.id} className="pas-ov-col" data-overview-col={col.id}>
-              <div className="pas-ov-colh">
-                {col.id === "needs" && <StateIcon state={{ state: "waiting" }} hasWorked />}
-                {col.id === "working" && <StateIcon state={{ state: "running" }} hasWorked />}
-                {col.id === "done" && <StateIcon state={{ state: "idle" }} hasWorked />}
-                {col.id === "interrupted" && <StateIcon state={{ state: "interrupted" }} hasWorked />}
-                <span>{col.title}</span>
-                <small>
-                  {doneLabels?.count ?? col.cards.length}
-                </small>
-                {isDone && col.cards.length > 0 && (
-                  <button
-                    type="button"
-                    className="pas-ov-markall"
-                    onClick={() =>
-                      onMarkAllSeen(col.cards.map((c) => c.sessionId))
-                    }
-                  >
-                    <Checks size={16} />
-                    <span>Marcar vistas</span>
-                  </button>
-                )}
+                <div className="pas-ov-col-scroll">
+                  {col.cards.length === 0 ? (
+                    <div className="pas-ov-empty-col">{doneLabels?.empty ?? "Nada acá"}</div>
+                  ) : (
+                    col.cards.map((card) => (
+                      <OverviewCard
+                        key={card.sessionId}
+                        card={card}
+                        showStateDot={viewMode === "project"}
+                        onOpen={onOpenSession}
+                        onPermission={onPermission}
+                        onReopen={onReopenSession}
+                      />
+                    ))
+                  )}
+                </div>
               </div>
+            );
+          })}
+        </div>
+      )}
 
-              <div className="pas-ov-col-scroll">
-                {col.cards.length === 0 ? (
-                  <div className="pas-ov-empty-col">{doneLabels?.empty ?? "Nada acá"}</div>
-                ) : (
-                  col.cards.map((card) => (
-                    <OverviewCard
-                      key={card.sessionId}
-                      card={card}
-                      showStateDot={viewMode === "project"}
-                      onOpen={onOpenSession}
-                      onPermission={onPermission}
-                      onReopen={onReopenSession}
-                    />
-                  ))
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {viewMode === "state" && (
+      {showInactive && (
         <div className="pas-ov-inactive">
           <button
             type="button"
             className="pas-ov-idlebox"
-            aria-expanded={inactive.length > 0 ? inactiveOpen : undefined}
-            disabled={inactive.length === 0}
-            onClick={() => {
-              if (inactive.length > 0) setInactiveOpen((prev) => !prev);
-            }}
+            aria-expanded={inactiveOpen}
+            onClick={() => setInactiveOpen((prev) => !prev)}
           >
             <span className="pas-dot-idle" aria-hidden="true" />
             <span>
               <b>Inactivas</b> {inactive.length} · ya vistas
             </span>
-            {inactive.length > 0 &&
-              (inactiveOpen ? (
-                <CaretUp size={16} style={{ marginLeft: "auto" }} />
-              ) : (
-                <CaretDown size={16} style={{ marginLeft: "auto" }} />
-              ))}
+            {inactiveOpen ? (
+              <CaretUp size={16} style={{ marginLeft: "auto" }} />
+            ) : (
+              <CaretDown size={16} style={{ marginLeft: "auto" }} />
+            )}
           </button>
-          {inactiveOpen && inactive.length > 0 && (
+          {inactiveOpen && (
             <div className="pas-ov-inactive-grid">
               {inactive.map((card) => (
                 <OverviewCard

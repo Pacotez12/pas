@@ -15,7 +15,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { E2EContext } from "./helpers";
+import { E2EContext, setQuotaStyle } from "./helpers";
 
 function rpc(socket: string, method: string, params: unknown): Promise<any> {
   return new Promise((resolve, reject) => {
@@ -49,6 +49,7 @@ describe("Tarjeta de cuenta y anillos", () => {
         five_hour: { used_percentage: 61, resets_at: now + 3000 }, seven_day: { used_percentage: 20, resets_at: now + 86400 * 2 } } } });
       const b = await ctx.openApp();
       await b.setWindowSize(1600, 1000);
+      await setQuotaStyle(b, "justa");
 
       // (2026-12-08 rumbo Linear §4) Cuota como logo + porcentaje al pie de la barra lateral; sin anillos.
       const ring = b.$(`.pas-sidebar [data-testid="quota-item"][data-account-id="${tr.id}"]`);

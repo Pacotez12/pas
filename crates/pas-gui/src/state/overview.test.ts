@@ -2,7 +2,17 @@ import { describe, expect, it, vi } from "vitest";
 import type { AccountInfo, ProjectInfo, SessionInfo, SessionState } from "../api/pas";
 import type { ChatItem } from "./chat";
 import type { GuiLayout } from "./layout";
-import { buildOverview, countFinishedToday, doneColumnLabels, loadSeen, markAllSeen, markSeen, paletteTabs } from "./overview";
+import {
+  buildOverview,
+  countFinishedToday,
+  doneColumnLabels,
+  finishedTodaySessions,
+  loadSeen,
+  markAllSeen,
+  markSeen,
+  paletteTabs,
+  resumeOutsideConversation,
+} from "./overview";
 
 function makeSession(
   id: string,
@@ -346,9 +356,89 @@ describe("overview state", () => {
     expect(countFinishedToday(sessions, midToday)).toBe(4);
   });
 
+  it("finishedTodaySessions unifica la cuenta de hoy para Todos y la barra", () => {
+    const startOfToday = new Date(2026, 11, 7, 0, 0, 0, 0).getTime();
+    const midToday = new Date(2026, 11, 7, 15, 0, 0, 0).getTime();
+    const sessions: SessionInfo[] = [
+      makeSession("done-ms", { state: "exited", code: 0 }, { state_changed_at: midToday }),
+      makeSession("done-s", { state: "idle" }, {
+        state_changed_at: Math.floor((startOfToday + 60_000) / 1000),
+      }),
+      makeSession("done-old", { state: "exited", code: 0 }, { state_changed_at: startOfToday - 1 }),
+      makeSession("working", { state: "running" }, { state_changed_at: midToday }),
+    ];
+
+    expect(finishedTodaySessions(sessions, midToday).map((s) => s.id)).toEqual([
+      "done-ms",
+      "done-s",
+    ]);
+  });
+
   it("doneColumnLabels: el total coincide con la barra y, si ya viste todas, no dice 'Nada acá'", () => {
     expect(doneColumnLabels(0, 0)).toEqual({ count: "0", empty: "Nada acá" });
     expect(doneColumnLabels(1, 1)).toEqual({ count: "2 · 1 sin ver", empty: "Nada acá" });
     expect(doneColumnLabels(0, 2)).toEqual({ count: "2", empty: "Ya las viste: están en Inactivas" });
+  });
+
+  it("resumeOutsideConversation envía accountId + operationId, enfoca sesión existente y evita doble disparo", async () => {
+    const calls: Array<{ agent: string; id: string; accountId: string | null; operationId: string }> = [];
+    let resolvePending!: (v: { id: string; existing?: boolean }) => void;
+    const invoke = vi.fn(
+      (agent: string, id: string, opts: { accountId?: string | null; operationId?: string | null }) => {
+        calls.push({
+          agent,
+          id,
+          accountId: opts.accountId ?? null,
+          operationId: opts.operationId ?? "",
+        });
+        return new Promise<{ id: string; existing?: boolean }>((r) => {
+          resolvePending = r;
+        });
+      },
+    );
+    const opened: string[] = [];
+    const errors: string[] = [];
+    const inFlight = new Set<string>();
+    const item = {
+      agent: "claude" as const,
+      id: "conv-1",
+      title: "Prueba",
+      last_message: "ok",
+      cwd: "/tmp/repo",
+      project_id: null,
+      account_id: "acc-1",
+      modified_at: 100,
+    };
+
+    const p1 = resumeOutsideConversation({
+      item,
+      inFlight,
+      invoke,
+      onOpenSession: (id) => opened.push(id),
+      onError: (e) => errors.push(e),
+      nextOperationId: () => "op-1",
+    });
+    const p2 = resumeOutsideConversation({
+      item,
+      inFlight,
+      invoke,
+      onOpenSession: (id) => opened.push(id),
+      onError: (e) => errors.push(e),
+      nextOperationId: () => "op-2",
+    });
+
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(calls[0]).toEqual({
+      agent: "claude",
+      id: "conv-1",
+      accountId: "acc-1",
+      operationId: "op-1",
+    });
+
+    resolvePending({ id: "ses-existente", existing: true });
+    await Promise.all([p1, p2]);
+    expect(opened).toEqual(["ses-existente"]);
+    expect(errors).toEqual([]);
+    expect(inFlight.size).toBe(0);
   });
 });

@@ -1,16 +1,27 @@
-import type { AccountInfo, ProjectInfo, SessionInfo } from "../api/pas";
+import type {
+  AccountInfo,
+  ExtensionAgent,
+  ExternalConversation,
+  ExternalResumeOptions,
+  ExternalResumeResult,
+  ProjectInfo,
+  SessionInfo,
+} from "../api/pas";
 import type { AgentLogoKind } from "../components/AgentLogo";
 import { es } from "../i18n/es";
 import { diffTotals, groupTurns, type ChatItem } from "./chat";
 import { listTabSessions, type GuiLayout } from "./layout";
 import {
   formatSince,
+  finishedTodaySessions,
   groupByState,
   sessionAgentLogoKind,
   sessionChangedAtMs,
   sessionDisplayTitle,
   type SidebarViewMode,
 } from "./sidebar";
+
+export { finishedTodaySessions } from "./sidebar";
 
 export const OVERVIEW_SEEN_KEY = "pas.overview.seenAt";
 
@@ -321,22 +332,7 @@ export function countFinishedToday(
   sessions: readonly SessionInfo[],
   nowMs = Date.now(),
 ): number {
-  const today = new Date(nowMs);
-  const y = today.getFullYear();
-  const m = today.getMonth();
-  const d = today.getDate();
-  let count = 0;
-  for (const s of groupByState(sessions).done) {
-    const ended = new Date(sessionChangedAtMs(s));
-    if (
-      ended.getFullYear() === y &&
-      ended.getMonth() === m &&
-      ended.getDate() === d
-    ) {
-      count += 1;
-    }
-  }
-  return count;
+  return finishedTodaySessions(sessions, nowMs).length;
 }
 
 export function doneColumnLabels(
@@ -347,4 +343,70 @@ export function doneColumnLabels(
     count: `${unseen + seen}${unseen > 0 ? es.overview.done.unseen(unseen) : ""}`,
     empty: unseen === 0 && seen > 0 ? es.overview.done.emptySeen : es.overview.done.empty,
   };
+}
+
+export function resolveOverviewVisibility(input: {
+  sessionCount: number;
+  viewMode: SidebarViewMode;
+  inactiveCount: number;
+  outsideCount: number;
+  hasOutsideError: boolean;
+}): {
+  showEmptyState: boolean;
+  showInactive: boolean;
+  showOutside: boolean;
+} {
+  const hasSessions = input.sessionCount > 0;
+  return {
+    showEmptyState: !hasSessions,
+    showInactive: hasSessions && input.viewMode === "state" && input.inactiveCount > 0,
+    showOutside: input.outsideCount > 0 || input.hasOutsideError,
+  };
+}
+
+export function outsideConversationKey(
+  item: Pick<ExternalConversation, "agent" | "account_id" | "id">,
+): string {
+  return `${item.agent}:${item.account_id ?? ""}:${item.id}`;
+}
+
+function defaultOperationId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `op-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export async function resumeOutsideConversation(params: {
+  item: ExternalConversation;
+  inFlight: Set<string>;
+  invoke: (
+    agent: ExtensionAgent,
+    id: string,
+    opts: ExternalResumeOptions,
+  ) => Promise<ExternalResumeResult>;
+  onOpenSession: (sessionId: string) => void;
+  onError: (message: string) => void;
+  onStart?: (key: string) => void;
+  onDone?: (key: string) => void;
+  nextOperationId?: () => string;
+}): Promise<void> {
+  const key = outsideConversationKey(params.item);
+  if (params.inFlight.has(key)) return;
+  params.inFlight.add(key);
+  params.onStart?.(key);
+  const operationId = (params.nextOperationId ?? defaultOperationId)();
+  try {
+    const session = await params.invoke(params.item.agent, params.item.id, {
+      accountId: params.item.account_id,
+      operationId,
+      callerKey: "overview",
+    });
+    params.onOpenSession(session.id);
+  } catch (err) {
+    params.onError(String(err));
+  } finally {
+    params.inFlight.delete(key);
+    params.onDone?.(key);
+  }
 }
