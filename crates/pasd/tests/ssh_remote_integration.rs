@@ -22,11 +22,26 @@ struct LocalPasd {
 
 impl LocalPasd {
     fn start() -> Self {
+        Self::start_with_mode(false)
+    }
+
+    fn start_offline() -> Self {
+        Self::start_with_mode(true)
+    }
+
+    fn start_with_mode(offline: bool) -> Self {
         let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
             .canonicalize()
             .expect("raíz del repositorio");
-        run_status(&repo.join(TESTBED), &["up"]);
+        run_status(
+            &repo.join(TESTBED),
+            if offline {
+                &["up", "--offline"]
+            } else {
+                &["up"]
+            },
+        );
 
         let root = tempdir().expect("directorio local de prueba").keep();
         let home = root.join("home");
@@ -84,6 +99,19 @@ impl LocalPasd {
             "verificación SSH: {}",
             text(&output)
         );
+    }
+
+    fn verify_remote_network_is_offline(&self) {
+        for command in [
+            "curl --fail --silent --show-error --max-time 2 https://github.com",
+            "timeout 3 getent hosts github.com",
+        ] {
+            let output = self.ssh(command);
+            assert!(
+                !output.status.success(),
+                "la red no está aislada: {command}"
+            );
+        }
     }
 
     fn ssh(&self, command: &str) -> Output {
@@ -182,6 +210,34 @@ async fn remote_install_forward_list_terminal_pause_and_reconnect() {
     let mut reconnected = Client::connect_socket(&socket).await.unwrap();
     let after: Vec<Value> = reconnected.call("session.list", json!({})).await.unwrap();
     assert!(after.iter().any(|session| session["id"] == session_id));
+}
+
+#[tokio::test]
+#[ignore = "requiere podman y se ejecuta bajo demanda contra scripts/ssh-testbed.sh"]
+async fn remote_install_works_without_internet() {
+    let local = LocalPasd::start_offline();
+    local.verify_remote_network_is_offline();
+    let mut local_client = Client::connect_socket(&local.socket)
+        .await
+        .expect("pasd local");
+    let host: Value = local_client.call("ssh.host_add", json!({
+        "name": "servidor de prueba offline", "hostname": "127.0.0.1", "user": "tester", "port": 2222
+    })).await.unwrap();
+    let host_id = host["id"].as_str().unwrap().to_string();
+    local_client
+        .call::<_, Value>("ssh.connect", json!({"id": host_id}))
+        .await
+        .unwrap();
+    wait_for_local_host(&mut local_client, &host_id).await;
+    local_client
+        .call::<_, Value>("ssh.remote_install", json!({"id": host_id}))
+        .await
+        .unwrap();
+    local.verify_remote_state(&format!("test -f ~/{REMOTE_DIR}/.install-complete"));
+    local_client
+        .call::<_, Value>("ssh.remote_connect", json!({"id": host_id}))
+        .await
+        .unwrap();
 }
 
 async fn wait_for_local_host(client: &mut Client, id: &str) {
