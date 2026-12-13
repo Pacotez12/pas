@@ -21,8 +21,10 @@ import {
   sshTunnelMapping,
   sshTunnelStateLabel,
   sshTunnelToSessionState,
+  type RemoteHostRuntimeData,
   type SshHostView,
 } from "../state/ssh";
+import { es } from "../i18n/es";
 import { ReconnectStrip } from "./ReconnectStrip";
 import { StateIcon } from "./SessionStateIndicator";
 
@@ -38,6 +40,8 @@ interface SshHostSettingsProps {
   onRefreshHosts: () => Promise<void>;
   onOpenTerminal: (hostId: string) => Promise<void>;
   onSelectSession?: (sessionId: string) => void;
+  remoteData?: RemoteHostRuntimeData | null;
+  onOpenRemoteInstall?: (hostId: string) => void;
 }
 
 export function SshHostSettings({
@@ -52,6 +56,8 @@ export function SshHostSettings({
   onRefreshHosts,
   onOpenTerminal,
   onSelectSession,
+  remoteData,
+  onOpenRemoteInstall,
 }: SshHostSettingsProps) {
   const [nameInput, setNameInput] = useState("");
   const [hostnameInput, setHostnameInput] = useState("");
@@ -585,6 +591,32 @@ export function SshHostSettings({
         />
 
         <div className="pas-ssh-set-sections">
+          {isConnected && onOpenRemoteInstall && (
+            <div className="pas-ssh-section">
+              <h5>{es.sshRemote.panelTitle}</h5>
+              <div className="pas-ssh-remote-status-row">
+                <span className="pas-ssh-empty-note">
+                  {remoteData?.probe?.installed
+                    ? remoteData.probe.up_to_date
+                      ? es.sshRemote.hostCurrentSummary(remoteData.probe.remote_version ?? remoteData.probe.local_version)
+                      : es.sshRemote.hostUpdateSummary(remoteData.probe.remote_version ?? "")
+                    : es.sshRemote.hostNotInstalledSummary}
+                </span>
+                <button
+                  type="button"
+                  className="pas-btn pas-btn-sm"
+                  onClick={() => onOpenRemoteInstall(currentHost.id)}
+                >
+                  {remoteData?.probe?.installed
+                    ? remoteData.probe.up_to_date
+                      ? es.sshRemote.hostConnectRemoteButton
+                      : es.sshRemote.hostUpdateButton
+                    : es.sshRemote.hostInstallButton}
+                </button>
+              </div>
+            </div>
+          )}
+
           <form className="pas-ssh-section" onSubmit={(e) => void handleSaveHost(e)}>
             <h5>Conexión y antes de conectar</h5>
             <div className="pas-ssh-form-grid">

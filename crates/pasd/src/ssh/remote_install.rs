@@ -1,14 +1,36 @@
 use std::path::Path;
 use std::process::Stdio;
 
+use serde::{Deserialize, Serialize};
+
 use super::master::{SshRuntimeEnv, build_control_args};
+use super::remote_agents::{
+    AgentAvailability, build_agent_probe_command, parse_agent_probe_output,
+};
 use super::upload::upload_file;
 use super::{SshError, StoredSshHost};
 
 pub const CHECK_ARCH_COMMAND: &str = "uname -m";
+pub const CHECK_OS_ARCH_COMMAND: &str = "uname -s && uname -m";
 pub const CHECK_SPACE_COMMAND: &str = "df -Pk \"$HOME\"";
 pub const REMOTE_ROOT: &str = "$HOME/.local/share/pas-remote";
 pub const MIN_FREE_BYTES: u64 = 50 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteProbeResult {
+    pub os: String,
+    pub arch: String,
+    pub supported: bool,
+    pub free_bytes: u64,
+    pub local_version: String,
+    pub remote_version: Option<String>,
+    pub installed: bool,
+    pub up_to_date: bool,
+    pub install_dir: String,
+    pub binary_size_bytes: Option<u64>,
+    pub agents: AgentAvailability,
+    pub live_sessions: usize,
+}
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RemoteOutput {
@@ -71,6 +93,85 @@ pub fn install_with_executor<E: RemoteInstallExecutor>(
     ))?;
 
     Ok(())
+}
+
+pub fn probe_with_executor<E: RemoteInstallExecutor>(
+    executor: &mut E,
+    local_version: &str,
+    binary_size_bytes: Option<u64>,
+) -> Result<RemoteProbeResult, SshError> {
+    validate_version(local_version)?;
+
+    let os_arch = executor.run(CHECK_OS_ARCH_COMMAND)?.stdout;
+    let mut os_arch_lines = os_arch.lines().map(str::trim).filter(|l| !l.is_empty());
+    let os = os_arch_lines.next().unwrap_or("Linux").to_string();
+    let arch = os_arch_lines.next().unwrap_or("unknown").to_string();
+    let supported = arch == "x86_64";
+
+    let free_bytes = parse_available_bytes(&executor.run(CHECK_SPACE_COMMAND)?.stdout)?;
+    let agents_raw = executor.run(build_agent_probe_command())?.stdout;
+    let agents = parse_agent_probe_output(&agents_raw);
+
+    let version_cmd = format!(
+        "if [ -f {REMOTE_ROOT}/{local_version}/.install-complete ]; then printf '%s\\n' '{local_version}'; else find {REMOTE_ROOT} -mindepth 2 -maxdepth 2 -name .install-complete -printf '%T@ %h\\n' 2>/dev/null | sort -nr | head -n 1 | cut -d' ' -f2- | xargs -r basename; fi"
+    );
+    let remote_version = executor
+        .run(&version_cmd)
+        .ok()
+        .map(|out| out.stdout.trim().to_string())
+        .filter(|v| !v.is_empty() && validate_version(v).is_ok());
+
+    let installed = remote_version.is_some();
+    let up_to_date = remote_version.as_deref() == Some(local_version);
+
+    let live_sessions = match remote_version.as_deref() {
+        Some(ver) if ver != local_version => {
+            let list_cmd = format!(
+                "sock={REMOTE_ROOT}/{ver}/pasd.sock; bin={REMOTE_ROOT}/{ver}/pas; if [ -S \"$sock\" ] && [ -x \"$bin\" ]; then PAS_SOCKET=\"$sock\" \"$bin\" list --json 2>/dev/null; fi"
+            );
+            executor
+                .run(&list_cmd)
+                .ok()
+                .map(|out| count_live_sessions_json(&out.stdout))
+                .unwrap_or(0)
+        }
+        _ => 0,
+    };
+
+    Ok(RemoteProbeResult {
+        os,
+        arch,
+        supported,
+        free_bytes,
+        local_version: local_version.to_string(),
+        remote_version,
+        installed,
+        up_to_date,
+        install_dir: format!("~/.local/share/pas-remote/{local_version}"),
+        binary_size_bytes,
+        agents,
+        live_sessions,
+    })
+}
+
+fn count_live_sessions_json(raw: &str) -> usize {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return 0;
+    }
+    let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(trimmed) else {
+        return 0;
+    };
+    items
+        .iter()
+        .filter(|item| {
+            let state = item
+                .get("state")
+                .and_then(|s| s.get("state"))
+                .and_then(|s| s.as_str());
+            !matches!(state, Some("exited") | Some("interrupted"))
+        })
+        .count()
 }
 
 fn validate_version(version: &str) -> Result<(), SshError> {

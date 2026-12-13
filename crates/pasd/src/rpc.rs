@@ -1679,6 +1679,33 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
                     .map_err(ssh_error_to_rpc)?,
             )
         }
+        "fs.list_dirs" => {
+            #[derive(serde::Deserialize)]
+            struct Params {
+                #[serde(default)]
+                path: Option<String>,
+            }
+            let params: Params = parse_params(req.params)?;
+            let home_dir = mgr.open_env().home_dir.clone();
+            let res = tokio::task::spawn_blocking(move || {
+                crate::remote_fs::list_home_dirs(home_dir.as_deref(), params.path.as_deref())
+            })
+            .await
+            .map_err(|err| RpcError {
+                code: -32603,
+                message: format!("No pude listar las carpetas del servidor: {err}"),
+            })??;
+            ok_json(res)
+        }
+        "ssh.remote_probe" => {
+            let params: IdParams = parse_params(req.params)?;
+            ok_json(
+                mgr.ssh()
+                    .remote_probe(&params.id)
+                    .await
+                    .map_err(ssh_error_to_rpc)?,
+            )
+        }
         "ssh.remote_install" => {
             let params: IdParams = parse_params(req.params)?;
             mgr.ssh()

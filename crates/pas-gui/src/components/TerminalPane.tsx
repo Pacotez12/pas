@@ -261,7 +261,9 @@ export function TerminalPane({
     isRunning,
   );
   const resolvedProject =
-    projectName || (session?.cwd ? pathBaseName(session.cwd) : "");
+    projects.find((p) => p.id === session?.project_id)?.name ||
+    projectName ||
+    (session?.cwd ? pathBaseName(session.cwd) : "");
   const sessionBranch = resolveSessionBranch(session);
   const stateChangedAt = session ? sessionChangedAtMs(session) : nowMs;
 

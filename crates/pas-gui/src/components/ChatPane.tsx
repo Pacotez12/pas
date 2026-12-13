@@ -101,6 +101,8 @@ import { SendMenu } from "./SendMenu";
 import { ScheduledPanel } from "./ScheduledPanel";
 import { SendToDialog } from "./SendToDialog";
 import { HandoffRow } from "./HandoffRow";
+import { ReconnectStrip } from "./ReconnectStrip";
+import type { SshHostView } from "../state/ssh";
 import {
   interleaveTurnsAndHandoffs,
   selectChildHandoffs,
@@ -144,6 +146,10 @@ interface ChatPaneProps {
   } | null;
   onConsumePendingFind?: () => void;
   fromTerminal?: boolean;
+  sshHost?: SshHostView;
+  onConnectSshHost?: (hostId: string) => void;
+  onDisconnectSshHost?: (hostId: string) => void;
+  onOpenSshHostSettings?: (hostId: string) => void;
 }
 
 function shortenPath(path: string): string {
@@ -753,6 +759,10 @@ export function ChatPane({
   pendingFind,
   onConsumePendingFind,
   fromTerminal = false,
+  sshHost,
+  onConnectSshHost,
+  onDisconnectSshHost,
+  onOpenSshHostSettings,
 }: ChatPaneProps) {
   const [timeline, setTimeline] = useState<ChatTimelineState>(() =>
     createInitialChatState(),
@@ -952,7 +962,9 @@ export function ChatPane({
           : session?.title || es.chat.commandFallback;
   const agentLabel = formatAgentLabel(session, account);
   const resolvedProject =
-    projectName || (session?.cwd ? pathBaseName(session.cwd) : "");
+    projects.find((p) => p.id === session?.project_id)?.name ||
+    projectName ||
+    (session?.cwd ? pathBaseName(session.cwd) : "");
   const sessionBranch = resolveSessionBranch(session);
   const stateChangedAt = session ? sessionChangedAtMs(session) : nowMs;
   const turns = groupTurns(timeline.items);
@@ -1612,6 +1624,14 @@ export function ChatPane({
           void api.renameSession(sessionId, nextTitle);
         }}
       />
+      {sshHost && (
+        <ReconnectStrip
+          host={sshHost}
+          onRetryNow={() => onConnectSshHost?.(sshHost.id)}
+          onDisconnect={() => onDisconnectSshHost?.(sshHost.id)}
+          onOpenSettings={onOpenSshHostSettings ? () => onOpenSshHostSettings(sshHost.id) : undefined}
+        />
+      )}
       {fromTerminal && (
         <div className="pas-terminal-origin-note" role="status">
           <span>{es.chat.fromTerminalNotice}</span>

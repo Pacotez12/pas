@@ -129,6 +129,16 @@ pub fn remote_update_action(
     }
 }
 
+pub fn session_id_from_params<'a>(method: &str, params: &'a Value) -> Option<&'a str> {
+    if let Some(sid) = params.get("session_id").and_then(Value::as_str) {
+        return Some(sid);
+    }
+    if method.starts_with("session.") || method.starts_with("chat.") {
+        return params.get("id").and_then(Value::as_str);
+    }
+    None
+}
+
 const BACKOFF_MS: &[u64] = &[250, 500, 1_000, 2_000, 5_000];
 
 pub trait EventSink: Send + Sync + 'static {
@@ -152,6 +162,9 @@ pub struct Bridge {
     rpc_client: Mutex<Option<Client>>,
     remote_clients: Mutex<std::collections::HashMap<String, Client>>,
     remote_sockets: std::sync::Mutex<std::collections::HashMap<String, PathBuf>>,
+    remote_subs: std::sync::Mutex<std::collections::HashMap<String, mpsc::UnboundedSender<SubCmd>>>,
+    remote_loop_tasks: std::sync::Mutex<std::collections::HashMap<String, JoinHandle<()>>>,
+    remote_session_hosts: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
     sink: Arc<dyn EventSink>,
     sub_tx: mpsc::UnboundedSender<SubCmd>,
     event_task: std::sync::Mutex<Option<JoinHandle<()>>>,
@@ -172,14 +185,71 @@ impl Bridge {
             rpc_client: Mutex::new(None),
             remote_clients: Mutex::new(std::collections::HashMap::new()),
             remote_sockets: std::sync::Mutex::new(std::collections::HashMap::new()),
+            remote_subs: std::sync::Mutex::new(std::collections::HashMap::new()),
+            remote_loop_tasks: std::sync::Mutex::new(std::collections::HashMap::new()),
+            remote_session_hosts: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             sink,
             sub_tx,
             event_task: std::sync::Mutex::new(Some(event_task)),
         }
     }
 
+    pub fn host_for_session(&self, session_id: &str) -> Option<String> {
+        self.remote_session_hosts
+            .lock()
+            .ok()
+            .and_then(|map| map.get(session_id).cloned())
+    }
+
+    pub fn register_remote_session(&self, session_id: &str, host: &str) {
+        if let Ok(mut map) = self.remote_session_hosts.lock() {
+            map.insert(session_id.to_string(), host.to_string());
+        }
+    }
+
+    pub async fn disconnect_remote_host(&self, host: &str) {
+        if let Ok(mut tasks) = self.remote_loop_tasks.lock()
+            && let Some(handle) = tasks.remove(host)
+        {
+            handle.abort();
+        }
+        if let Ok(mut subs) = self.remote_subs.lock() {
+            subs.remove(host);
+        }
+        if let Ok(mut sockets) = self.remote_sockets.lock() {
+            sockets.remove(host);
+        }
+        if let Ok(mut sessions) = self.remote_session_hosts.lock() {
+            sessions.retain(|_, h| h != host);
+        }
+        self.remote_clients.lock().await.remove(host);
+    }
+
     pub async fn call_json(&self, method: &str, params: Value) -> Result<Value, CoreError> {
-        self.call(method, params).await
+        let (explicit_host, clean_params) = split_remote_request(params);
+        let routed_host = explicit_host.or_else(|| {
+            session_id_from_params(method, &clean_params).and_then(|sid| self.host_for_session(sid))
+        });
+        if let Some(host) = routed_host {
+            return self
+                .call_json_for_host(Some(&host), None, method, clean_params)
+                .await;
+        }
+        let disconnect_id = (method == "ssh.disconnect")
+            .then(|| {
+                clean_params
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned)
+            })
+            .flatten();
+        let res = self.call(method, clean_params).await;
+        if res.is_ok()
+            && let Some(host_id) = disconnect_id
+        {
+            self.disconnect_remote_host(&host_id).await;
+        }
+        res
     }
 
     pub async fn call_json_for_host(
@@ -190,7 +260,7 @@ impl Bridge {
         params: Value,
     ) -> Result<Value, CoreError> {
         let Some(host) = host else {
-            return self.call(method, params).await;
+            return self.call_local(method, params).await;
         };
         let path = socket_path
             .map(PathBuf::from)
@@ -201,20 +271,48 @@ impl Bridge {
                     .and_then(|sockets| sockets.get(host).cloned())
             })
             .ok_or_else(|| {
-            CoreError::Io(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "Falta el socket del host remoto. Volvé a conectar el host.",
-            ))
-        })?;
+                CoreError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "Falta el socket del host remoto. Volvé a conectar el host.",
+                ))
+            })?;
+
         let mut clients = self.remote_clients.lock().await;
-        if !clients.contains_key(host) {
+        let was_cached = clients.contains_key(host);
+        if !was_cached {
             clients.insert(host.to_string(), Client::connect_socket(&path).await?);
         }
-        clients
+        let res: Result<Value, CoreError> = clients
             .get_mut(host)
             .expect("cliente remoto recién insertado")
-            .call(method, params)
-            .await
+            .call(method, params.clone())
+            .await;
+
+        let final_res: Result<Value, CoreError> = match res {
+            Ok(val) => Ok(val),
+            Err(CoreError::Io(_)) if was_cached => {
+                clients.remove(host);
+                let mut client = Client::connect_socket(&path).await?;
+                let retry: Result<Value, CoreError> = client.call(method, params).await;
+                if retry.is_ok() {
+                    clients.insert(host.to_string(), client);
+                }
+                retry
+            }
+            Err(err @ CoreError::Io(_)) => {
+                clients.remove(host);
+                Err(err)
+            }
+            Err(err) => Err(err),
+        };
+
+        if let Ok(ref val) = final_res
+            && matches!(method, "session.create" | "session.resume")
+            && let Some(sid) = val.get("id").and_then(Value::as_str)
+        {
+            self.register_remote_session(sid, host);
+        }
+        final_res
     }
 
     pub fn register_remote_host(
@@ -226,8 +324,26 @@ impl Bridge {
         if let Ok(mut sockets) = self.remote_sockets.lock() {
             sockets.insert(host.clone(), socket_path.clone());
         }
+        if let Ok(mut tasks) = self.remote_loop_tasks.lock()
+            && let Some(prev) = tasks.remove(&host)
+        {
+            prev.abort();
+        }
+        let (sub_tx, sub_rx) = mpsc::unbounded_channel();
+        if let Ok(mut subs) = self.remote_subs.lock() {
+            subs.insert(host.clone(), sub_tx);
+        }
         let handle = tokio::runtime::Handle::current();
-        handle.spawn(run_remote_event_loop(socket_path, sink, host));
+        let task = handle.spawn(run_remote_event_loop(
+            socket_path,
+            sink,
+            host.clone(),
+            sub_rx,
+            Arc::clone(&self.remote_session_hosts),
+        ));
+        if let Ok(mut tasks) = self.remote_loop_tasks.lock() {
+            tasks.insert(host, task);
+        }
     }
 
     pub async fn call_remote_json(
@@ -241,7 +357,9 @@ impl Bridge {
     }
 
     pub async fn remote_connect(&self, host: &str) -> Result<Value, CoreError> {
-        let result: Value = self.call("ssh.remote_connect", json!({ "id": host })).await?;
+        let result: Value = self
+            .call("ssh.remote_connect", json!({ "id": host }))
+            .await?;
         let socket = result
             .get("socket_path")
             .and_then(Value::as_str)
@@ -251,6 +369,7 @@ impl Bridge {
                     "pasd no devolvió el socket remoto. Volvé a conectar el host.",
                 ))
             })?;
+        self.remote_clients.lock().await.remove(host);
         self.register_remote_host(
             host.to_string(),
             PathBuf::from(socket),
@@ -260,6 +379,34 @@ impl Bridge {
     }
 
     async fn call<P: Serialize + Clone, R: DeserializeOwned>(
+        &self,
+        method: &str,
+        params: P,
+    ) -> Result<R, CoreError> {
+        let has_remote_sessions = self
+            .remote_session_hosts
+            .lock()
+            .map(|m| !m.is_empty())
+            .unwrap_or(false);
+        if has_remote_sessions
+            && let Ok(val) = serde_json::to_value(&params)
+            && let Some(sid) = session_id_from_params(method, &val)
+            && let Some(host) = self.host_for_session(sid)
+        {
+            let res = self
+                .call_json_for_host(Some(&host), None, method, val)
+                .await?;
+            return serde_json::from_value(res).map_err(|e| {
+                CoreError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    e.to_string(),
+                ))
+            });
+        }
+        self.call_local(method, params).await
+    }
+
+    async fn call_local<P: Serialize + Clone, R: DeserializeOwned>(
         &self,
         method: &str,
         params: P,
@@ -691,28 +838,49 @@ impl Bridge {
 
     pub async fn subscribe(&self, id: String) -> Result<(), CoreError> {
         let (reply_tx, reply_rx) = oneshot::channel();
-        self.sub_tx
-            .send(SubCmd::Subscribe {
-                id,
-                reply: reply_tx,
+        let tx = self
+            .host_for_session(&id)
+            .and_then(|host| {
+                self.remote_subs
+                    .lock()
+                    .ok()
+                    .and_then(|subs| subs.get(&host).cloned())
             })
-            .map_err(|_| CoreError::NotRunning)?;
+            .unwrap_or_else(|| self.sub_tx.clone());
+        tx.send(SubCmd::Subscribe {
+            id,
+            reply: reply_tx,
+        })
+        .map_err(|_| CoreError::NotRunning)?;
         reply_rx.await.map_err(|_| CoreError::NotRunning)?
     }
 
     pub async fn unsubscribe(&self, id: String) -> Result<(), CoreError> {
         let (reply_tx, reply_rx) = oneshot::channel();
-        self.sub_tx
-            .send(SubCmd::Unsubscribe {
-                id,
-                reply: reply_tx,
+        let tx = self
+            .host_for_session(&id)
+            .and_then(|host| {
+                self.remote_subs
+                    .lock()
+                    .ok()
+                    .and_then(|subs| subs.get(&host).cloned())
             })
-            .map_err(|_| CoreError::NotRunning)?;
+            .unwrap_or_else(|| self.sub_tx.clone());
+        tx.send(SubCmd::Unsubscribe {
+            id,
+            reply: reply_tx,
+        })
+        .map_err(|_| CoreError::NotRunning)?;
         reply_rx.await.map_err(|_| CoreError::NotRunning)?
     }
 
     pub fn reconnect(&self) {
         let _ = self.sub_tx.send(SubCmd::Reconnect);
+        if let Ok(subs) = self.remote_subs.lock() {
+            for tx in subs.values() {
+                let _ = tx.send(SubCmd::Reconnect);
+            }
+        }
     }
 
     pub fn shutdown(&self) {
@@ -720,6 +888,11 @@ impl Bridge {
             && let Some(handle) = guard.take()
         {
             handle.abort();
+        }
+        if let Ok(mut tasks) = self.remote_loop_tasks.lock() {
+            for (_, handle) in tasks.drain() {
+                handle.abort();
+            }
         }
     }
 }
@@ -930,24 +1103,84 @@ async fn sleep_with_sub_queue(
     }
 }
 
-async fn run_remote_event_loop(socket_path: PathBuf, sink: Arc<dyn EventSink>, host: String) {
+async fn run_remote_event_loop(
+    socket_path: PathBuf,
+    sink: Arc<dyn EventSink>,
+    host: String,
+    mut sub_rx: mpsc::UnboundedReceiver<SubCmd>,
+    remote_session_hosts: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
+) {
+    let mut subscribed: HashSet<String> = HashSet::new();
+    let mut attempt: usize = 0;
+
     loop {
-        let Ok(mut client) = Client::connect_socket(&socket_path).await else {
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            continue;
+        let mut client = match Client::connect_socket(&socket_path).await {
+            Ok(c) => c,
+            Err(_) => {
+                if !sleep_with_sub_queue(backoff_duration(attempt), &mut sub_rx, &mut subscribed)
+                    .await
+                {
+                    return;
+                }
+                attempt = attempt.saturating_add(1);
+                continue;
+            }
         };
+
         if client
             .call::<_, Value>(METHOD_SESSION_SUBSCRIBE_ALL, json!({}))
             .await
             .is_err()
         {
-            tokio::time::sleep(Duration::from_millis(250)).await;
+            if !sleep_with_sub_queue(backoff_duration(attempt), &mut sub_rx, &mut subscribed).await
+            {
+                return;
+            }
+            attempt = attempt.saturating_add(1);
             continue;
         }
+
+        let mut dead_ids = Vec::new();
+        let mut resub_io_err = false;
+        for id in &subscribed {
+            match client
+                .call::<_, Value>(METHOD_SESSION_SUBSCRIBE, IdParams { id: id.clone() })
+                .await
+            {
+                Ok(_) => {}
+                Err(CoreError::Rpc { code, .. }) if code == ERR_SESSION_NOT_FOUND => {
+                    dead_ids.push(id.clone());
+                }
+                Err(CoreError::Io(_)) => {
+                    resub_io_err = true;
+                    break;
+                }
+                Err(_) => {}
+            }
+        }
+        for id in dead_ids {
+            subscribed.remove(&id);
+        }
+        if resub_io_err {
+            if !sleep_with_sub_queue(backoff_duration(attempt), &mut sub_rx, &mut subscribed).await
+            {
+                return;
+            }
+            attempt = attempt.saturating_add(1);
+            continue;
+        }
+
+        attempt = 0;
         if let Ok(sessions) = client
             .call::<_, Vec<SessionInfo>>(METHOD_SESSION_LIST, json!({}))
             .await
         {
+            if let Ok(mut map) = remote_session_hosts.lock() {
+                map.retain(|_, h| h != &host);
+                for session in &sessions {
+                    map.insert(session.id.clone(), host.clone());
+                }
+            }
             for session in sessions {
                 sink.emit(
                     FRONTEND_EVENT_STATE,
@@ -963,16 +1196,73 @@ async fn run_remote_event_loop(socket_path: PathBuf, sink: Arc<dyn EventSink>, h
                 );
             }
         }
+        sink.emit(FRONTEND_EVENT_RESYNC, tag_remote_event(&host, json!({})));
+
         loop {
-            match client.next_event().await {
-                Ok(Some(notif)) => {
-                    let mut subscribed = HashSet::new();
-                    forward_notification(&sink, &mut subscribed, notif, Some(&host));
+            tokio::select! {
+                ev = client.next_event() => {
+                    match ev {
+                        Ok(Some(notif)) => {
+                            if notif.method == EVENT_SESSION_CREATED
+                                && let Some(sid) = notif.params.get("info").and_then(|i| i.get("id")).and_then(Value::as_str)
+                                && let Ok(mut map) = remote_session_hosts.lock()
+                            {
+                                map.insert(sid.to_string(), host.clone());
+                            } else if notif.method == EVENT_SESSION_REMOVED
+                                && let Some(sid) = notif.params.get("id").and_then(Value::as_str)
+                                && let Ok(mut map) = remote_session_hosts.lock()
+                            {
+                                map.remove(sid);
+                            }
+                            forward_notification(&sink, &mut subscribed, notif, Some(&host));
+                        }
+                        Ok(None) | Err(_) => break,
+                    }
                 }
-                Ok(None) | Err(_) => break,
+                cmd = sub_rx.recv() => {
+                    let Some(cmd) = cmd else {
+                        return;
+                    };
+                    match cmd {
+                        SubCmd::Subscribe { id, reply } => {
+                            let res = client
+                                .call::<_, Value>(
+                                    METHOD_SESSION_SUBSCRIBE,
+                                    IdParams { id: id.clone() },
+                                )
+                                .await
+                                .map(|_| ());
+                            let broken = matches!(res, Err(CoreError::Io(_)));
+                            if res.is_ok() {
+                                subscribed.insert(id);
+                            }
+                            let _ = reply.send(res);
+                            if broken {
+                                break;
+                            }
+                        }
+                        SubCmd::Unsubscribe { id, reply } => {
+                            subscribed.remove(&id);
+                            let res = client
+                                .call::<_, Value>(METHOD_SESSION_UNSUBSCRIBE, IdParams { id })
+                                .await
+                                .map(|_| ());
+                            let broken = matches!(res, Err(CoreError::Io(_)));
+                            let _ = reply.send(res);
+                            if broken {
+                                break;
+                            }
+                        }
+                        SubCmd::Reconnect => {}
+                    }
+                }
             }
         }
-        tokio::time::sleep(Duration::from_millis(250)).await;
+
+        if !sleep_with_sub_queue(backoff_duration(attempt), &mut sub_rx, &mut subscribed).await {
+            return;
+        }
+        attempt = attempt.saturating_add(1);
     }
 }
 
@@ -1065,6 +1355,22 @@ mod contract_tests {
             RemoteUpdateAction::AskConfirmation {
                 message: "Hay 3 sesiones corriendo en lab. Actualizar las cierra. ¿Seguir?".into()
             }
+        );
+    }
+
+    #[test]
+    fn resolves_session_id_from_params_and_routes_remote_host() {
+        assert_eq!(
+            session_id_from_params("session.rename", &json!({ "id": "s-1", "title": "x" })),
+            Some("s-1")
+        );
+        assert_eq!(
+            session_id_from_params("git.identity", &json!({ "session_id": "s-2" })),
+            Some("s-2")
+        );
+        assert_eq!(
+            session_id_from_params("ssh.disconnect", &json!({ "id": "host-1" })),
+            None
         );
     }
 }

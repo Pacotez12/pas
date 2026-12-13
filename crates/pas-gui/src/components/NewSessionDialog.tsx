@@ -34,6 +34,7 @@ import {
 } from "../state/sessionCommand";
 import { computeWorktreePreviewPath } from "../state/worktree";
 import { agentOpenMode } from "../state/agentOpenMode";
+import type { RemoteAgentAvailability } from "../state/ssh";
 
 const MONTHS_ES = [
   "ene",
@@ -91,6 +92,7 @@ interface NewSessionDialogProps {
   canSplit: boolean;
   defaultOpenInSplit: boolean;
   defaultSplitDir: SplitDir;
+  remoteHost?: { id: string; name: string; agents?: RemoteAgentAvailability | null } | null;
   onClose: () => void;
   onSubmit: (data: NewSessionFormResult) => Promise<void>;
 }
@@ -115,6 +117,7 @@ export function NewSessionDialog({
   canSplit,
   defaultOpenInSplit,
   defaultSplitDir,
+  remoteHost = null,
   onClose,
   onSubmit,
 }: NewSessionDialogProps) {
@@ -170,17 +173,20 @@ export function NewSessionDialog({
         : defaultProjectId && projects.some((p) => p.id === defaultProjectId)
           ? defaultProjectId
           : projects[0]?.id ?? "";
-    const claudeAccounts = filterAccountsByAgent(accounts, "claude");
+    const initialAgent: AgentPreset = remoteHost?.agents
+      ? (["claude", "codex", "agy"] as const).find((k) => remoteHost.agents?.[k]) ?? "custom"
+      : "claude";
+    const agentAccts = initialAgent === "custom" ? [] : filterAccountsByAgent(accounts, initialAgent);
     const initialAccount =
-      defaultAccountId && claudeAccounts.some((a) => a.id === defaultAccountId)
+      defaultAccountId && agentAccts.some((a) => a.id === defaultAccountId)
         ? defaultAccountId
-        : claudeAccounts[0]?.id ?? null;
+        : agentAccts[0]?.id ?? null;
 
-    setMode(agentOpenMode("claude"));
+    setMode(initialAgent === "custom" ? "terminal" : agentOpenMode(initialAgent));
     setProjectId(initialProject);
     setDropdownOpen(false);
     setConvDropdownOpen(false);
-    setAgent("claude");
+    setAgent(initialAgent);
     setFolderMode("main");
     setWtBranch("");
     setWtBranchTouched(false);
@@ -204,17 +210,22 @@ export function NewSessionDialog({
     setError(null);
     setSubmitting(false);
 
-    void api
-      .acpStatus()
+    const acpPromise = remoteHost
+      ? api.remoteRpc<AcpAdapterStatus[]>(remoteHost.id, "acp.status", {})
+      : api.acpStatus();
+    void acpPromise
       .then((list) => setAcpStatuses(list))
       .catch(() => setAcpStatuses([]));
-    void api
-      .pasDataDir()
-      .then((dir) => setPasDataDir(dir))
-      .catch(() => {});
+    if (!remoteHost) {
+      void api
+        .pasDataDir()
+        .then((dir) => setPasDataDir(dir))
+        .catch(() => {});
+    }
 
     const proj = projects.find((p) => p.id === initialProject);
-    setTitle(proj ? `claude · ${proj.name}` : "claude");
+    const titlePrefix = initialAgent === "custom" ? "cmd" : PRESET_SHORT[initialAgent];
+    setTitle(proj ? `${titlePrefix} · ${proj.name}` : titlePrefix);
 
     const frame = window.requestAnimationFrame(() => {
       cardRef.current?.focus();
@@ -229,6 +240,7 @@ export function NewSessionDialog({
     existingWorktree,
     canSplit,
     defaultOpenInSplit,
+    remoteHost,
   ]);
 
   useEffect(() => {
@@ -261,8 +273,14 @@ export function NewSessionDialog({
       return;
     }
     let cancelled = false;
-    void api
-      .worktreeBranches(selectedProject.id)
+    const branchesReq = remoteHost
+      ? api.remoteRpc<{ current: string | null; branches: string[] }>(
+          remoteHost.id,
+          "worktree.branches",
+          { project_id: selectedProject.id },
+        )
+      : api.worktreeBranches(selectedProject.id);
+    void branchesReq
       .then((res) => {
         if (cancelled) return;
         setWtBranches(res.branches);
@@ -280,7 +298,7 @@ export function NewSessionDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, existingWorktree, selectedProject, wtBaseTouched]);
+  }, [open, existingWorktree, selectedProject, wtBaseTouched, remoteHost]);
 
   useEffect(() => {
     if (!open || existingWorktree || !selectedProject || folderMode !== "worktree") {
@@ -292,12 +310,22 @@ export function NewSessionDialog({
       agent === "custom" ? splitCommandString(customCmd)[0] || null : agent;
     const titleForSuggest = titleTouched ? title.trim() || null : null;
 
-    void api
-      .worktreeSuggestBranch({
-        projectId: selectedProject.id,
-        agent: agentForSuggest,
-        title: titleForSuggest,
-      })
+    const suggestReq = remoteHost
+      ? api.remoteRpc<{ branch: string; base: string; path: string }>(
+          remoteHost.id,
+          "worktree.suggest_branch",
+          {
+            project_id: selectedProject.id,
+            agent: agentForSuggest,
+            title: titleForSuggest,
+          },
+        )
+      : api.worktreeSuggestBranch({
+          projectId: selectedProject.id,
+          agent: agentForSuggest,
+          title: titleForSuggest,
+        });
+    void suggestReq
       .then((res) => {
         if (cancelled) return;
         setWtSuggestedBranch(res.branch);
@@ -333,6 +361,7 @@ export function NewSessionDialog({
     titleTouched,
     wtBranchTouched,
     wtBaseTouched,
+    remoteHost,
   ]);
 
   useEffect(() => {
@@ -346,8 +375,13 @@ export function NewSessionDialog({
 
     let cancelled = false;
     setLoadingConvs(true);
-    void api
-      .claudeConversations(effectiveCwd, accountId)
+    const convsReq = remoteHost
+      ? api.remoteRpc<ClaudeConversation[]>(remoteHost.id, "claude.conversations", {
+          cwd: effectiveCwd,
+          account_id: accountId,
+        })
+      : api.claudeConversations(effectiveCwd, accountId);
+    void convsReq
       .then((list) => {
         if (!cancelled) {
           setConversations(list);
@@ -367,7 +401,7 @@ export function NewSessionDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, mode, agent, effectiveCwd, accountId]);
+  }, [open, mode, agent, effectiveCwd, accountId, remoteHost]);
 
   useEffect(() => {
     if (!open || titleTouched) return;
@@ -451,9 +485,19 @@ export function NewSessionDialog({
     setInstallingAdapter(true);
     setInstallError(null);
     try {
-      await api.acpInstall(targetAgent);
-      const updated = await api.acpStatus();
-      setAcpStatuses(updated);
+      if (remoteHost) {
+        await api.remoteRpc(remoteHost.id, "acp.install", { agent: targetAgent });
+        const updated = await api.remoteRpc<AcpAdapterStatus[]>(
+          remoteHost.id,
+          "acp.status",
+          {},
+        );
+        setAcpStatuses(updated);
+      } else {
+        await api.acpInstall(targetAgent);
+        const updated = await api.acpStatus();
+        setAcpStatuses(updated);
+      }
       setConfirmInstallAgent(null);
     } catch (err) {
       setInstallError(String(err));
@@ -536,7 +580,9 @@ export function NewSessionDialog({
         style={{ outline: "none" }}
         onSubmit={handleSubmit}
       >
-        <h4 id="new-session-title">{es.newSessionDialog.title}</h4>
+        <h4 id="new-session-title">
+          {remoteHost ? es.sshRemote.remoteNewSessionTitle(remoteHost.name) : es.newSessionDialog.title}
+        </h4>
 
         <div className="pas-field">
           <label>{es.newSessionDialog.agentLabel}</label>
@@ -552,6 +598,7 @@ export function NewSessionDialog({
               emptyAccountSublabel: es.newSessionDialog.emptyAccountSublabel,
               agySublabel: es.newSessionDialog.agySublabel,
               customSublabel: es.newSessionDialog.customSublabel,
+              remoteHost,
             })
               .map((card) => (
                 <button
@@ -559,9 +606,11 @@ export function NewSessionDialog({
                   type="button"
                   role="radio"
                   aria-checked={agent === card.value}
-                  className={`pas-ag-card${agent === card.value ? " is-active" : ""}`}
+                  disabled={card.disabled}
+                  className={`pas-ag-card${agent === card.value ? " is-active" : ""}${card.disabled ? " is-disabled" : ""}`}
                   data-agent={card.value === "custom" ? undefined : card.value}
                   onClick={() => {
+                    if (card.disabled) return;
                     setAgent(card.value);
                     setMode(card.value === "custom" ? "terminal" : agentOpenMode(card.value));
                     const nextAccounts = filterAccountsByAgent(accounts, card.value);

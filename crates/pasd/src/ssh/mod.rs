@@ -226,6 +226,29 @@ impl SshManager {
         Ok((host, sock, self.env()))
     }
 
+    pub async fn remote_probe(
+        &self,
+        host_id: &str,
+    ) -> Result<remote_install::RemoteProbeResult, SshError> {
+        let (host, socket, env) = self.get_connected_target(host_id)?;
+        let binary_size_bytes = remote_agents::local_remote_binary("pasd")
+            .ok()
+            .and_then(|p| fs::metadata(p).ok().map(|m| m.len()))
+            .and_then(|pasd_len| {
+                remote_agents::local_remote_binary("pas")
+                    .ok()
+                    .and_then(|p| fs::metadata(p).ok().map(|m| pasd_len + m.len()))
+            });
+        tokio::task::block_in_place(|| {
+            let mut executor = remote_install::SshRemoteInstallExecutor::new(&host, &socket, &env);
+            remote_install::probe_with_executor(
+                &mut executor,
+                remote_agents::REMOTE_VERSION,
+                binary_size_bytes,
+            )
+        })
+    }
+
     pub async fn remote_install(&self, host_id: &str) -> Result<(), SshError> {
         let (host, socket, env) = self.get_connected_target(host_id)?;
         let pasd = remote_agents::local_remote_binary("pasd")?;
@@ -238,7 +261,14 @@ impl SshManager {
                 &pasd,
                 &pas,
             )
-        })
+        })?;
+        // Stop any older remote pasd instance so the next connect uses the new version cleanly.
+        let stop_old = format!(
+            "for p in $(pgrep -f \"$HOME/.local/share/pas-remote/.*/pasd\" 2>/dev/null || true); do args=$(tr '\\0' ' ' < \"/proc/$p/cmdline\" 2>/dev/null || true); case \"$args\" in *\"pas-remote/{}/pasd\"*) ;; *) kill \"$p\" 2>/dev/null || true ;; esac; done",
+            remote_agents::REMOTE_VERSION
+        );
+        let _ = run_control_command(&host, &socket, &env, stop_old).await;
+        Ok(())
     }
 
     pub async fn remote_connect(self: &Arc<Self>, host_id: &str) -> Result<PathBuf, SshError> {

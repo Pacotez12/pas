@@ -3,6 +3,7 @@ import type {
   PortsGetResult,
 } from "../state/ports";
 import type {
+  RemoteProbeResult,
   SshHostAddParams,
   SshHostUpdateParams,
   SshHostView,
@@ -422,6 +423,7 @@ export interface NotesChangedEvent {
 export interface ChatEventNotification {
   id: string;
   event: ChatEvent;
+  host?: string;
 }
 
 export interface AcpAdapterStatus {
@@ -491,6 +493,7 @@ export interface AccountQuotaRefreshState {
 export interface QuotaChangedEvent {
   account_id: string;
   quota: Quota;
+  host?: string;
 }
 
 export interface QuotaWarningEvent {
@@ -499,6 +502,7 @@ export interface QuotaWarningEvent {
   used_percent: number;
   resets_at: number;
   threshold_percent: number;
+  host?: string;
 }
 
 export interface SessionFocusRequestEvent {
@@ -559,6 +563,7 @@ export interface ClaudeConversation {
 export interface SessionOutputEvent {
   id: string;
   data_b64: string;
+  host?: string;
 }
 
 export interface SessionStateEvent {
@@ -568,14 +573,17 @@ export interface SessionStateEvent {
   waiting_summary?: string | null;
   auto_close?: AutoClose | null;
   setup?: SetupState | null;
+  host?: string;
 }
 
 export interface SessionCreatedEvent {
   info: SessionInfo;
+  host?: string;
 }
 
 export interface SessionRemovedEvent {
   id: string;
+  host?: string;
 }
 
 export type ConnectionStatus = "connected" | "disconnected";
@@ -1024,8 +1032,8 @@ export const api = {
     listen<QuotaWarningEvent>("pas://quota_warning", (e) => cb(e.payload)),
   onChatEvent: (cb: (ev: ChatEventNotification) => void): Promise<UnlistenFn> =>
     listen<ChatEventNotification>("pas://chat_event", (e) => cb(e.payload)),
-  onResync: (cb: () => void): Promise<UnlistenFn> =>
-    listen("pas://resync", () => cb()),
+  onResync: (cb: (ev?: { host?: string }) => void): Promise<UnlistenFn> =>
+    listen<{ host?: string } | undefined>("pas://resync", (e) => cb(e.payload)),
   onAgentsUpdateOutput: (
     cb: (ev: AgentsUpdateOutputEvent) => void,
   ): Promise<UnlistenFn> =>
@@ -1164,6 +1172,10 @@ export const api = {
       method: "ssh.open_vscode",
       params: { host, path },
     }),
+  sshRemoteProbe: (id: string) =>
+    invoke<RemoteProbeResult>("pas_rpc", { method: "ssh.remote_probe", params: { id } }),
+  sshRemoteInstall: (id: string) =>
+    invoke<{ version: string }>("pas_rpc", { method: "ssh.remote_install", params: { id } }),
   sshRemoteConnect: (hostId: string) =>
     invoke<Record<string, unknown>>("ssh_remote_connect", { hostId }),
   remoteRpc: <T = unknown>(host: string, method: string, params: Record<string, unknown> = {}) =>

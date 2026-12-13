@@ -39,6 +39,7 @@ import { QuotaEdgeRail } from "./components/QuotaEdgeRail";
 import { SessionCloseDialog } from "./components/SessionCloseDialog";
 import { SshHostSettings } from "./components/SshHostSettings";
 import { SshPromptDialog } from "./components/SshPromptDialog";
+import { SshRemoteInstallDialog } from "./components/SshRemoteInstallDialog";
 import { StatusBar } from "./components/StatusBar";
 import { SettingsView } from "./components/SettingsView";
 import { UsageView } from "./components/usage/UsageView";
@@ -127,7 +128,15 @@ import {
 } from "./state/appearance";
 import { resolveQuotaAppearance } from "./state/quotaDisplay";
 import { buildReopenCommand } from "./state/sessionCommand";
-import { sshErrorMessage, type SshHostView, type SshPromptEvent } from "./state/ssh";
+import {
+  sshErrorMessage,
+  type RemoteAgentAvailability,
+  type RemoteHostRuntimeData,
+  type RemoteProbeResult,
+  type RemoteQuotaItem,
+  type SshHostView,
+  type SshPromptEvent,
+} from "./state/ssh";
 import { isConfirmLossError, worktreeHasLoss } from "./state/worktree";
 import { closeSessionNeedsConfirmation } from "./state/sessionClose";
 import { buildNewSessionCommand } from "./state/sessionCommand";
@@ -260,6 +269,7 @@ export function App() {
     project: string;
     projectId: string;
     agent: AgentKind;
+    remoteHostId?: string;
   } | null>(null);
   const [newSessionSplit, setNewSessionSplit] = useState<{
     enabled: boolean;
@@ -335,22 +345,68 @@ export function App() {
     mode: "edit" | "add";
     hostId: string | null;
   }>({ open: false, mode: "edit", hostId: null });
+  const [remoteHostsData, setRemoteHostsData] = useState<Map<string, RemoteHostRuntimeData>>(
+    () => new Map(),
+  );
+  const [remoteInstallPrompt, setRemoteInstallPrompt] = useState<{
+    hostId: string;
+    probe: RemoteProbeResult;
+    busy: boolean;
+    error: string | null;
+  } | null>(null);
+  const [newSessionRemoteHostId, setNewSessionRemoteHostId] = useState<string | null>(null);
+  const [addProjectRemoteHostId, setAddProjectRemoteHostId] = useState<string | null>(null);
+  const sshOnlyDismissedRef = useRef<Set<string>>(new Set());
+  const remoteProbingRef = useRef<Set<string>>(new Set());
+  const remoteHostsDataRef = useRef(remoteHostsData);
+  remoteHostsDataRef.current = remoteHostsData;
   const [extraFocusTick, setExtraFocusTick] = useState(0);
   const focusTick = newSessionDialog.focusTick + extraFocusTick;
   const reopeningIdsRef = useRef<Set<string>>(new Set());
 
+  const remoteHostBySessionId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const [hostId, data] of remoteHostsData.entries()) {
+      for (const s of data.sessions) {
+        map.set(s.id, hostId);
+      }
+    }
+    return map;
+  }, [remoteHostsData]);
+
+  const allSessions = useMemo(() => {
+    const list = [...sessions];
+    for (const data of remoteHostsData.values()) {
+      list.push(...data.sessions);
+    }
+    return list;
+  }, [sessions, remoteHostsData]);
+
+  const allProjects = useMemo(() => {
+    const list = [...projects];
+    for (const data of remoteHostsData.values()) {
+      list.push(...data.projects);
+    }
+    return list;
+  }, [projects, remoteHostsData]);
+
   const sessionsById = useMemo(
-    () => new Map(sessions.map((s) => [s.id, s])),
-    [sessions],
+    () => new Map(allSessions.map((s) => [s.id, s])),
+    [allSessions],
   );
   const projectsById = useMemo(
-    () => new Map(projects.map((p) => [p.id, p])),
-    [projects],
+    () => new Map(allProjects.map((p) => [p.id, p])),
+    [allProjects],
   );
-  const accountsById = useMemo(
-    () => new Map(accounts.map((a) => [a.id, a])),
-    [accounts],
-  );
+  const accountsById = useMemo(() => {
+    const map = new Map(accounts.map((a) => [a.id, a]));
+    for (const data of remoteHostsData.values()) {
+      for (const acc of data.accounts) {
+        if (!map.has(acc.id)) map.set(acc.id, acc);
+      }
+    }
+    return map;
+  }, [accounts, remoteHostsData]);
   const sshHostsById = useMemo(
     () => new Map(sshHosts.map((h) => [h.id, h])),
     [sshHosts],
@@ -361,9 +417,53 @@ export function App() {
       for (const sid of host.terminal_session_ids) {
         map.set(sid, host);
       }
+      const remoteData = remoteHostsData.get(host.id);
+      if (remoteData) {
+        for (const s of remoteData.sessions) {
+          map.set(s.id, host);
+        }
+      }
     }
     return map;
-  }, [sshHosts]);
+  }, [sshHosts, remoteHostsData]);
+  const remoteQuotaItems = useMemo<RemoteQuotaItem[]>(() => {
+    const items: RemoteQuotaItem[] = [];
+    for (const host of sshHosts) {
+      const data = remoteHostsData.get(host.id);
+      if (!data?.connected) continue;
+      for (const account of data.accounts) {
+        items.push({
+          key: `${host.id}:${account.id}`,
+          hostId: host.id,
+          hostName: host.name,
+          account,
+          quota: data.quotasByAccountId.get(account.id) ?? null,
+        });
+      }
+    }
+    return items;
+  }, [sshHosts, remoteHostsData]);
+  const allQuotaAccounts = useMemo(
+    () => [
+      ...accounts,
+      ...remoteQuotaItems.map((item) => ({ ...item.account, id: item.key })),
+    ],
+    [accounts, remoteQuotaItems],
+  );
+  const allQuotasByAccountId = useMemo(() => {
+    const map = new Map<string, Quota | null>(quotasByAccountId);
+    for (const item of remoteQuotaItems) {
+      map.set(item.key, item.quota);
+    }
+    return map;
+  }, [quotasByAccountId, remoteQuotaItems]);
+  const hostNamesByAccountId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of remoteQuotaItems) {
+      map.set(item.key, item.hostName);
+    }
+    return map;
+  }, [remoteQuotaItems]);
   const accountsByIdRef = useRef(accountsById);
   accountsByIdRef.current = accountsById;
   const worktreeStatusById = useMemo(() => {
@@ -633,27 +733,122 @@ export function App() {
     }
   }, [refreshQuotaStates]);
 
+  const refreshRemoteHostData = useCallback(async (hostId: string) => {
+    try {
+      const [remoteProjects, remoteSessions, remoteAccounts, remoteQuotas, remoteAgents] =
+        await Promise.all([
+          api.remoteRpc<ProjectInfo[]>(hostId, "project.list", {}),
+          api.remoteRpc<SessionInfo[]>(hostId, "session.list", {}),
+          api.remoteRpc<AccountInfo[]>(hostId, "account.list", {}).catch(() => [] as AccountInfo[]),
+          api
+            .remoteRpc<Array<{ account_id: string; quota: Quota | null }>>(
+              hostId,
+              "quota.list",
+              {},
+            )
+            .catch(() => [] as Array<{ account_id: string; quota: Quota | null }>),
+          api
+            .remoteRpc<RemoteAgentAvailability>(hostId, "agents.remote", {})
+            .catch(() => null),
+        ]);
+      setRemoteHostsData((prev) => {
+        const next = new Map(prev);
+        const existing = next.get(hostId);
+        next.set(hostId, {
+          connected: true,
+          probe: existing?.probe ?? null,
+          agents: remoteAgents ?? existing?.agents ?? null,
+          projects: remoteProjects,
+          sessions: remoteSessions,
+          accounts: remoteAccounts,
+          quotasByAccountId: new Map(remoteQuotas.map((q) => [q.account_id, q.quota])),
+        });
+        return next;
+      });
+    } catch {
+      // Transient remote RPC error; next resync/event retries.
+    }
+  }, []);
+
+  const probeAndConnectRemoteHost = useCallback(
+    async (hostId: string, forceShowDialog = false) => {
+      if (remoteProbingRef.current.has(hostId)) return;
+      remoteProbingRef.current.add(hostId);
+      try {
+        const probe = await api.sshRemoteProbe(hostId);
+        setRemoteHostsData((prev) => {
+          const next = new Map(prev);
+          const existing = next.get(hostId);
+          next.set(hostId, {
+            connected: existing?.connected ?? false,
+            probe,
+            agents: probe.agents,
+            projects: existing?.projects ?? [],
+            sessions: existing?.sessions ?? [],
+            accounts: existing?.accounts ?? [],
+            quotasByAccountId: existing?.quotasByAccountId ?? new Map(),
+          });
+          return next;
+        });
+
+        if (probe.supported && probe.up_to_date) {
+          await api.sshRemoteConnect(hostId);
+          await refreshRemoteHostData(hostId);
+          return;
+        }
+
+        if (!forceShowDialog && sshOnlyDismissedRef.current.has(hostId)) {
+          return;
+        }
+        setRemoteInstallPrompt({
+          hostId,
+          probe,
+          busy: false,
+          error: null,
+        });
+      } catch (err) {
+        if (forceShowDialog) {
+          setErrorBanner(sshErrorMessage(err, "revisar pas en el servidor"));
+        }
+      } finally {
+        remoteProbingRef.current.delete(hostId);
+      }
+    },
+    [refreshRemoteHostData],
+  );
+
   const refreshState = useCallback(async (restoreSaved: boolean) => {
     try {
-      const [nextGroups, nextProjects, nextSessions, nextAccounts, nextQuotas] =
+      const [nextGroups, nextProjects, nextSessions, nextAccounts, nextQuotas, nextSshHosts] =
         await Promise.all([
           api.listGroups(),
           api.listProjects(),
           api.listSessions(),
           api.listAccounts(),
           api.listQuotas(),
+          api.sshHosts().catch(() => [] as SshHostView[]),
         ]);
       setGroups(nextGroups);
       setProjects(nextProjects);
       setSessions(nextSessions);
       setAccounts(nextAccounts);
       setQuotasByAccountId(new Map(nextQuotas.map((q) => [q.account_id, q.quota])));
+      setSshHosts(nextSshHosts);
       void refreshQuotaStates();
       void api.recurringList().then(setRecurringTasks).catch(() => {});
-      void api.sshHosts().then(setSshHosts).catch(() => {});
+      for (const host of nextSshHosts) {
+        if (host.state.state === "connected") {
+          void probeAndConnectRemoteHost(host.id);
+        }
+      }
       setConnection("connected");
 
-      const aliveIds = nextSessions.map((s) => s.id);
+      const aliveIds = [
+        ...nextSessions.map((s) => s.id),
+        ...Array.from(remoteHostsDataRef.current.values()).flatMap((d) =>
+          d.sessions.map((s) => s.id),
+        ),
+      ];
       if (restoreSaved) {
         try {
           const raw = await api.loadLayout();
@@ -709,6 +904,22 @@ export function App() {
         }
       });
       const u2 = await api.onState((ev) => {
+        if (ev.host) {
+          const hostId = ev.host;
+          setRemoteHostsData((prev) => {
+            const existing = prev.get(hostId);
+            if (!existing) return prev;
+            const next = new Map(prev);
+            next.set(hostId, {
+              ...existing,
+              sessions: existing.sessions.map((s) =>
+                s.id === ev.id ? applySessionStateEvent(s, ev) : s,
+              ),
+            });
+            return next;
+          });
+          return;
+        }
         setSessions((prev) =>
           prev.map((s) => (s.id === ev.id ? applySessionStateEvent(s, ev) : s)),
         );
@@ -717,6 +928,21 @@ export function App() {
         void refreshState(false);
       });
       const u3 = await api.onCreated((ev) => {
+        if (ev.host) {
+          const hostId = ev.host;
+          setRemoteHostsData((prev) => {
+            const existing = prev.get(hostId);
+            if (!existing) return prev;
+            if (existing.sessions.some((s) => s.id === ev.info.id)) return prev;
+            const next = new Map(prev);
+            next.set(hostId, {
+              ...existing,
+              sessions: [...existing.sessions, ev.info],
+            });
+            return next;
+          });
+          return;
+        }
         const addSession = () => {
           setSessions((prev) =>
             prev.some((s) => s.id === ev.info.id) ? prev : [...prev, ev.info],
@@ -732,6 +958,23 @@ export function App() {
         }
       });
       const u4 = await api.onRemoved((ev) => {
+        if (ev.host) {
+          const hostId = ev.host;
+          setRemoteHostsData((prev) => {
+            const existing = prev.get(hostId);
+            if (!existing) return prev;
+            const next = new Map(prev);
+            next.set(hostId, {
+              ...existing,
+              sessions: existing.sessions.filter((s) => s.id !== ev.id),
+            });
+            return next;
+          });
+          if (!reopeningIdsRef.current.has(ev.id)) {
+            setLayout((prev) => closePane(prev, ev.id));
+          }
+          return;
+        }
         setSessions((prev) => prev.filter((s) => s.id !== ev.id));
         setSshHosts((prev) =>
           prev.map((h) =>
@@ -750,6 +993,19 @@ export function App() {
         setExtraFocusTick((n) => n + 1);
       });
       const u6 = await api.onQuotaChanged((ev) => {
+        if (ev.host) {
+          const hostId = ev.host;
+          setRemoteHostsData((prev) => {
+            const existing = prev.get(hostId);
+            if (!existing) return prev;
+            const next = new Map(prev);
+            const nextQuotas = new Map(existing.quotasByAccountId);
+            nextQuotas.set(ev.account_id, ev.quota);
+            next.set(hostId, { ...existing, quotasByAccountId: nextQuotas });
+            return next;
+          });
+          return;
+        }
         setQuotasByAccountId((prev) => {
           const next = new Map(prev);
           next.set(ev.account_id, ev.quota);
@@ -787,7 +1043,11 @@ export function App() {
         }
         setExtraFocusTick((n) => n + 1);
       });
-      const u9 = await api.onResync(() => {
+      const u9 = await api.onResync((ev) => {
+        if (ev?.host) {
+          void refreshRemoteHostData(ev.host);
+          return;
+        }
         void refreshState(false);
       });
       const u10 = await api.onPrChanged((ev) => setSessions(prev => prev.map(s => s.id === ev.id ? { ...s, pr: ev.pr } : s)));
@@ -800,6 +1060,17 @@ export function App() {
           prev.map((h) => (h.id === ev.id ? { ...h, state: ev.state } : h)),
         );
         void api.sshHosts().then(setSshHosts).catch(() => {});
+        if (ev.state.state === "connected") {
+          void probeAndConnectRemoteHost(ev.id);
+        } else if (ev.state.state === "disconnected") {
+          sshOnlyDismissedRef.current.delete(ev.id);
+          setRemoteHostsData((prev) => {
+            if (!prev.has(ev.id)) return prev;
+            const next = new Map(prev);
+            next.delete(ev.id);
+            return next;
+          });
+        }
       });
       const u14 = await api.onSshTunnels(() => {
         void api.sshHosts().then(setSshHosts).catch(() => {});
@@ -834,7 +1105,7 @@ export function App() {
       cancelled = true;
       for (const u of unlisteners) u();
     };
-  }, [refreshState]);
+  }, [refreshState, probeAndConnectRemoteHost, refreshRemoteHostData]);
 
   useEffect(() => {
     if (connection !== "disconnected") return;
@@ -872,7 +1143,9 @@ export function App() {
     (
       splitOpts?: { dir: SplitDir; targetSessionId: string | null },
       existingWt: WorktreeInfo | null = null,
+      remoteHostId: string | null = null,
     ) => {
+      setNewSessionRemoteHostId(remoteHostId);
       setNewSessionExistingWorktree(existingWt);
       setNewSessionSplit({
         enabled: Boolean(splitOpts && splitOpts.targetSessionId),
@@ -886,15 +1159,21 @@ export function App() {
 
   const handleNewSessionWithProjectId = useCallback(
     (projectId: string | null) => {
+      const remoteHostId = projectId
+        ? Array.from(remoteHostsDataRef.current.entries()).find(([, data]) =>
+            data.projects.some((p) => p.id === projectId),
+          )?.[0] ?? null
+        : null;
       if (projectId) {
         setPendingNewSessionProjectId(projectId);
       }
-      openNewSessionModal();
+      openNewSessionModal(undefined, null, remoteHostId);
     },
     [openNewSessionModal],
   );
 
   const closeNewSessionModal = useCallback(() => {
+    setNewSessionRemoteHostId(null);
     setNewSessionExistingWorktree(null);
     setNewSessionDialog((prev) => closeDialog(prev));
   }, []);
@@ -987,30 +1266,62 @@ export function App() {
   const handleRenameSession = useCallback(async (id: string, title: string) => {
     try {
       const updated = await api.renameSession(id, title);
-      setSessions((prev) => prev.map((s) => (s.id === id ? updated : s)));
+      const remoteHost = remoteHostBySessionId.get(id);
+      if (remoteHost) {
+        setRemoteHostsData((prev) => {
+          const existing = prev.get(remoteHost);
+          if (!existing) return prev;
+          const next = new Map(prev);
+          next.set(remoteHost, {
+            ...existing,
+            sessions: existing.sessions.map((s) => (s.id === id ? updated : s)),
+          });
+          return next;
+        });
+      } else {
+        setSessions((prev) => prev.map((s) => (s.id === id ? updated : s)));
+      }
     } catch (err) {
       setErrorBanner(es.errors.actionFailed("renombrar la sesión", String(err)));
     }
-  }, []);
+  }, [remoteHostBySessionId]);
 
   const handleConvertToChat = useCallback(async (sessionId: string) => {
     try {
+      const remoteHost = remoteHostBySessionId.get(sessionId);
       const created = await api.sessionToChat(sessionId);
-      setSessions((prev) => [...prev.filter((s) => s.id !== created.id), created]);
+      if (remoteHost) {
+        await refreshRemoteHostData(remoteHost);
+      } else {
+        setSessions((prev) => [...prev.filter((s) => s.id !== created.id), created]);
+      }
       setLayout((prev) => replacePaneSession(prev, sessionId, created.id));
       setTerminalOriginChatIds((prev) => new Set(prev).add(created.id));
     } catch (err) {
       setErrorBanner(es.errors.actionFailed("pasar la sesión a chat", String(err)));
     }
-  }, []);
+  }, [remoteHostBySessionId, refreshRemoteHostData]);
 
   const removeSession = useCallback(async (sessionId: string) => {
+    const remoteHost = remoteHostBySessionId.get(sessionId);
     try {
       await api.removeSession(sessionId);
+      if (remoteHost) {
+        setRemoteHostsData((prev) => {
+          const existing = prev.get(remoteHost);
+          if (!existing) return prev;
+          const next = new Map(prev);
+          next.set(remoteHost, {
+            ...existing,
+            sessions: existing.sessions.filter((s) => s.id !== sessionId),
+          });
+          return next;
+        });
+      }
       setLayout((prev) => closePane(prev, sessionId));
     } catch (err) {
       // Doble click o cierre desde otro lado: si ya no existe, quedó cerrada; no es un error.
-      if (await sessionIsGone(sessionId)) {
+      if (!remoteHost && (await sessionIsGone(sessionId))) {
         setLayout((prev) => closePane(prev, sessionId));
         return;
       }
@@ -1018,7 +1329,7 @@ export function App() {
         es.errors.actionFailed(es.errors.actions.removeSession, String(err)),
       );
     }
-  }, []);
+  }, [remoteHostBySessionId]);
 
   const handleCloseSession = useCallback(async (sessionId: string) => {
     const session = sessionsById.get(sessionId);
@@ -1033,10 +1344,23 @@ export function App() {
   const confirmCloseSession = useCallback(async () => {
     if (!pendingCloseSession) return;
     const session = pendingCloseSession;
+    const remoteHost = remoteHostBySessionId.get(session.id);
     setClosingSession(true);
     try {
       await api.killSession(session.id);
       await api.removeSession(session.id);
+      if (remoteHost) {
+        setRemoteHostsData((prev) => {
+          const existing = prev.get(remoteHost);
+          if (!existing) return prev;
+          const next = new Map(prev);
+          next.set(remoteHost, {
+            ...existing,
+            sessions: existing.sessions.filter((s) => s.id !== session.id),
+          });
+          return next;
+        });
+      }
       setPendingCloseSession(null);
       setLayout((prev) => closePane(prev, session.id));
     } catch (err) {
@@ -1044,7 +1368,7 @@ export function App() {
     } finally {
       setClosingSession(false);
     }
-  }, [pendingCloseSession]);
+  }, [pendingCloseSession, remoteHostBySessionId]);
 
   const handleJumpNextWaiting = useCallback(() => {
     const targetId = nextWaitingSessionId(sessions, activeSessionId);
@@ -1199,7 +1523,7 @@ export function App() {
   }, [overviewOpen, accountsViewOpen, activeSessionId]);
 
   useEffect(() => {
-    for (const s of sessions) {
+    for (const s of allSessions) {
       if (s.mode !== "chat" || hydratedChatIdsRef.current.has(s.id)) continue;
       hydratedChatIdsRef.current.add(s.id);
       void api
@@ -1219,9 +1543,53 @@ export function App() {
         })
         .catch(() => {});
     }
-  }, [sessions]);
+  }, [allSessions]);
 
   async function handleCreateSession(form: NewSessionFormResult) {
+    if (newSessionRemoteHostId) {
+      const hostId = newSessionRemoteHostId;
+      const remoteData = remoteHostsData.get(hostId);
+      const agent = form.command[0]?.split(/[\\/]/).pop() as AgentKind | undefined;
+      if (form.projectId && (agent === "claude" || agent === "codex" || agent === "agy")) {
+        const project = remoteData?.projects.find((candidate) => candidate.id === form.projectId);
+        const decision = await api.remoteRpc<{ granted: boolean | null }>(hostId, "trust.get", {
+          project_id: form.projectId,
+          agent,
+        });
+        if (decision.granted === null && project) {
+          setPendingTrust({
+            form,
+            project: project.path,
+            projectId: form.projectId,
+            agent,
+            remoteHostId: hostId,
+          });
+          return;
+        }
+      }
+      const created = await api.remoteRpc<{ id: string }>(hostId, "session.create", {
+        project_id: form.projectId,
+        account_id: form.accountId ?? null,
+        command: form.command,
+        title: form.title,
+        cwd: form.cwd,
+        cols: 120,
+        rows: 40,
+        mode: form.mode,
+        worktree: form.worktree ?? null,
+      });
+      await refreshRemoteHostData(hostId);
+      setAccountsViewOpen(false);
+
+      const targetId = newSessionSplit.targetSessionId ?? activeSessionId;
+      if (form.openInSplit && targetId) {
+        setLayout((prev) => splitPane(prev, targetId, form.splitDir, created.id));
+      } else {
+        setLayout((prev) => openSessionTab(prev, created.id));
+      }
+      return;
+    }
+
     const agent = form.command[0]?.split(/[\\/]/).pop() as AgentKind | undefined;
     if (form.projectId && (agent === "claude" || agent === "codex" || agent === "agy")) {
       const project = projects.find((candidate) => candidate.id === form.projectId);
@@ -1258,6 +1626,23 @@ export function App() {
 
   async function handleOpenInTerminal(session: SessionInfo, command: string[]) {
     try {
+      const remoteHost = remoteHostBySessionId.get(session.id);
+      if (remoteHost) {
+        const created = await api.remoteRpc<{ id: string }>(remoteHost, "session.create", {
+          project_id: session.project_id,
+          account_id: session.account_id ?? null,
+          command,
+          title: session.title,
+          cwd: session.cwd,
+          cols: 120,
+          rows: 40,
+          mode: "terminal",
+        });
+        await refreshRemoteHostData(remoteHost);
+        setLayout((prev) => openSessionTab(prev, created.id));
+        setExtraFocusTick((n) => n + 1);
+        return;
+      }
       const created = await api.createSession({
         projectId: session.project_id,
         accountId: session.account_id,
@@ -1287,6 +1672,19 @@ export function App() {
   }
 
   async function handleAddProjects(paths: string[]) {
+    if (addProjectRemoteHostId) {
+      const hostId = addProjectRemoteHostId;
+      let firstCreated: ProjectInfo | null = null;
+      for (const p of paths) {
+        const created = await api.remoteRpc<ProjectInfo>(hostId, "project.add", { path: p });
+        if (!firstCreated) firstCreated = created;
+      }
+      await refreshRemoteHostData(hostId);
+      if (addProjectFromNewSession && firstCreated) {
+        setPendingNewSessionProjectId(firstCreated.id);
+      }
+      return;
+    }
     let firstCreated: ProjectInfo | null = null;
     for (const p of paths) {
       const created = await api.addProject(p);
@@ -1745,7 +2143,7 @@ export function App() {
     () => resolveQuotaAppearance(appearanceSettings),
     [appearanceSettings],
   );
-  const showQuotaEdgeRail = quotaPrefs.quota_style === "anillos" && accounts.length > 0;
+  const showQuotaEdgeRail = quotaPrefs.quota_style === "anillos" && allQuotaAccounts.length > 0;
 
   return (
     <div className="pas-shell">
@@ -1927,6 +2325,23 @@ export function App() {
           onAddSshHost={() =>
             setSshSettingsState({ open: true, mode: "add", hostId: null })
           }
+          remoteHostsData={remoteHostsData}
+          remoteQuotaItems={remoteQuotaItems}
+          onNewSessionForSshHost={(host, projectId) => {
+            setPendingNewSessionProjectId(projectId ?? null);
+            openNewSessionModal(undefined, null, host.id);
+          }}
+          onAddProjectForSshHost={(host) => {
+            setAddProjectFromNewSession(false);
+            setAddProjectRemoteHostId(host.id);
+            setAddProjectOpen(true);
+          }}
+          onSelectRemoteSession={(_hostId, sessionId) => {
+            handleSidebarSelectSession(sessionId);
+          }}
+          onCloseRemoteSession={(_hostId, sessionId) => {
+            void handleCloseSession(sessionId);
+          }}
         />
 
         <div className="pas-stage">
@@ -2141,9 +2556,9 @@ export function App() {
                     accountsById={accountsById}
                     worktreeStatusById={worktreeStatusById}
                     portsByProject={portsByProject}
-                    allSessions={sessions}
+                    allSessions={allSessions}
                     chatBySession={chatBySession}
-                    projects={projects}
+                    projects={allProjects}
                     onSwitchToSession={(targetId) => {
                       setAccountsViewOpen(false);
                       setOverviewOpen(false);
@@ -2213,8 +2628,9 @@ export function App() {
         </main>
         {showQuotaEdgeRail && (
           <QuotaEdgeRail
-            accounts={accounts}
-            quotasByAccountId={quotasByAccountId}
+            accounts={allQuotaAccounts}
+            quotasByAccountId={allQuotasByAccountId}
+            hostNamesByAccountId={hostNamesByAccountId}
             refreshStatesByAccountId={quotaRefreshStatesByAccountId}
             quotaWindow={quotaPrefs.quota_window}
             quotaWarnPercent={quotaPrefs.quota_warn_percent}
@@ -2228,8 +2644,9 @@ export function App() {
             workingCount={statusGroups.working.length}
             shortcutLabel={nextWaitingShortcut || undefined}
             onJumpNextWaiting={handleJumpNextWaiting}
-            accounts={accounts}
-            quotasByAccountId={quotasByAccountId}
+            accounts={allQuotaAccounts}
+            quotasByAccountId={allQuotasByAccountId}
+            hostNamesByAccountId={hostNamesByAccountId}
             showQuotas={quotaPrefs.quota_show_status_bar}
             quotaWindow={quotaPrefs.quota_window}
             quotaWarnPercent={quotaPrefs.quota_warn_percent}
@@ -2274,27 +2691,51 @@ export function App() {
         />
       )}
 
-      <NewSessionDialog
-        open={newSessionDialog.open}
-        projects={projects}
-        accounts={accounts}
-        quotasByAccountId={quotasByAccountId}
-        defaultProjectId={activeSession?.project_id ?? null}
-        defaultAccountId={activeSession?.account_id ?? null}
-        existingWorktree={newSessionExistingWorktree}
-        selectedProjectIdOverride={pendingNewSessionProjectId}
-        onConsumeProjectIdOverride={() => setPendingNewSessionProjectId(null)}
-        onRequestAddProject={() => {
-          setAddProjectFromNewSession(true);
-          setAddProjectOpen(true);
-        }}
-        suppressed={addProjectOpen}
-        canSplit={activeSessionId !== null}
-        defaultOpenInSplit={newSessionSplit.enabled}
-        defaultSplitDir={newSessionSplit.dir}
-        onClose={closeNewSessionModal}
-        onSubmit={handleCreateSession}
-      />
+      {(() => {
+        const activeRemoteHost = newSessionRemoteHostId
+          ? sshHostsById.get(newSessionRemoteHostId) ?? null
+          : null;
+        const activeRemoteData = newSessionRemoteHostId
+          ? remoteHostsData.get(newSessionRemoteHostId) ?? null
+          : null;
+        return (
+          <NewSessionDialog
+            open={newSessionDialog.open}
+            projects={activeRemoteHost ? activeRemoteData?.projects ?? [] : projects}
+            accounts={activeRemoteHost ? activeRemoteData?.accounts ?? [] : accounts}
+            quotasByAccountId={
+              activeRemoteHost
+                ? activeRemoteData?.quotasByAccountId ?? new Map()
+                : quotasByAccountId
+            }
+            defaultProjectId={activeRemoteHost ? null : activeSession?.project_id ?? null}
+            defaultAccountId={activeRemoteHost ? null : activeSession?.account_id ?? null}
+            existingWorktree={activeRemoteHost ? null : newSessionExistingWorktree}
+            selectedProjectIdOverride={pendingNewSessionProjectId}
+            onConsumeProjectIdOverride={() => setPendingNewSessionProjectId(null)}
+            onRequestAddProject={() => {
+              setAddProjectFromNewSession(true);
+              setAddProjectRemoteHostId(newSessionRemoteHostId);
+              setAddProjectOpen(true);
+            }}
+            suppressed={addProjectOpen}
+            canSplit={activeSessionId !== null}
+            defaultOpenInSplit={newSessionSplit.enabled}
+            defaultSplitDir={newSessionSplit.dir}
+            remoteHost={
+              activeRemoteHost
+                ? {
+                    id: activeRemoteHost.id,
+                    name: activeRemoteHost.name,
+                    agents: activeRemoteData?.agents ?? activeRemoteData?.probe?.agents ?? null,
+                  }
+                : null
+            }
+            onClose={closeNewSessionModal}
+            onSubmit={handleCreateSession}
+          />
+        );
+      })()}
 
       {pendingTrust && (
         <TrustDialog
@@ -2303,7 +2744,14 @@ export function App() {
           onChoice={(granted) => {
             const request = pendingTrust;
             setPendingTrust(null);
-            void api.trustSet(request.projectId, request.agent, granted)
+            const setTrust = request.remoteHostId
+              ? api.remoteRpc(request.remoteHostId, "trust.set", {
+                  project_id: request.projectId,
+                  agent: request.agent,
+                  granted,
+                })
+              : api.trustSet(request.projectId, request.agent, granted);
+            void setTrust
               .then(() => handleCreateSession(request.form))
               .catch((error) => setErrorBanner(String(error)));
           }}
@@ -2428,10 +2876,19 @@ export function App() {
 
       <AddProjectDialog
         open={addProjectOpen}
+        remoteHost={
+          addProjectRemoteHostId
+            ? (() => {
+                const h = sshHostsById.get(addProjectRemoteHostId);
+                return h ? { id: h.id, name: h.name } : null;
+              })()
+            : null
+        }
         onClose={() => {
           const returnToNewSession = addProjectFromNewSession;
           setAddProjectOpen(false);
           setAddProjectFromNewSession(false);
+          setAddProjectRemoteHostId(null);
           if (!returnToNewSession) {
             setExtraFocusTick((n) => n + 1);
           }
@@ -2489,6 +2946,7 @@ export function App() {
             openNewSessionModal();
           } else if (actionId === "add-project") {
             setAddProjectFromNewSession(false);
+            setAddProjectRemoteHostId(null);
             setAddProjectOpen(true);
           } else if (actionId === "add-ssh-host") {
             setSshSettingsState({ open: true, mode: "add", hostId: null });
@@ -2581,6 +3039,60 @@ export function App() {
           setRecurringViewOpen(false);
           setSeenAt((prev) => markSeen(sessionId, Date.now(), prev));
           setLayout((prev) => openSessionTab(prev, sessionId));
+        }}
+        remoteData={
+          sshSettingsState.hostId
+            ? remoteHostsData.get(sshSettingsState.hostId) ?? null
+            : null
+        }
+        onOpenRemoteInstall={(hostId) => {
+          setSshSettingsState((prev) => ({ ...prev, open: false }));
+          void probeAndConnectRemoteHost(hostId, true);
+        }}
+      />
+
+      <SshRemoteInstallDialog
+        open={remoteInstallPrompt !== null}
+        host={remoteInstallPrompt ? sshHostsById.get(remoteInstallPrompt.hostId) ?? null : null}
+        probe={remoteInstallPrompt?.probe ?? null}
+        busy={remoteInstallPrompt?.busy ?? false}
+        error={remoteInstallPrompt?.error ?? null}
+        onClose={() => {
+          if (remoteInstallPrompt) {
+            sshOnlyDismissedRef.current.add(remoteInstallPrompt.hostId);
+          }
+          setRemoteInstallPrompt(null);
+        }}
+        onOnlySshTerminal={() => {
+          if (!remoteInstallPrompt) return;
+          const hostId = remoteInstallPrompt.hostId;
+          sshOnlyDismissedRef.current.add(hostId);
+          setRemoteInstallPrompt(null);
+          void handleOpenSshTerminal(hostId);
+        }}
+        onInstallOrUpdate={() => {
+          if (!remoteInstallPrompt) return;
+          const hostId = remoteInstallPrompt.hostId;
+          setRemoteInstallPrompt((prev) => (prev ? { ...prev, busy: true, error: null } : null));
+          void (async () => {
+            try {
+              await api.sshRemoteInstall(hostId);
+              await api.sshRemoteConnect(hostId);
+              await refreshRemoteHostData(hostId);
+              sshOnlyDismissedRef.current.delete(hostId);
+              setRemoteInstallPrompt(null);
+            } catch (err) {
+              setRemoteInstallPrompt((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      busy: false,
+                      error: sshErrorMessage(err, "instalar pas en el servidor"),
+                    }
+                  : null,
+              );
+            }
+          })();
         }}
       />
 

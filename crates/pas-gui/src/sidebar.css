@@ -1758,3 +1758,93 @@ html.pas-reduced-motion .pas-rail-flyout {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.pas-ssh-remote-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pas-ssh-remote-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 4px 2px 20px;
+  flex-wrap: wrap;
+}
+
+.pas-ssh-remote-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 2px 7px;
+  color: var(--mu);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 120ms var(--ease-out);
+}
+
+.pas-ssh-remote-act:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pas-ssh-remote-act:hover {
+    background: var(--surf);
+    color: var(--tx-strong);
+  }
+}
+
+.pas-ssh-proj-block {
+  display: flex;
+  flex-direction: column;
+}
+
+.pas-ssh-proj-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 4px 0 16px;
+  padding: 3px 6px;
+  color: var(--mu);
+  font-size: var(--fs-sm);
+  min-width: 0;
+}
+
+.pas-ssh-proj-name {
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--tx);
+}
+
+.pas-ssh-sub-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.pas-ssh-sub-wrap .pas-ssh-sub {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+.pas-ssh-sub-close {
+  position: absolute;
+  right: 8px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms var(--ease-out);
+}
+
+.pas-ssh-sub-wrap:hover .pas-ssh-sub-close,
+.pas-ssh-sub-wrap:focus-within .pas-ssh-sub-close {
+  opacity: 1;
+  pointer-events: auto;
+}

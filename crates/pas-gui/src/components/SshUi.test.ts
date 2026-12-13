@@ -8,6 +8,13 @@ import { ReconnectStrip } from "./ReconnectStrip";
 import { Sidebar } from "./Sidebar";
 import { SshHostSettings } from "./SshHostSettings";
 import { HostKeyChangedConfirmActions, SshPromptDialog } from "./SshPromptDialog";
+import { SshRemoteInstallDialog } from "./SshRemoteInstallDialog";
+import { NewSessionDialog } from "./NewSessionDialog";
+import { AddProjectDialog } from "./ProjectDialogs";
+import { StatusBar } from "./StatusBar";
+import { QuotaEdgePopover, QuotaEdgeRail } from "./QuotaEdgeRail";
+import type { AccountInfo, ProjectInfo, Quota, SessionInfo } from "../api/pas";
+import type { RemoteHostRuntimeData, RemoteProbeResult } from "../state/ssh";
 
 function makeHost(overrides: Partial<SshHostView> = {}): SshHostView {
   return {
@@ -276,5 +283,285 @@ describe("SshHostSettings", () => {
     expect(html).toContain(":8080 → :80");
     expect(html).toContain("Subir archivo");
     expect(html).toContain("Abrir en VS Code");
+  });
+});
+
+function makeProbe(overrides: Partial<RemoteProbeResult> = {}): RemoteProbeResult {
+  return {
+    os: "Linux",
+    arch: "x86_64",
+    supported: true,
+    free_bytes: 3_328_599_654,
+    local_version: "0.2.0",
+    remote_version: null,
+    installed: false,
+    up_to_date: false,
+    install_dir: "~/.local/share/pas-remote/0.2.0",
+    binary_size_bytes: 9_437_184,
+    agents: { claude: true, codex: false, agy: false },
+    live_sessions: 0,
+    ...overrides,
+  };
+}
+
+describe("SshRemoteInstallDialog (pas en el servidor)", () => {
+  it("muestra arquitectura, espacio libre, agentes y botones en host sin pas remoto", () => {
+    const html = renderToStaticMarkup(
+      createElement(SshRemoteInstallDialog, {
+        open: true,
+        host: makeHost({ name: "srv-alfa", state: { state: "connected" } }),
+        probe: makeProbe(),
+        busy: false,
+        error: null,
+        onClose: vi.fn(),
+        onOnlySshTerminal: vi.fn(),
+        onInstallOrUpdate: vi.fn(),
+      }),
+    );
+    expect(html).toContain("pas en el servidor");
+    expect(html).toContain("Linux x86_64");
+    expect(html).toContain("libres en ~");
+    expect(html).toContain("Agentes en el servidor");
+    expect(html).toContain("Claude");
+    expect(html).toContain("instalado");
+    expect(html).toContain("Codex");
+    expect(html).toContain("no instalado");
+    expect(html).toContain("Solo terminal SSH");
+    expect(html).toContain("Instalar y seguir");
+  });
+
+  it("muestra Actualizar pas en el servidor cuando hay versión distinta", () => {
+    const html = renderToStaticMarkup(
+      createElement(SshRemoteInstallDialog, {
+        open: true,
+        host: makeHost({ name: "srv-alfa", state: { state: "connected" } }),
+        probe: makeProbe({
+          installed: true,
+          remote_version: "0.1.0",
+          up_to_date: false,
+          live_sessions: 0,
+        }),
+        busy: false,
+        error: null,
+        onClose: vi.fn(),
+        onOnlySshTerminal: vi.fn(),
+        onInstallOrUpdate: vi.fn(),
+      }),
+    );
+    expect(html).toContain("Actualizar pas en el servidor");
+    expect(html).toContain("0.1.0");
+    expect(html).toContain("0.2.0");
+  });
+
+  it("pide confirmación exacta cuando hay sesiones vivas al actualizar", () => {
+    const html = renderToStaticMarkup(
+      createElement(SshRemoteInstallDialog, {
+        open: true,
+        host: makeHost({ name: "srv-alfa", state: { state: "connected" } }),
+        probe: makeProbe({
+          installed: true,
+          remote_version: "0.1.0",
+          up_to_date: false,
+          live_sessions: 3,
+        }),
+        confirmingUpdate: true,
+        busy: false,
+        error: null,
+        onClose: vi.fn(),
+        onOnlySshTerminal: vi.fn(),
+        onInstallOrUpdate: vi.fn(),
+      }),
+    );
+    expect(html).toContain("Hay 3 sesiones corriendo en srv-alfa. Actualizar las cierra. ¿Seguir?");
+  });
+
+  it("muestra mensaje de arquitectura no soportada sin botón de instalar", () => {
+    const html = renderToStaticMarkup(
+      createElement(SshRemoteInstallDialog, {
+        open: true,
+        host: makeHost({ name: "srv-arm", state: { state: "connected" } }),
+        probe: makeProbe({
+          arch: "aarch64",
+          supported: false,
+        }),
+        busy: false,
+        error: null,
+        onClose: vi.fn(),
+        onOnlySshTerminal: vi.fn(),
+        onInstallOrUpdate: vi.fn(),
+      }),
+    );
+    expect(html).toContain(
+      "pas todavía no tiene versión para aarch64. La Terminal SSH funciona igual.",
+    );
+    expect(html).toContain("Solo terminal SSH");
+    expect(html).not.toContain("Instalar y seguir");
+  });
+});
+
+describe("Sidebar lista remota bajo el host y rótulo de cuotas", () => {
+  it("muestra proyectos y sesiones remotas bajo el host SSH conectado", () => {
+    const remoteProj: ProjectInfo = {
+      id: "rp1",
+      name: "app-remota",
+      path: "/home/dev/app-remota",
+      group_id: "g1",
+      group_pinned: false,
+    };
+    const remoteSession: SessionInfo = {
+      id: "rs1",
+      title: "claude · app-remota",
+      cwd: "/home/dev/app-remota",
+      command: ["claude"],
+      state: { state: "running" },
+      created_at: 1_700_000_000,
+      project_id: "rp1",
+      account_id: null,
+      mode: "chat",
+      worktree: null,
+    };
+    const remoteData: RemoteHostRuntimeData = {
+      connected: true,
+      probe: makeProbe({ installed: true, up_to_date: true, remote_version: "0.2.0" }),
+      agents: { claude: true, codex: false, agy: false },
+      projects: [remoteProj],
+      sessions: [remoteSession],
+      accounts: [],
+      quotasByAccountId: new Map(),
+    };
+    const html = renderToStaticMarkup(
+      createElement(Sidebar, {
+        ...sidebarProps([makeHost({ id: "h1", name: "srv-alfa", state: { state: "connected" } })]),
+        remoteHostsData: new Map([["h1", remoteData]]),
+      }),
+    );
+    expect(html).toContain("app-remota");
+    expect(html).toContain("claude · app-remota");
+    expect(html).toContain("Nueva sesión");
+    expect(html).toContain("Agregar proyecto");
+  });
+
+  it("muestra cuotas del servidor como claude · host en Sidebar, QuotaEdgeRail y StatusBar", () => {
+    const remoteAccount: AccountInfo = {
+      id: "ra1",
+      agent: "claude",
+      name: "Principal",
+      config_dir: "/home/dev/.claude",
+      owned: false,
+      created_at: 100,
+      hooks_installed: true,
+      identity: null,
+      color: "#e8673a",
+    };
+    const quota: Quota = {
+      five_h: { used_percent: 42, resets_at: Math.floor(Date.now() / 1000) + 3600 },
+      week: { used_percent: 18, resets_at: Math.floor(Date.now() / 1000) + 86400 },
+      updated_at: Math.floor(Date.now() / 1000),
+    };
+    const sbHtml = renderToStaticMarkup(
+      createElement(Sidebar, {
+        ...sidebarProps([makeHost({ id: "h1", name: "srv-alfa", state: { state: "connected" } })]),
+        quotaPrefs: { quota_style: "detalle", quota_window: "justa", quota_warn_percent: 80 },
+        remoteQuotaItems: [
+          {
+            key: "h1:ra1",
+            hostId: "h1",
+            hostName: "srv-alfa",
+            account: remoteAccount,
+            quota,
+          },
+        ],
+      }),
+    );
+    expect(sbHtml).toContain("claude · srv-alfa");
+
+    const popHtml = renderToStaticMarkup(
+      createElement(QuotaEdgePopover, {
+        account: remoteAccount,
+        hostName: "srv-alfa",
+        quota,
+        quotaWarnPercent: 80,
+      }),
+    );
+    expect(popHtml).toContain("claude · srv-alfa");
+
+    const railHtml = renderToStaticMarkup(
+      createElement(QuotaEdgeRail, {
+        accounts: [{ ...remoteAccount, id: "h1:ra1" }],
+        quotasByAccountId: new Map([["h1:ra1", quota]]),
+        hostNamesByAccountId: new Map([["h1:ra1", "srv-alfa"]]),
+      }),
+    );
+    expect(railHtml).toContain("claude · srv-alfa");
+
+    const statusHtml = renderToStaticMarkup(
+      createElement(StatusBar, {
+        needsCount: 0,
+        workingCount: 0,
+        onJumpNextWaiting: vi.fn(),
+        accounts: [{ ...remoteAccount, id: "h1:ra1" }],
+        quotasByAccountId: new Map([["h1:ra1", quota]]),
+        hostNamesByAccountId: new Map([["h1:ra1", "srv-alfa"]]),
+        showQuotas: true,
+      }),
+    );
+    expect(statusHtml).toContain("claude · srv-alfa");
+  });
+});
+
+describe("NewSessionDialog y AddProjectDialog dentro de un host SSH", () => {
+  it("deshabilita agentes que faltan en el servidor con No está instalado en {host}.", () => {
+    const html = renderToStaticMarkup(
+      createElement(NewSessionDialog, {
+        open: true,
+        projects: [],
+        accounts: [],
+        quotasByAccountId: new Map(),
+        defaultProjectId: null,
+        selectedProjectIdOverride: null,
+        onConsumeProjectIdOverride: vi.fn(),
+        onRequestAddProject: vi.fn(),
+        canSplit: false,
+        defaultOpenInSplit: false,
+        defaultSplitDir: "row",
+        onClose: vi.fn(),
+        onSubmit: vi.fn(),
+        remoteHost: {
+          id: "h1",
+          name: "srv-alfa",
+          agents: { claude: true, codex: false, agy: false },
+        },
+      }),
+    );
+    expect(html).toContain("No está instalado en srv-alfa.");
+    expect(html).toMatch(/disabled=""[^>]*data-agent="codex"|data-agent="codex"[^>]*disabled=""/);
+    expect(html).toMatch(/disabled=""[^>]*data-agent="agy"|data-agent="agy"[^>]*disabled=""/);
+    expect(html).not.toMatch(/disabled=""[^>]*data-agent="claude"|data-agent="claude"[^>]*disabled=""/);
+  });
+
+  it("muestra navegación de carpetas del servidor en AddProjectDialog remoto", () => {
+    const html = renderToStaticMarkup(
+      createElement(AddProjectDialog, {
+        open: true,
+        onClose: vi.fn(),
+        onSubmit: vi.fn(),
+        remoteHost: { id: "h1", name: "srv-alfa" },
+        initialRemoteListing: {
+          home: "/home/tester",
+          path: "/home/tester/proyectos",
+          parent: "/home/tester",
+          dirs: [
+            { name: "api-srv", path: "/home/tester/proyectos/api-srv", is_git: true },
+            { name: "docs", path: "/home/tester/proyectos/docs", is_git: false },
+          ],
+        },
+      }),
+    );
+    expect(html).toContain("srv-alfa");
+    expect(html).toContain("/home/tester/proyectos");
+    expect(html).toContain("api-srv");
+    expect(html).toContain("docs");
+    expect(html).toContain("Subir");
+    expect(html).not.toContain("Elegir carpeta…");
   });
 });

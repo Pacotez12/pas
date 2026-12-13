@@ -1,5 +1,57 @@
-import type { SessionState } from "../api/pas";
+import type { AccountInfo, AgentKind, ProjectInfo, Quota, SessionInfo, SessionState } from "../api/pas";
 import type { StateIconName } from "../components/SessionStateIndicator";
+
+export interface RemoteAgentAvailability {
+  claude: boolean;
+  codex: boolean;
+  agy: boolean;
+}
+
+export interface RemoteProbeResult {
+  os: string;
+  arch: string;
+  supported: boolean;
+  free_bytes: number;
+  local_version: string;
+  remote_version: string | null;
+  installed: boolean;
+  up_to_date: boolean;
+  install_dir: string;
+  binary_size_bytes: number | null;
+  agents: RemoteAgentAvailability;
+  live_sessions: number;
+}
+
+export interface RemoteDirEntry {
+  name: string;
+  path: string;
+  is_git: boolean;
+}
+
+export interface RemoteDirListResult {
+  home: string;
+  path: string;
+  parent: string | null;
+  dirs: RemoteDirEntry[];
+}
+
+export interface RemoteHostRuntimeData {
+  connected: boolean;
+  probe: RemoteProbeResult | null;
+  agents: RemoteAgentAvailability | null;
+  projects: ProjectInfo[];
+  sessions: SessionInfo[];
+  accounts: AccountInfo[];
+  quotasByAccountId: Map<string, Quota | null>;
+}
+
+export interface RemoteQuotaItem {
+  key: string;
+  hostId: string;
+  hostName: string;
+  account: AccountInfo;
+  quota: Quota | null;
+}
 
 export type SshHostSource = "config" | "manual";
 
@@ -276,4 +328,27 @@ export function formatBytesCompact(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+export function formatBytesLocale(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace(".", ",")} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${Math.round(bytes / (1024 * 1024))} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1).replace(".", ",")} GB`;
+}
+
+export function remoteQuotaAccountLabel(agent: AgentKind, hostName: string): string {
+  return `${agent} · ${hostName}`;
+}
+
+export function remoteUpdateConfirmText(hostName: string, liveSessions: number): string {
+  return `Hay ${liveSessions} sesiones corriendo en ${hostName}. Actualizar las cierra. ¿Seguir?`;
+}
+
+export function remoteUnsupportedArchText(arch: string): string {
+  return `pas todavía no tiene versión para ${arch}. La Terminal SSH funciona igual.`;
+}
+
+export function remoteAgentDisabledReason(hostName: string): string {
+  return `No está instalado en ${hostName}.`;
 }

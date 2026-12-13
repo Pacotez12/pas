@@ -20,6 +20,7 @@ import {
   usedPercentOf,
 } from "../state/quotaDisplay";
 import { CaretLeft, CaretRight } from "@phosphor-icons/react";
+import { remoteQuotaAccountLabel } from "../state/ssh";
 import { AgentLogo } from "./AgentLogo";
 
 const AGENT_RING_COLOR: Record<AgentKind, string> = {
@@ -83,18 +84,22 @@ function edgeContourForHeight(height: number): string {
 function ringAriaLabel(
   account: AccountInfo,
   picked: { kind: "5h" | "7d"; window: QuotaWindow } | null,
+  hostName?: string,
 ): string {
-  const agent = AGENT_DISPLAY_NAME[account.agent];
+  const label = hostName
+    ? remoteQuotaAccountLabel(account.agent, hostName)
+    : `${AGENT_DISPLAY_NAME[account.agent]} · ${account.name}`;
   if (!picked) {
-    return `${agent} · ${account.name}: ${es.quota.noDataYet}`;
+    return `${label}: ${es.quota.noDataYet}`;
   }
   const pct = usedPercentOf(picked.window);
   const winLabel = picked.kind === "5h" ? es.quota.fiveHour : es.quota.sevenDaysShort;
-  return `${agent} · ${account.name}: ${pct} % usado en ${winLabel}`;
+  return `${label}: ${pct} % usado en ${winLabel}`;
 }
 
 export interface QuotaEdgePopoverProps {
   account: AccountInfo;
+  hostName?: string;
   quota: Quota | null | undefined;
   refreshState?: AccountQuotaRefreshState | null;
   quotaWarnPercent: number;
@@ -109,6 +114,7 @@ export interface QuotaEdgePopoverProps {
 
 export function QuotaEdgePopover({
   account,
+  hostName,
   quota,
   refreshState,
   quotaWarnPercent,
@@ -122,7 +128,9 @@ export function QuotaEdgePopover({
 }: QuotaEdgePopoverProps) {
   const logoAgent = account.agent === "agy" ? "antigravity" : account.agent;
   const agentName = AGENT_DISPLAY_NAME[account.agent];
-  const title = `Uso de ${agentName} · ${account.name}`;
+  const title = hostName
+    ? `Uso de ${remoteQuotaAccountLabel(account.agent, hostName)}`
+    : `Uso de ${agentName} · ${account.name}`;
   const updatedRaw = refreshing && account.agent !== "codex"
     ? es.quota.updatingInline
     : formatUpdatedAgo(quota?.updated_at, nowMs, account.agent);
@@ -237,6 +245,7 @@ export function QuotaEdgePopover({
 export interface QuotaEdgeRailProps {
   accounts: AccountInfo[];
   quotasByAccountId: ReadonlyMap<string, Quota | null>;
+  hostNamesByAccountId?: ReadonlyMap<string, string>;
   refreshStatesByAccountId?: ReadonlyMap<string, AccountQuotaRefreshState>;
   quotaWindow?: QuotaWindowPref;
   quotaWarnPercent?: number;
@@ -249,6 +258,7 @@ export interface QuotaEdgeRailProps {
 export function QuotaEdgeRail({
   accounts,
   quotasByAccountId,
+  hostNamesByAccountId,
   refreshStatesByAccountId,
   quotaWindow = "justa",
   quotaWarnPercent = 80,
@@ -441,7 +451,7 @@ export function QuotaEdgeRail({
               key={account.id}
               type="button"
               className={`pas-qedge-ring-btn${isOpen ? " is-active" : ""}`}
-              aria-label={ringAriaLabel(account, picked)}
+              aria-label={ringAriaLabel(account, picked, hostNamesByAccountId?.get(account.id))}
               aria-expanded={isOpen}
               aria-haspopup="dialog"
               onMouseEnter={() => {
@@ -499,6 +509,7 @@ export function QuotaEdgeRail({
       {activeAccount && (
         <QuotaEdgePopover
           account={activeAccount}
+          hostName={hostNamesByAccountId?.get(activeAccount.id)}
           quota={quotasByAccountId.get(activeAccount.id)}
           refreshState={refreshStatesByAccountId?.get(activeAccount.id)}
           quotaWarnPercent={quotaWarnPercent}

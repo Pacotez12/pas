@@ -174,6 +174,10 @@ export function SplitLayout({
           pendingFind={pendingFind}
           onConsumePendingFind={onConsumePendingFind}
           fromTerminal={terminalOriginChatIds?.has(node.sessionId) ?? false}
+          sshHost={sshHostBySessionId?.get(node.sessionId)}
+          onConnectSshHost={onConnectSshHost}
+          onDisconnectSshHost={onDisconnectSshHost}
+          onOpenSshHostSettings={onOpenSshHostSettings}
           />
           {dockPreview?.sessionId === node.sessionId && (
             <div

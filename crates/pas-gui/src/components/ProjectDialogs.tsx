@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { Check, FolderOpen } from "@phosphor-icons/react";
+import { ArrowUp, CaretRight, Check, Folder, FolderOpen } from "@phosphor-icons/react";
 import { api, type DiscoveredProject } from "../api/pas";
 import { es } from "../i18n/es";
+import { sshErrorMessage, type RemoteDirListResult } from "../state/ssh";
 
 function shortenPath(path: string): string {
   const match = path.match(/^\/home\/[^/]+(.*)$/);
@@ -11,21 +12,47 @@ function shortenPath(path: string): string {
 
 interface AddProjectDialogProps {
   open: boolean;
+  remoteHost?: { id: string; name: string } | null;
+  initialRemoteListing?: RemoteDirListResult | null;
   onClose: () => void;
   onSubmit: (paths: string[]) => Promise<void>;
 }
 
 export function AddProjectDialog({
   open,
+  remoteHost = null,
+  initialRemoteListing = null,
   onClose,
   onSubmit,
 }: AddProjectDialogProps) {
   const [path, setPath] = useState("");
   const [discovered, setDiscovered] = useState<DiscoveredProject[]>([]);
   const [loadingDiscovered, setLoadingDiscovered] = useState(false);
+  const [remoteListing, setRemoteListing] = useState<RemoteDirListResult | null>(
+    initialRemoteListing,
+  );
+  const [loadingRemoteDirs, setLoadingRemoteDirs] = useState(false);
+  const [remoteBrowseError, setRemoteBrowseError] = useState<string | null>(null);
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  async function browseRemotePath(hostId: string, targetPath?: string) {
+    setLoadingRemoteDirs(true);
+    setRemoteBrowseError(null);
+    try {
+      const res = await api.remoteRpc<RemoteDirListResult>(
+        hostId,
+        "fs.list_dirs",
+        targetPath ? { path: targetPath } : {},
+      );
+      setRemoteListing(res);
+    } catch (err) {
+      setRemoteBrowseError(sshErrorMessage(err, "leer carpetas del servidor"));
+    } finally {
+      setLoadingRemoteDirs(false);
+    }
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -33,26 +60,50 @@ export function AddProjectDialog({
     setSelectedPaths(new Set());
     setError(null);
     setSubmitting(false);
+    setRemoteBrowseError(null);
 
     let cancelled = false;
-    setLoadingDiscovered(true);
-    void api
-      .discoverProjects()
-      .then((list) => {
-        if (!cancelled) {
-          setDiscovered(list);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setDiscovered([]);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoadingDiscovered(false);
-        }
-      });
+    if (remoteHost) {
+      if (initialRemoteListing) {
+        setRemoteListing(initialRemoteListing);
+      } else {
+        setRemoteListing(null);
+        setLoadingRemoteDirs(true);
+        void api
+          .remoteRpc<RemoteDirListResult>(remoteHost.id, "fs.list_dirs", {})
+          .then((res) => {
+            if (!cancelled) setRemoteListing(res);
+          })
+          .catch((err) => {
+            if (!cancelled) {
+              setRemoteBrowseError(sshErrorMessage(err, "leer carpetas del servidor"));
+            }
+          })
+          .finally(() => {
+            if (!cancelled) setLoadingRemoteDirs(false);
+          });
+      }
+    } else {
+      setRemoteListing(null);
+      setLoadingDiscovered(true);
+      void api
+        .discoverProjects()
+        .then((list) => {
+          if (!cancelled) {
+            setDiscovered(list);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setDiscovered([]);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setLoadingDiscovered(false);
+          }
+        });
+    }
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -66,7 +117,7 @@ export function AddProjectDialog({
       cancelled = true;
       window.removeEventListener("keydown", onKey, true);
     };
-  }, [open, onClose]);
+  }, [open, remoteHost?.id, initialRemoteListing, onClose]);
 
   if (!open) return null;
 
@@ -137,7 +188,11 @@ export function AddProjectDialog({
       }}
     >
       <form className="pas-dialog-card is-project-add" onSubmit={handleSubmit}>
-        <h4 id="add-project-title">{es.addProjectDialog.title}</h4>
+        <h4 id="add-project-title">
+          {remoteHost
+            ? es.sshRemote.remoteProjectAddTitle(remoteHost.name)
+            : es.addProjectDialog.title}
+        </h4>
 
         <div className="pas-field">
           <label htmlFor="ap-path">{es.addProjectDialog.pathLabel}</label>
@@ -148,59 +203,143 @@ export function AddProjectDialog({
               type="text"
               autoFocus
               value={path}
-              placeholder={es.addProjectDialog.pathPlaceholder}
+              placeholder={remoteHost ? "/home/usuario/proyecto" : es.addProjectDialog.pathPlaceholder}
               onChange={(e) => setPath(e.target.value)}
             />
-            <button
-              type="button"
-              className="pas-btn pas-btn-inline"
-              onClick={() => void handleChooseFolder()}
-            >
-              <FolderOpen size={16} />
-              <span>{es.addProjectDialog.chooseFolder}</span>
-            </button>
+            {!remoteHost && (
+              <button
+                type="button"
+                className="pas-btn pas-btn-inline"
+                onClick={() => void handleChooseFolder()}
+              >
+                <FolderOpen size={16} />
+                <span>{es.addProjectDialog.chooseFolder}</span>
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="pas-field">
-          <label>{es.addProjectDialog.discoveredLabel}</label>
-          {loadingDiscovered ? (
-            <div className="pas-sug-empty">
-              {es.addProjectDialog.discoveredLoading}
+        {remoteHost ? (
+          <div className="pas-field">
+            <div className="pas-ssh-browse-head">
+              <button
+                type="button"
+                className="pas-btn pas-btn-sm"
+                disabled={loadingRemoteDirs || !remoteListing?.parent}
+                onClick={() => {
+                  if (remoteListing?.parent) {
+                    void browseRemotePath(remoteHost.id, remoteListing.parent);
+                  }
+                }}
+              >
+                <ArrowUp size={13} aria-hidden="true" />
+                <span>{es.sshRemote.remoteBrowseUp}</span>
+              </button>
+              <code className="pas-ssh-browse-path" title={remoteListing?.path ?? "~"}>
+                {remoteListing?.path ?? "~"}
+              </code>
+              {remoteListing?.path && (
+                <button
+                  type="button"
+                  className="pas-btn pas-btn-sm"
+                  onClick={() => {
+                    setPath(remoteListing.path);
+                    setError(null);
+                  }}
+                >
+                  {es.sshRemote.remoteUseCurrentFolder}
+                </button>
+              )}
             </div>
-          ) : discovered.length === 0 ? (
-            <div className="pas-sug-empty">
-              {es.addProjectDialog.discoveredEmpty}
-            </div>
-          ) : (
-            <div className="pas-sug" role="listbox" aria-multiselectable="true">
-              {discovered.map((item) => {
-                const isSelected = selectedPaths.has(item.path);
-                return (
-                  <button
-                    key={item.path}
-                    type="button"
-                    role="option"
-                    aria-selected={isSelected}
-                    data-discovered-path={item.path}
-                    className={`pas-sug-row${isSelected ? " is-selected" : ""}`}
-                    onClick={() => toggleSuggested(item.path)}
-                  >
-                    <span
-                      className={`pas-sug-box${isSelected ? " is-checked" : ""}`}
+
+            {loadingRemoteDirs ? (
+              <div className="pas-sug-empty">{es.sshRemote.remoteBrowseLoading}</div>
+            ) : remoteBrowseError ? (
+              <p className="pas-field-error" role="alert">
+                {remoteBrowseError}
+              </p>
+            ) : !remoteListing || remoteListing.dirs.length === 0 ? (
+              <div className="pas-sug-empty">{es.sshRemote.remoteBrowseEmpty}</div>
+            ) : (
+              <div className="pas-sug" role="listbox" aria-multiselectable="true">
+                {remoteListing.dirs.map((dir) => {
+                  const isSelected = selectedPaths.has(dir.path);
+                  return (
+                    <div
+                      key={dir.path}
+                      role="option"
+                      aria-selected={isSelected}
+                      className={`pas-sug-row pas-ssh-dir-row${isSelected ? " is-selected" : ""}`}
                     >
-                      {isSelected && <Check size={12} weight="bold" />}
-                    </span>
-                    <span className="pas-sug-name">{item.name}</span>
-                    <span className="pas-sug-path" title={item.path}>
-                      {shortenPath(item.path)}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
+                      <button
+                        type="button"
+                        className="pas-ssh-dir-check"
+                        aria-label={`Seleccionar ${dir.name}`}
+                        onClick={() => toggleSuggested(dir.path)}
+                      >
+                        <span className={`pas-sug-box${isSelected ? " is-checked" : ""}`}>
+                          {isSelected && <Check size={12} weight="bold" />}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="pas-ssh-dir-nav"
+                        onClick={() => void browseRemotePath(remoteHost.id, dir.path)}
+                      >
+                        <Folder size={15} aria-hidden="true" />
+                        <span className="pas-sug-name">{dir.name}</span>
+                        {dir.is_git && (
+                          <span className="pas-ssh-dir-git">{es.sshRemote.remoteGitRepoTag}</span>
+                        )}
+                        <CaretRight size={13} className="pas-ssh-dir-caret" aria-hidden="true" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="pas-field">
+            <label>{es.addProjectDialog.discoveredLabel}</label>
+            {loadingDiscovered ? (
+              <div className="pas-sug-empty">
+                {es.addProjectDialog.discoveredLoading}
+              </div>
+            ) : discovered.length === 0 ? (
+              <div className="pas-sug-empty">
+                {es.addProjectDialog.discoveredEmpty}
+              </div>
+            ) : (
+              <div className="pas-sug" role="listbox" aria-multiselectable="true">
+                {discovered.map((item) => {
+                  const isSelected = selectedPaths.has(item.path);
+                  return (
+                    <button
+                      key={item.path}
+                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
+                      data-discovered-path={item.path}
+                      className={`pas-sug-row${isSelected ? " is-selected" : ""}`}
+                      onClick={() => toggleSuggested(item.path)}
+                    >
+                      <span
+                        className={`pas-sug-box${isSelected ? " is-checked" : ""}`}
+                      >
+                        {isSelected && <Check size={12} weight="bold" />}
+                      </span>
+                      <span className="pas-sug-name">{item.name}</span>
+                      <span className="pas-sug-path" title={item.path}>
+                        {shortenPath(item.path)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         {error && <p className="pas-field-error">{error}</p>}
 

@@ -1,4 +1,5 @@
 import type { AccountInfo } from "../api/pas";
+import { remoteAgentDisabledReason, type RemoteAgentAvailability } from "./ssh";
 
 export interface DialogState {
   open: boolean;
@@ -13,6 +14,7 @@ export interface AgentCardOption {
   value: AgentCardPreset;
   label: string;
   sublabel: string;
+  disabled?: boolean;
 }
 
 export function buildAgentCardOptions(opts: {
@@ -22,6 +24,7 @@ export function buildAgentCardOptions(opts: {
   emptyAccountSublabel?: string;
   agySublabel: string;
   customSublabel: string;
+  remoteHost?: { name: string; agents?: RemoteAgentAvailability | null } | null;
 }): AgentCardOption[] {
   const resolveAccountName = (agent: "claude" | "codex"): string => {
     const selected = opts.accounts.find(
@@ -32,21 +35,30 @@ export function buildAgentCardOptions(opts: {
     return first?.name ?? opts.emptyAccountSublabel ?? "";
   };
 
+  const missingOnRemote = (agent: "claude" | "codex" | "agy"): boolean =>
+    Boolean(opts.remoteHost?.agents && opts.remoteHost.agents[agent] === false);
+  const disabledReason = opts.remoteHost
+    ? remoteAgentDisabledReason(opts.remoteHost.name)
+    : "";
+
   return [
     {
       value: "claude",
       label: opts.labels.claude,
-      sublabel: resolveAccountName("claude"),
+      sublabel: missingOnRemote("claude") ? disabledReason : resolveAccountName("claude"),
+      ...(missingOnRemote("claude") ? { disabled: true } : {}),
     },
     {
       value: "codex",
       label: opts.labels.codex,
-      sublabel: resolveAccountName("codex"),
+      sublabel: missingOnRemote("codex") ? disabledReason : resolveAccountName("codex"),
+      ...(missingOnRemote("codex") ? { disabled: true } : {}),
     },
     {
       value: "agy",
       label: opts.labels.agy,
-      sublabel: opts.agySublabel,
+      sublabel: missingOnRemote("agy") ? disabledReason : opts.agySublabel,
+      ...(missingOnRemote("agy") ? { disabled: true } : {}),
     },
     {
       value: "custom",

@@ -5,6 +5,7 @@ import type { AccountInfo, Quota, QuotaWindowPref } from "../api/pas";
 import { es } from "../i18n/es";
 import { rollDirection } from "../state/motion";
 import { pickQuotaWindow, quotaWindowLevel, usedPercentOf } from "../state/quotaDisplay";
+import { remoteQuotaAccountLabel } from "../state/ssh";
 
 interface StatusBarProps {
   needsCount: number;
@@ -13,6 +14,7 @@ interface StatusBarProps {
   onJumpNextWaiting: () => void;
   accounts?: AccountInfo[];
   quotasByAccountId?: ReadonlyMap<string, Quota | null>;
+  hostNamesByAccountId?: ReadonlyMap<string, string>;
   onOpenAccounts?: () => void;
   showQuotas?: boolean;
   quotaWindow?: QuotaWindowPref;
@@ -70,6 +72,7 @@ export function StatusBar({
   onJumpNextWaiting,
   accounts = [],
   quotasByAccountId,
+  hostNamesByAccountId,
   onOpenAccounts,
   showQuotas = false,
   quotaWindow = "justa",
@@ -124,6 +127,10 @@ export function StatusBar({
             const levelClass = level === "err" ? "is-err" : level === "warn" ? "is-warn" : "";
             const winLabel = picked ? (picked.kind === "5h" ? "5 h" : "7 d") : null;
             const logoAgent = account.agent === "agy" ? "antigravity" : account.agent;
+            const hostName = hostNamesByAccountId?.get(account.id);
+            const accLabel = hostName
+              ? remoteQuotaAccountLabel(account.agent, hostName)
+              : account.name;
             return (
               <button
                 key={account.id}
@@ -132,11 +139,12 @@ export function StatusBar({
                 onClick={onOpenAccounts}
                 aria-label={
                   pct !== null && winLabel
-                    ? `${account.name}: ${pct} % (${winLabel})`
-                    : `${account.name}: ${es.quota.noData}`
+                    ? `${accLabel}: ${pct} % (${winLabel})`
+                    : `${accLabel}: ${es.quota.noData}`
                 }
               >
                 <AgentLogo agent={logoAgent} size={12} />
+                {hostName && <span className="pas-sb-quota-host">{accLabel}</span>}
                 <b className={levelClass}>{pct !== null ? `${pct} %` : "—"}</b>
                 {winLabel && <i className="pas-sb-quota-win">{winLabel}</i>}
               </button>

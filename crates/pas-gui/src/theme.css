@@ -6299,6 +6299,136 @@ html.pas-reduced-motion .pas-icon-tile.is-swapping {
   color: var(--mu);
 }
 
+.pas-ssh-remote-card {
+  width: min(460px, calc(100vw - 32px));
+}
+
+.pas-ssh-remote-agents {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pas-ssh-remote-lbl {
+  color: var(--mu);
+  font-size: 12px;
+}
+
+.pas-ssh-agr {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surf);
+  border: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--tx);
+}
+
+.pas-ssh-agr em {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--mu);
+}
+
+.pas-ssh-agr em.is-ok {
+  color: var(--ok);
+}
+
+.pas-ssh-remote-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.pas-ssh-remote-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pas-ssh-browse-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pas-ssh-browse-path {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--tx-strong);
+  background: var(--bg);
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+}
+
+.pas-ssh-dir-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+}
+
+.pas-ssh-dir-check {
+  background: transparent;
+  border: 0;
+  padding: 2px;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.pas-ssh-dir-nav {
+  flex: 1 1 0%;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  padding: 4px 2px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--tx);
+  text-align: left;
+  cursor: pointer;
+}
+
+.pas-ssh-dir-git {
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  color: var(--mu);
+}
+
+.pas-ssh-dir-caret {
+  margin-left: auto;
+  color: var(--mu);
+  flex: none;
+}
+
+.pas-ag-card.is-disabled,
+.pas-ag-card:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.pas-sb-quota-host {
+  font-size: var(--fs-sm);
+  color: var(--mu);
+  white-space: nowrap;
+}
+
 /* Cuotas claras: Apariencia y Cuentas */
 .pas-set-row.is-start {
   align-items: flex-start;

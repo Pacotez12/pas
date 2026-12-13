@@ -70,9 +70,12 @@ import { canAssociateRepo } from "../state/associateRepo";
 import { SessionStateIndicator, StateIcon } from "./SessionStateIndicator";
 import { flipDeltas, playFlip, prefersReducedMotion } from "../state/motion";
 import {
+  remoteQuotaAccountLabel,
   sshHostToSessionState,
   sshStateIcon,
   sshStateLabel,
+  type RemoteHostRuntimeData,
+  type RemoteQuotaItem,
   type SshHostView,
 } from "../state/ssh";
 import {
@@ -146,6 +149,12 @@ interface SidebarProps {
   onOpenSshTerminal?: (host: SshHostView) => void;
   onRefreshSshHosts?: () => void;
   onAddSshHost?: () => void;
+  remoteHostsData?: ReadonlyMap<string, RemoteHostRuntimeData>;
+  remoteQuotaItems?: RemoteQuotaItem[];
+  onNewSessionForSshHost?: (host: SshHostView, projectId?: string | null) => void;
+  onAddProjectForSshHost?: (host: SshHostView) => void;
+  onSelectRemoteSession?: (hostId: string, sessionId: string) => void;
+  onCloseRemoteSession?: (hostId: string, sessionId: string) => void;
 }
 
 interface RepoContextState {
@@ -559,6 +568,12 @@ export function Sidebar({
   onOpenSshTerminal,
   onRefreshSshHosts,
   onAddSshHost,
+  remoteHostsData,
+  remoteQuotaItems = [],
+  onNewSessionForSshHost,
+  onAddProjectForSshHost,
+  onSelectRemoteSession,
+  onCloseRemoteSession,
 }: SidebarProps) {
   const [now, setNow] = useState<number>(() => Date.now());
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
@@ -606,10 +621,17 @@ export function Sidebar({
   const firstRowsLayoutRef = useRef(true);
   const quotaPrefs = resolveQuotaAppearance(quotaPrefsProp);
 
-  function renderQuotaTooltip(account: AccountInfo, quota: Quota | null | undefined) {
+  function renderQuotaTooltip(
+    account: AccountInfo,
+    quota: Quota | null | undefined,
+    hostName?: string,
+  ) {
+    const title = hostName
+      ? remoteQuotaAccountLabel(account.agent, hostName)
+      : quotaPillLabel(account);
     return (
       <span className="pas-quota-pop" data-testid="quota-pop" role="tooltip">
-        <span className="pas-quota-pop-title">{quotaPillLabel(account)}</span>
+        <span className="pas-quota-pop-title">{title}</span>
         {account.identity?.email && <span className="pas-quota-pop-email">{account.identity.email}</span>}
         {account.identity?.plan && <span>{account.identity.plan}</span>}
         <span>{formatQuotaTooltipLine("Sesión de 5 h", quota?.five_h, now)}</span>
@@ -618,7 +640,10 @@ export function Sidebar({
     );
   }
 
-  function quotaAccountDisplayName(account: AccountInfo): string {
+  function quotaAccountDisplayName(account: AccountInfo, hostName?: string): string {
+    if (hostName) {
+      return remoteQuotaAccountLabel(account.agent, hostName);
+    }
     if (account.agent === "agy" && account.name.trim().toLowerCase() === "predeterminada") {
       return "agy";
     }
@@ -629,15 +654,35 @@ export function Sidebar({
     return level === "err" ? "is-err" : level === "warn" ? "is-warn" : "";
   }
 
-  function visibleQuotaAccountsForStyle() {
+  function visibleQuotaEntriesForStyle(): Array<{
+    key: string;
+    account: AccountInfo;
+    quota: Quota | null | undefined;
+    hostName?: string;
+  }> {
     if (quotaPrefs.quota_style === "anillos") return [];
+    const localEntries = accounts.map((account) => ({
+      key: account.id,
+      account,
+      quota: quotasByAccountId.get(account.id),
+      hostName: undefined as string | undefined,
+    }));
+    const remoteEntries = remoteQuotaItems.map((item) => ({
+      key: item.key,
+      account: item.account,
+      quota: item.quota,
+      hostName: item.hostName as string | undefined,
+    }));
+    const all = [...localEntries, ...remoteEntries];
     if (quotaPrefs.quota_style === "avisos") {
-      return accounts.filter((account) => {
-        const picked = pickQuotaWindow(quotasByAccountId.get(account.id), quotaPrefs.quota_window);
-        return picked ? isQuotaOverThreshold(usedPercentOf(picked.window), quotaPrefs.quota_warn_percent) : false;
+      return all.filter((entry) => {
+        const picked = pickQuotaWindow(entry.quota, quotaPrefs.quota_window);
+        return picked
+          ? isQuotaOverThreshold(usedPercentOf(picked.window), quotaPrefs.quota_warn_percent)
+          : false;
       });
     }
-    return accounts;
+    return all;
   }
 
   const hasActiveTimers = sessions.some(
@@ -1019,9 +1064,9 @@ export function Sidebar({
       ? `${es.sidebar.expandSidebar} (${toggleSidebarShortcut})`
       : es.sidebar.expandSidebar;
 
-    const railQuotaAccounts =
+    const railQuotaEntries =
       quotaPrefs.quota_show_collapsed && quotaPrefs.quota_style !== "anillos"
-        ? visibleQuotaAccountsForStyle()
+        ? visibleQuotaEntriesForStyle()
         : [];
 
     return (
@@ -1159,10 +1204,10 @@ export function Sidebar({
           })}
         </div>
 
-        {railQuotaAccounts.length > 0 && (
+        {railQuotaEntries.length > 0 && (
           <div className="pas-rail-quotas" data-testid="rail-quota-list">
-            {railQuotaAccounts.map((account) => {
-              const quota = quotasByAccountId.get(account.id);
+            {railQuotaEntries.map(({ key, account, quota, hostName }) => {
+              const displayName = quotaAccountDisplayName(account, hostName);
               const picked = pickQuotaWindow(quota, quotaPrefs.quota_window);
               const usedPct = picked ? usedPercentOf(picked.window) : null;
               const displayPct =
@@ -1176,27 +1221,27 @@ export function Sidebar({
               const logoAgent = account.agent === "agy" ? "antigravity" : account.agent;
               return (
                 <button
-                  key={account.id}
+                  key={key}
                   type="button"
                   className="pas-rail-quota"
                   data-testid="quota-item"
-                  data-account-id={account.id}
+                  data-account-id={key}
                   onClick={onOpenAccounts}
-                  onMouseEnter={() => setQuotaPopAccountId(account.id)}
-                  onFocus={() => setQuotaPopAccountId(account.id)}
+                  onMouseEnter={() => setQuotaPopAccountId(key)}
+                  onFocus={() => setQuotaPopAccountId(key)}
                   onMouseLeave={() => setQuotaPopAccountId(null)}
                   onBlur={() => setQuotaPopAccountId(null)}
                   aria-label={
                     displayPct !== null
-                      ? `${account.name}: ${displayPct} %`
-                      : `${account.name}: ${es.quota.noData}`
+                      ? `${displayName}: ${displayPct} %`
+                      : `${displayName}: ${es.quota.noData}`
                   }
                 >
                   <AgentLogo agent={logoAgent} size={12} />
                   <b className={levelClassFor(level)}>
                     {displayPct !== null ? String(displayPct) : "—"}
                   </b>
-                  {quotaPopAccountId === account.id && renderQuotaTooltip(account, quota)}
+                  {quotaPopAccountId === key && renderQuotaTooltip(account, quota, hostName)}
                 </button>
               );
             })}
@@ -1774,6 +1819,121 @@ export function Sidebar({
                       )}
                     </div>
                   </div>
+                  {(() => {
+                    const remoteData = remoteHostsData?.get(host.id);
+                    if (!remoteData?.connected) return null;
+                    const rProjIds = new Set(remoteData.projects.map((p) => p.id));
+                    const rSessionsByProj = new Map<string, SessionInfo[]>();
+                    const rUngrouped: SessionInfo[] = [];
+                    for (const rs of remoteData.sessions) {
+                      if (rs.project_id && rProjIds.has(rs.project_id)) {
+                        const list = rSessionsByProj.get(rs.project_id) ?? [];
+                        list.push(rs);
+                        rSessionsByProj.set(rs.project_id, list);
+                      } else {
+                        rUngrouped.push(rs);
+                      }
+                    }
+
+                    const rAccountsById = new Map(remoteData.accounts.map((a) => [a.id, a]));
+                    const renderRemoteSessionRow = (rs: SessionInfo) => {
+                      const subActive = rs.id === activeSessionId;
+                      const logoKind = sessionAgentLogoKind(rs, rAccountsById);
+                      return (
+                        <div key={rs.id} className="pas-ssh-sub-wrap">
+                          <button
+                            type="button"
+                            className={`pas-ssh-sub${subActive ? " is-active" : ""}`}
+                            onClick={() => {
+                              if (onSelectRemoteSession) onSelectRemoteSession(host.id, rs.id);
+                              else onSelectSession(rs.id);
+                            }}
+                          >
+                            {logoKind ? (
+                              <AgentLogo agent={logoKind} size={15} />
+                            ) : (
+                              <TerminalWindow size={15} aria-hidden="true" />
+                            )}
+                            <span className="pas-ssh-sub-title">
+                              {sessionDisplayTitle(rs.title)}
+                            </span>
+                            <SessionStateIndicator session={rs} />
+                          </button>
+                          {onCloseRemoteSession && (
+                            <button
+                              type="button"
+                              className="pas-row-act is-danger pas-ssh-sub-close"
+                              aria-label={es.sidebar.actionClose}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onCloseRemoteSession(host.id, rs.id);
+                              }}
+                            >
+                              <X size={13} aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    };
+
+                    return (
+                      <div className="pas-ssh-remote-tree">
+                        {(onNewSessionForSshHost || onAddProjectForSshHost) && (
+                          <div className="pas-ssh-remote-acts">
+                            {onNewSessionForSshHost && (
+                              <button
+                                type="button"
+                                className="pas-ssh-remote-act"
+                                onClick={() => onNewSessionForSshHost(host, null)}
+                              >
+                                <Plus size={12} aria-hidden="true" />
+                                <span>{es.sshRemote.hostNewSession}</span>
+                              </button>
+                            )}
+                            {onAddProjectForSshHost && (
+                              <button
+                                type="button"
+                                className="pas-ssh-remote-act"
+                                onClick={() => onAddProjectForSshHost(host)}
+                              >
+                                <FolderPlus size={12} aria-hidden="true" />
+                                <span>{es.sshRemote.hostAddProject}</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        {remoteData.projects.map((rp) => {
+                          const projSessions = rSessionsByProj.get(rp.id) ?? [];
+                          return (
+                            <div key={rp.id} className="pas-ssh-proj-block">
+                              <div className="pas-ssh-proj-row">
+                                <FolderOpen size={14} aria-hidden="true" />
+                                <span className="pas-ssh-proj-name" title={rp.path}>
+                                  {rp.name}
+                                </span>
+                                {onNewSessionForSshHost && (
+                                  <button
+                                    type="button"
+                                    className="pas-row-act"
+                                    title={`Nueva sesión en ${rp.name}`}
+                                    aria-label={`Nueva sesión en ${rp.name}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onNewSessionForSshHost(host, rp.id);
+                                    }}
+                                  >
+                                    <Plus size={12} aria-hidden="true" />
+                                  </button>
+                                )}
+                              </div>
+                              {projSessions.map(renderRemoteSessionRow)}
+                            </div>
+                          );
+                        })}
+                        {rUngrouped.map(renderRemoteSessionRow)}
+                      </div>
+                    );
+                  })()}
                   {host.terminal_session_ids.map((sid) => {
                     const sess = sessionsById.get(sid);
                     const subActive = sid === activeSessionId;
@@ -1800,18 +1960,18 @@ export function Sidebar({
       </div>
 
       {(() => {
-        const footerAccounts = visibleQuotaAccountsForStyle();
+        const footerEntries = visibleQuotaEntriesForStyle();
         const isDetalle = quotaPrefs.quota_style === "detalle";
         return (
-          <div className={`pas-sidebar-bottom${isDetalle ? " is-detalle" : ""}${footerAccounts.length > 0 ? " has-quotas" : ""}`}>
-            {footerAccounts.length > 0 && (
+          <div className={`pas-sidebar-bottom${isDetalle ? " is-detalle" : ""}${footerEntries.length > 0 ? " has-quotas" : ""}`}>
+            {footerEntries.length > 0 && (
               <div
                 className={`pas-quota-list${isDetalle ? " is-detalle" : ""}`}
                 data-testid="quota-list"
               >
-                {footerAccounts.map((account) => {
-                  const quota = quotasByAccountId.get(account.id);
+                {footerEntries.map(({ key, account, quota, hostName }) => {
                   const logoAgent = account.agent === "agy" ? "antigravity" : account.agent;
+                  const displayName = quotaAccountDisplayName(account, hostName);
                   const picked = pickQuotaWindow(quota, quotaPrefs.quota_window);
                   const usedPct = picked ? usedPercentOf(picked.window) : null;
                   const level =
@@ -1825,28 +1985,28 @@ export function Sidebar({
                     const p7 = quota?.week ? usedPercentOf(quota.week) : null;
                     const l5 = p5 !== null ? levelClassFor(quotaWindowLevel(p5, quotaPrefs.quota_warn_percent)) : "";
                     const l7 = p7 !== null ? levelClassFor(quotaWindowLevel(p7, quotaPrefs.quota_warn_percent)) : "";
-                    const ariaText = `${account.name} · Sesión de 5 h: ${p5 !== null ? `${p5} %` : "—"} · 7 días: ${p7 !== null ? `${p7} %` : "—"}`;
+                    const ariaText = `${displayName} · Sesión de 5 h: ${p5 !== null ? `${p5} %` : "—"} · 7 días: ${p7 !== null ? `${p7} %` : "—"}`;
                     return (
                       <button
-                        key={account.id}
+                        key={key}
                         type="button"
                         className="pas-quota-item is-barras"
                         data-testid="quota-item"
-                        data-account-id={account.id}
+                        data-account-id={key}
                         onClick={onOpenAccounts}
-                        onMouseEnter={() => setQuotaPopAccountId(account.id)}
-                        onFocus={() => setQuotaPopAccountId(account.id)}
+                        onMouseEnter={() => setQuotaPopAccountId(key)}
+                        onFocus={() => setQuotaPopAccountId(key)}
                         onMouseLeave={() => setQuotaPopAccountId(null)}
                         onBlur={() => setQuotaPopAccountId(null)}
                         aria-label={ariaText}
                       >
                         <AgentLogo agent={logoAgent} size={14} />
-                        <span className="pas-quota-name">{account.name}</span>
+                        <span className="pas-quota-name">{displayName}</span>
                         <span className="pas-quota-bars" aria-hidden="true">
                           <s><i className={l5} style={{ width: `${p5 ?? 0}%` }} /></s>
                           <s><i className={l7} style={{ width: `${p7 ?? 0}%` }} /></s>
                         </span>
-                        {quotaPopAccountId === account.id && renderQuotaTooltip(account, quota)}
+                        {quotaPopAccountId === key && renderQuotaTooltip(account, quota, hostName)}
                       </button>
                     );
                   }
@@ -1858,25 +2018,25 @@ export function Sidebar({
                     const l7 = p7 !== null ? levelClassFor(quotaWindowLevel(p7, quotaPrefs.quota_warn_percent)) : "";
                     return (
                       <button
-                        key={account.id}
+                        key={key}
                         type="button"
                         className="pas-quota-item is-detalle"
                         data-testid="quota-item"
-                        data-account-id={account.id}
+                        data-account-id={key}
                         onClick={onOpenAccounts}
-                        onMouseEnter={() => setQuotaPopAccountId(account.id)}
-                        onFocus={() => setQuotaPopAccountId(account.id)}
+                        onMouseEnter={() => setQuotaPopAccountId(key)}
+                        onFocus={() => setQuotaPopAccountId(key)}
                         onMouseLeave={() => setQuotaPopAccountId(null)}
                         onBlur={() => setQuotaPopAccountId(null)}
-                        aria-label={`${account.name}: 5 h ${p5 ?? "—"} %, 7 d ${p7 ?? "—"} %`}
+                        aria-label={`${displayName}: 5 h ${p5 ?? "—"} %, 7 d ${p7 ?? "—"} %`}
                       >
                         <AgentLogo agent={logoAgent} size={14} />
-                        <span className="pas-quota-name is-visible">{quotaAccountDisplayName(account)}</span>
+                        <span className="pas-quota-name is-visible">{displayName}</span>
                         <i className="pas-quota-win">5 h</i>
                         <b className={l5}>{p5 !== null ? `${p5} %` : "—"}</b>
                         <i className="pas-quota-win">7 d</i>
                         <b className={l7}>{p7 !== null ? `${p7} %` : "—"}</b>
-                        {quotaPopAccountId === account.id && renderQuotaTooltip(account, quota)}
+                        {quotaPopAccountId === key && renderQuotaTooltip(account, quota, hostName)}
                       </button>
                     );
                   }
@@ -1896,23 +2056,23 @@ export function Sidebar({
 
                   return (
                     <button
-                      key={account.id}
+                      key={key}
                       type="button"
                       className="pas-quota-item"
                       data-testid="quota-item"
-                      data-account-id={account.id}
+                      data-account-id={key}
                       onClick={onOpenAccounts}
-                      onMouseEnter={() => setQuotaPopAccountId(account.id)}
-                      onFocus={() => setQuotaPopAccountId(account.id)}
+                      onMouseEnter={() => setQuotaPopAccountId(key)}
+                      onFocus={() => setQuotaPopAccountId(key)}
                       onMouseLeave={() => setQuotaPopAccountId(null)}
                       onBlur={() => setQuotaPopAccountId(null)}
-                      aria-label={suffix ? `${account.name}: ${label} (${suffix})` : `${account.name}: ${label}`}
+                      aria-label={suffix ? `${displayName}: ${label} (${suffix})` : `${displayName}: ${label}`}
                     >
                       <AgentLogo agent={logoAgent} size={14} />
-                      <span className="pas-quota-name">{account.name}</span>
+                      <span className="pas-quota-name">{displayName}</span>
                       <b className={lc}>{label}</b>
                       {suffix && <i className="pas-quota-win">{suffix}</i>}
-                      {quotaPopAccountId === account.id && renderQuotaTooltip(account, quota)}
+                      {quotaPopAccountId === key && renderQuotaTooltip(account, quota, hostName)}
                     </button>
                   );
                 })}
