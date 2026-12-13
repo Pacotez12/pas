@@ -6,110 +6,113 @@
 </p>
 
 <p align="center">
-  <b>Un multiplexor para agentes de código.</b><br>
-  Claude Code, Codex y agy en un solo lugar: varias cuentas, terminal o chat, worktrees y avisos cuando te necesitan.
+  <b>Parallel Agent Sessions</b><br>
+  Tus agentes, en un solo lugar.
 </p>
 
 <p align="center">
   <img alt="Linux" src="https://img.shields.io/badge/plataforma-Linux-0b1636">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-e7b04a">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-2f6bff">
-  <img alt="Estado" src="https://img.shields.io/badge/estado-en%20desarrollo-f28bb3">
 </p>
 
 ---
 
-<p align="center">
-  <img alt="Una sesión de Claude Code en modo chat, con herramientas, permiso aprobado, diff y un visual" src="docs/screenshots/chat.png" width="720">
-</p>
+`pas` es un multiplexor para trabajar con varios agentes de código a la vez. Cada sesión vive en el daemon `pasd`, así que podés cerrar la ventana y volver sin perder los procesos en curso.
 
-## Qué es
+## Qué hace
 
-pas te deja trabajar con varios agentes de código a la vez sin perderte. Cada sesión vive en un daemon (`pasd`), así que podés cerrar la ventana y volver: las sesiones siguen corriendo y la interfaz se reconecta sola.
-
-Cada sesión se abre como **terminal** (la TUI del agente, tal cual) o como **chat** (el mismo agente y la misma cuenta, vía [ACP](https://agentclientprotocol.com), con mensajes, herramientas, diffs y permisos con botones). Las dos conviven en pestañas y splits.
-
-## Funciones
-
-- **Terminal o chat por sesión.** Elegís el modo al abrirla. En chat, "Abrir en terminal" sigue la misma conversación de Claude con `claude --resume`.
-- **Varias cuentas por agente.** Reusa los directorios que ya tenés (perfiles de Claude de Orca, `~/.claude`, `~/.codex`) y los detecta solo. pas nunca lee credenciales.
-- **Estado y avisos.** Punto verde, naranja, gris o rojo por sesión. Cuando un agente espera tu respuesta, te llega un aviso de escritorio con "Abrir". Usa los hooks de cada agente (instalación con respaldo y confirmación) y una heurística de pantalla cuando hace falta.
-- **Cuotas.** Barra con el uso de 5 h y 7 días por cuenta, leído de cada agente. Avisa al pasar un umbral (80 % por defecto). Si no hay dato, muestra "sin datos": nunca un número inventado.
-- **Worktrees.** Abrí una sesión en una rama y carpeta aparte. Al terminar elegís "Mergear y borrar", "Solo borrar" o "Dejar". Si se perdería trabajo, pas te muestra qué y pide confirmación. Nunca borra en silencio.
-- **Proyectos agrupados.** Los repos con el mismo remoto se agrupan solos, y podés armar tus propios grupos.
-- **Abrir rápido.** Selector de carpetas, repos sugeridos, "Abrir en el editor" (VS Code u otro), rutas `archivo:línea` clickeables en el chat y la terminal, y una paleta con Ctrl+K.
-- **Orquestación por CLI.** Un agente (o vos) maneja a otros con `pas new/send/wait/read`. `send` verifica que el texto llegó al prompt y `wait` sabe cuándo el agente terminó de verdad.
-
-<p align="center">
-  <img alt="Menú del proyecto con Abrir en el editor, gestor de archivos, terminal y worktrees" src="docs/screenshots/abrir-proyecto.png" width="420">
-  <img alt="Paleta Ctrl+K buscando una sesión" src="docs/screenshots/paleta.png" width="420">
-</p>
+- **Sesiones en terminal o chat:** abrí sesiones de Claude Code, Codex y agy en modo terminal (PTY) o chat (vía ACP), organizadas en pestañas y splits.
+- **Varias cuentas por agente:** reutilizá tus directorios de configuración (`~/.claude`, `~/.codex` y perfiles adicionales) sin leer credenciales ni rotar cuentas automáticamente.
+- **Worktrees:** creá un worktree nuevo o abrí uno desde una rama local o remota, con confirmación antes de perder cambios al mergear o borrar.
+- **Avisos cuando te necesitan:** estado en vivo por sesión y notificaciones de escritorio con acceso directo cuando un agente espera tu respuesta.
+- **Anillos de cuota por cuenta:** barra flotante y plegable en el borde de la ventana con el uso por cuenta y aviso al superar el umbral configurado.
+- **Uso por proyecto y carpeta:** vista de consumo de tokens de entrada/salida y turnos por período, proyecto, carpeta, agente y cuenta.
+- **Tareas recurrentes:** programá prompts periódicos eligiendo proyecto o worktree, agente, cuenta, modo y frecuencia con agenda semanal.
+- **Skills y MCP:** revisá qué skills y servidores MCP tiene cada agente y compartilos entre Claude, Codex y agy sin exponer secretos.
+- **Seguir conversaciones externas:** detectá conversaciones empezadas fuera de `pas` y retomalas dentro de una sesión con su proyecto y cuenta.
+- **SSH:** conectate a hosts de `~/.ssh/config` o manuales con terminal remota, túneles de puertos y subida de archivos.
 
 ## Orquestar desde la terminal
 
 ```sh
-pas new --title worker -- agy               # abre agy en una sesión nueva
-pas new --worktree --branch pas/csv -- claude  # la misma idea, en su propio worktree
+pas new --title worker -- agy
+pas new --worktree --branch pas/csv -- claude
 pas send worker "Agregá exportación CSV y corré los tests"
-pas wait worker --until idle --timeout 600  # bloquea hasta que termine
-pas read worker --lines 40                  # salida reciente, sin códigos ANSI
-pas list                                    # sesiones y su estado
+pas wait worker --until idle --timeout 600
+pas read worker --lines 40
+pas list
 pas kill worker
 ```
 
-`pas` arranca `pasd` solo si no está corriendo. Habla JSON-RPC por un socket Unix en `$XDG_RUNTIME_DIR/pas/pasd.sock`.
+`pas` arranca `pasd` automáticamente si no está corriendo y se comunica por JSON-RPC sobre `$XDG_RUNTIME_DIR/pas/pasd.sock`.
 
-## Instalar desde el código
+## Instalar
 
-Requisitos: Linux, Rust estable (edición 2024), Node.js 20+, [las dependencias de Tauri 2](https://v2.tauri.app/start/prerequisites/) y `cargo install tauri-cli`.
+Por ahora `pas` funciona solo en Linux; macOS y Windows todavía no están soportados. No hay instaladores publicados, así que se instala compilando desde el código.
+
+Requisitos:
+
+- Linux
+- Rust estable (edición 2024)
+- Node.js 20+
+- [Dependencias de sistema para Tauri 2](https://v2.tauri.app/start/prerequisites/)
+- `tauri-cli` (`cargo install tauri-cli`)
+
+## Compilar desde el código
 
 ```sh
 git clone https://github.com/Pacotez12/pas
 cd pas
-cargo build --release -p pasd -p pas-cli     # daemon y CLI
+cargo build --release -p pasd -p pas-cli
 cd crates/pas-gui
 npm install
-cargo tauri build --no-bundle               # la app de escritorio
+cargo tauri build --no-bundle
 ```
 
-Para el modo chat, Claude y Codex necesitan sus adaptadores ACP. pas te ofrece instalarlos desde la app (en `~/.local/share/pas/acp`, nunca global). agy ya trae el suyo (`agy acp`).
+Los binarios quedan en `target/release/` (`pasd`, `pas` y `pas-gui`). Copialos a una carpeta de tu `PATH` (por ejemplo `~/.local/bin/`) para que `pas` y `pas-gui` encuentren `pasd`.
+
+Para el modo chat, Claude y Codex usan sus adaptadores ACP (`@agentclientprotocol/claude-agent-acp` y `@agentclientprotocol/codex-acp`), que la app ofrece instalar de forma local en `~/.local/share/pas/acp`. `agy` ya incluye su propio adaptador.
+
+Comandos de desarrollo y tests:
+
+```sh
+cargo test --workspace                 # tests de Rust (agentes y HOME aislados)
+cd crates/pas-gui && npm run dev       # servidor frontend en localhost:1420
+cd crates/pas-gui && cargo tauri dev   # app de escritorio en desarrollo
+cd crates/pas-gui && npm test          # tests unitarios del frontend (vitest run)
+```
 
 ## Configuración
 
-`~/.config/pas/config.toml` (todo es opcional):
+`~/.config/pas/config.toml` (o `$XDG_CONFIG_HOME/pas/config.toml`; todo es opcional):
 
 ```toml
-notifications = true        # avisos de escritorio
-quota_warn_percent = 80     # umbral del aviso de cuota
-editor = "code"             # editor para "Abrir en el editor"
+notifications = true
+quota_warn_percent = 80
+editor = "code"
 worktrees_dir = "~/.local/share/pas/worktrees"
+scheduled_morning = "08:30"
 ```
 
-Los datos viven en `~/.local/share/pas/` (base SQLite, historial de chats, worktrees y adaptadores).
+Los datos viven en `~/.local/share/pas/` (base SQLite `pas.db`, cuentas, worktrees y adaptadores ACP).
 
 ## Cómo está hecho
 
 | Crate | Qué hace |
 |---|---|
-| `pas-core` | Protocolo JSON-RPC, cliente y arranque automático del daemon |
-| `pasd` | Daemon: sesiones con PTY, chat ACP, cuentas, hooks, cuotas, worktrees |
-| `pas-cli` | La CLI `pas` |
-| `pas-gui` | App de escritorio: Tauri 2, React, xterm.js |
-| `tools/fake-agent`, `tools/fake-acp-agent` | Agentes falsos para los tests |
-
-Los tests nunca usan cuentas reales ni gastan cuota: corren contra agentes falsos, repos temporales y un HOME aislado.
-
-```sh
-cargo test --workspace
-cd crates/pas-gui && npm test && npm run e2e   # e2e con tauri-driver
-```
+| `pas-core` | Protocolo JSON-RPC, cliente y autoarranque del daemon |
+| `pasd` | Daemon: sesiones PTY, chat ACP, cuentas, cuotas, worktrees, uso, recurrentes, skills/MCP y SSH |
+| `pas-cli` | CLI `pas` |
+| `pas-gui` | App de escritorio en Tauri 2, React y xterm.js |
+| `tools/fake-agent`, `tools/fake-acp-agent` | Agentes simulados para tests |
 
 ## Estado
 
-pas está en desarrollo activo y por ahora solo funciona en Linux. La interfaz está en español. Lo próximo es una vista "Todos" con todas las sesiones como tarjetas.
+En desarrollo activo para uso personal. Por ahora solo funciona en Linux (macOS y Windows todavía no) y la interfaz está en español.
 
 ## Licencia
 
 El código se publica bajo [MIT](LICENSE-MIT) o [Apache-2.0](LICENSE-APACHE), a tu elección.
 
-El logo, el personaje y los íconos de la app no entran en esa licencia: ver [LICENSE-ASSETS](LICENSE-ASSETS). Si hacés un fork y lo distribuís, reemplazalos por los tuyos.
+El logo, el personaje y los íconos no entran en esa licencia: ver [LICENSE-ASSETS](LICENSE-ASSETS).
