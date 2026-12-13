@@ -6769,3 +6769,159 @@ html.pas-reduced-motion .pas-qedge-pop {
     align-items: flex-start;
   }
 }
+
+/* Diálogo de adopción (Seguir en pas) */
+.pas-dialog-card.pas-adopt-dialog {
+  width: 440px;
+}
+
+.pas-adopt-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.pas-adopt-header h4 {
+  margin: 0;
+}
+
+.pas-adopt-conv-title {
+  margin: 0;
+  color: var(--mu);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pas-adopt-existing {
+  margin-bottom: 12px;
+}
+
+.pas-adopt-meta {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pas-adopt-row {
+  display: grid;
+  grid-template-columns: 108px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.pas-adopt-row dt {
+  color: var(--mu);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-label);
+  white-space: nowrap;
+}
+
+.pas-adopt-row dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--tx);
+  font-size: var(--fs-base);
+}
+
+.pas-adopt-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pas-adopt-value {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pas-adopt-folder {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pas-adopt-wt {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--surf2);
+  color: var(--tx-strong);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  flex: none;
+  max-width: 140px;
+  overflow: hidden;
+}
+
+.pas-adopt-wt > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pas-adopt-path {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  color: var(--tx);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pas-adopt-last-msg {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--tx);
+}
+
+.pas-adopt-last-msg.is-empty {
+  color: var(--mu);
+}
+
+.pas-adopt-actions {
+  margin-top: 14px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pas-adopt-actions .pas-btn {
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+}
+
+.pas-adopt-actions kbd {
+  margin-left: 7px;
+  color: color-mix(in srgb, currentColor 65%, transparent);
+  font-size: var(--fs-xs);
+  font-family: var(--font-mono);
+}
+
+.pas-adopt-actions .pas-btn.is-primary kbd {
+  /* más bajo que la línea de texto: el botón azul mide lo mismo que Cancelar */
+  min-height: 0;
+  padding: 2px 5px;
+  border: 0;
+  box-shadow: none;
+  line-height: 1;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--acc-ink) 22%, transparent);
+  color: var(--acc-ink);
+}

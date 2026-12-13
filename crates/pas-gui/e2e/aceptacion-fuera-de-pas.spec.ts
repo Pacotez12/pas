@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import { auditOverflow } from "./auditoria-desbordes";
 import { describe, expect, it } from "vitest";
 import { E2EContext, waitForPaneText } from "./helpers";
 
@@ -50,6 +51,12 @@ describe("Fuera de pas", () => {
       const btn = row.$("button=Seguir en pas");
       await btn.waitForDisplayed({ timeout: 5_000 });
       await btn.click();
+      // 2026-12-13: antes de adoptar se confirma en un diálogo con agente, cuenta y carpeta.
+      const dialog = b.$('[role="dialog"][aria-labelledby="adopt-conv-title"]');
+      await dialog.waitForDisplayed({ timeout: 5_000 });
+      expect(await dialog.getText()).toContain("Formulario de gastos");
+      expect(await auditOverflow(b, '[role="dialog"]')).toEqual([]);
+      await dialog.$("button.is-primary").click();
       await waitForPaneText(b, 0, "fake-agent listo");
       const sessions = await rpc(ctx.socketPath, "session.list", {});
       const s = sessions.find((x: any) => (x.command as string[]).includes("conv-e2e-1"));

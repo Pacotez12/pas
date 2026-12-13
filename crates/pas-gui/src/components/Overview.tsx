@@ -7,6 +7,7 @@ import type {
   ProjectInfo,
   SessionInfo,
   ExternalConversation,
+  WorktreeInfo,
 } from "../api/pas";
 import { api } from "../api/pas";
 import { es } from "../i18n/es";
@@ -15,11 +16,13 @@ import type { ChatItem } from "../state/chat";
 import {
   buildOverview,
   doneColumnLabels,
+  findOutsideConversationOwner,
   outsideConversationKey,
   resolveOverviewVisibility,
   resumeOutsideConversation,
 } from "../state/overview";
 import type { SidebarViewMode } from "../state/sidebar";
+import { AdoptConversationDialog } from "./AdoptConversationDialog";
 import { OverviewCard } from "./OverviewCard";
 import { StateIcon } from "./SessionStateIndicator";
 import { AgentLogo } from "./AgentLogo";
@@ -30,6 +33,7 @@ interface OverviewProps {
   sessions: SessionInfo[];
   projectsById: ReadonlyMap<string, ProjectInfo>;
   accountsById: ReadonlyMap<string, AccountInfo>;
+  worktreesByProject?: ReadonlyMap<string, WorktreeInfo[]>;
   chatBySession: ReadonlyMap<string, ChatItem[]>;
   seenAt: Record<string, number>;
   viewMode: SidebarViewMode;
@@ -51,6 +55,7 @@ export function Overview({
   sessions,
   projectsById,
   accountsById,
+  worktreesByProject,
   chatBySession,
   seenAt,
   viewMode,
@@ -70,6 +75,9 @@ export function Overview({
   const [selectedOutside, setSelectedOutside] = useState<string | null>(null);
   const [outsideError, setOutsideError] = useState<string | null>(null);
   const [resumingOutsideKey, setResumingOutsideKey] = useState<string | null>(null);
+  const [adoptTarget, setAdoptTarget] = useState<ExternalConversation | null>(null);
+  const [adoptExistingSessionId, setAdoptExistingSessionId] = useState<string | null>(null);
+  const [adoptError, setAdoptError] = useState<string | null>(null);
   const resumingOutsideRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -144,23 +152,10 @@ export function Overview({
               disabled={resumingOutsideKey === key}
               onClick={(e) => {
                 e.stopPropagation();
-                void resumeOutsideConversation({
-                  item,
-                  inFlight: resumingOutsideRef.current,
-                  invoke: (agent, id, opts) => api.externalResume(agent, id, opts),
-                  onStart: (k) => {
-                    setOutsideError(null);
-                    setResumingOutsideKey(k);
-                  },
-                  onDone: () => setResumingOutsideKey(null),
-                  onOpenSession: (sessionId) => {
-                    setOutside((prev) =>
-                      prev.filter((x) => outsideConversationKey(x) !== key),
-                    );
-                    onOpenSession(sessionId);
-                  },
-                  onError: (err) => setOutsideError(err),
-                });
+                setAdoptError(null);
+                const owner = findOutsideConversationOwner(sessions, item, accountsById);
+                setAdoptExistingSessionId(owner?.id ?? null);
+                setAdoptTarget(item);
               }}
             >
               Seguir en pas
@@ -354,6 +349,60 @@ export function Overview({
         </div>
       )}
       {outsideSection}
+      <AdoptConversationDialog
+        item={adoptTarget}
+        projectsById={projectsById}
+        accountsById={accountsById}
+        sessions={sessions}
+        worktreesByProject={worktreesByProject}
+        existingSessionId={adoptExistingSessionId}
+        submitting={adoptTarget ? resumingOutsideKey === outsideConversationKey(adoptTarget) : false}
+        error={adoptError}
+        onCancel={() => {
+          setAdoptTarget(null);
+          setAdoptExistingSessionId(null);
+          setAdoptError(null);
+        }}
+        onConfirm={() => {
+          if (!adoptTarget) return;
+          const target = adoptTarget;
+          const key = outsideConversationKey(target);
+          void resumeOutsideConversation({
+            item: target,
+            inFlight: resumingOutsideRef.current,
+            invoke: (agent, id, opts) => api.externalResume(agent, id, opts),
+            onStart: (k) => {
+              setAdoptError(null);
+              setResumingOutsideKey(k);
+            },
+            onDone: () => setResumingOutsideKey(null),
+            onExisting: (sessionId) => {
+              setAdoptExistingSessionId(sessionId);
+            },
+            onOpenSession: (sessionId) => {
+              setOutside((prev) =>
+                prev.filter((x) => outsideConversationKey(x) !== key),
+              );
+              setAdoptTarget(null);
+              setAdoptExistingSessionId(null);
+              onOpenSession(sessionId);
+            },
+            onError: (err) => setAdoptError(es.adoptDialog.resumeError(err)),
+          });
+        }}
+        onGoToSession={(sessionId) => {
+          if (adoptTarget) {
+            const key = outsideConversationKey(adoptTarget);
+            setOutside((prev) =>
+              prev.filter((x) => outsideConversationKey(x) !== key),
+            );
+          }
+          setAdoptTarget(null);
+          setAdoptExistingSessionId(null);
+          setAdoptError(null);
+          onOpenSession(sessionId);
+        }}
+      />
     </section>
   );
 }

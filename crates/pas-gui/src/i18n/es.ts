@@ -763,6 +763,37 @@ export const es = {
       emptySeen: "Ya las viste: están en Inactivas",
     },
   },
+  adoptDialog: {
+    title: "Seguir conversación en pas",
+    existingTitle: "Esta conversación ya está abierta en pas",
+    agentLabel: "Agente",
+    accountLabel: "Cuenta",
+    folderLabel: "Carpeta",
+    worktreeLabel: "Worktree",
+    lastMessageLabel: "Último mensaje",
+    noAccount: "Sin cuenta",
+    agySystemAccount: "Predeterminada (sistema)",
+    noFolder: "Sin carpeta",
+    noLastMessage: "Sin mensajes recientes",
+    existingNotice: (sessionTitle?: string | null) =>
+      sessionTitle
+        ? `Ya hay una sesión de pas con esta conversación («${sessionTitle}»). Podés ir directo a esa sesión sin duplicarla.`
+        : "Ya hay una sesión de pas con esta conversación. Podés ir directo a esa sesión sin duplicarla.",
+    cancel: "Cancelar",
+    confirm: "Seguir en pas",
+    confirming: "Abriendo…",
+    goToSession: "Ir a esa sesión",
+    resumeError: (detail: string) => {
+      const clean = detail.replace(/^Error:\s*/i, "").trimEnd().replace(/\.+$/, "");
+      if (!clean) {
+        return "No se pudo seguir la conversación en pas. Revisá que el agente y la carpeta existan y probá de nuevo.";
+      }
+      if (/revisá|probá|cerrala|abrí|elegí|verificá|agregala|seguí|generá/i.test(clean)) {
+        return `${clean}.`;
+      }
+      return `No se pudo seguir la conversación: ${clean}. Revisá que la sesión no esté abierta en otra terminal y probá de nuevo.`;
+    },
+  },
   about: {
     navLabel: "Acerca de pas",
     // nombre propio: no se traduce

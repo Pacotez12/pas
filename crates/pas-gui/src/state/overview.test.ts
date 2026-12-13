@@ -3,9 +3,11 @@ import type { AccountInfo, ProjectInfo, SessionInfo, SessionState } from "../api
 import type { ChatItem } from "./chat";
 import type { GuiLayout } from "./layout";
 import {
+  buildAdoptDialogSummary,
   buildOverview,
   countFinishedToday,
   doneColumnLabels,
+  findOutsideConversationOwner,
   finishedTodaySessions,
   loadSeen,
   markAllSeen,
@@ -33,6 +35,7 @@ function makeSession(
     worktree: opts.worktree ?? null,
     last_line: opts.last_line ?? null,
     waiting_summary: opts.waiting_summary ?? null,
+    ...(opts.conversation_id !== undefined ? { conversation_id: opts.conversation_id } : {}),
   };
 }
 
@@ -440,5 +443,92 @@ describe("overview state", () => {
     expect(opened).toEqual(["ses-existente"]);
     expect(errors).toEqual([]);
     expect(inFlight.size).toBe(0);
+  });
+
+  it("resumeOutsideConversation deriva a onExisting cuando existing es true y el caller lo maneja", async () => {
+    const opened: string[] = [];
+    const existingCalls: string[] = [];
+    const inFlight = new Set<string>();
+    const item = {
+      agent: "codex" as const,
+      id: "conv-dup",
+      title: "Duplicada",
+      last_message: "hola",
+      cwd: "/tmp/repo",
+      project_id: null,
+      account_id: "a1",
+      modified_at: 100,
+    };
+
+    await resumeOutsideConversation({
+      item,
+      inFlight,
+      invoke: async () => ({ id: "ses-duena", existing: true }),
+      onOpenSession: (id) => opened.push(id),
+      onExisting: (id) => existingCalls.push(id),
+      onError: () => {},
+      nextOperationId: () => "op-dup",
+    });
+
+    expect(existingCalls).toEqual(["ses-duena"]);
+    expect(opened).toEqual([]);
+  });
+
+  it("findOutsideConversationOwner detecta sesiones vivas con la misma conversación y omite terminadas", () => {
+    const item = {
+      agent: "claude" as const,
+      id: "conv-42",
+      account_id: "a1",
+    };
+    const exitedOwner = makeSession("s-old", { state: "exited", code: 0 }, {
+      conversation_id: "conv-42",
+      account_id: "a1",
+      command: ["claude", "--resume", "conv-42"],
+    });
+    const liveOwner = makeSession("s-live", { state: "idle" }, {
+      conversation_id: "conv-42",
+      account_id: "a1",
+      command: ["claude", "--resume", "conv-42"],
+    });
+
+    expect(findOutsideConversationOwner([exitedOwner], item, accountsById)).toBeNull();
+    expect(findOutsideConversationOwner([exitedOwner, liveOwner], item, accountsById)?.id).toBe("s-live");
+  });
+
+  it("buildAdoptDialogSummary resuelve logo, cuenta, worktree desde sesiones y último mensaje en una línea", () => {
+    const wtSession = makeSession("s-wt", { state: "running" }, {
+      worktree: {
+        id: "wt-1",
+        project_id: "p1",
+        branch: "feat/cola",
+        base: "main",
+        path: "/home/dev/worktrees/pas/feat-cola",
+        created_at: 100,
+        session_id: "s-wt",
+        state: "active",
+      },
+    });
+    const summary = buildAdoptDialogSummary({
+      item: {
+        agent: "agy",
+        id: "conv-agy",
+        title: "Mi tarea",
+        last_message: "Primera línea\nsegunda línea",
+        cwd: "/home/dev/worktrees/pas/feat-cola",
+        project_id: "p1",
+        account_id: null,
+        modified_at: 100,
+      },
+      projectsById,
+      accountsById,
+      sessions: [wtSession],
+    });
+
+    expect(summary.agentLogo).toBe("antigravity");
+    expect(summary.agentLabel).toBe("agy");
+    expect(summary.accountName).toBe("Predeterminada (sistema)");
+    expect(summary.worktreeBranch).toBe("feat/cola");
+    expect(summary.folderDisplay).toBe("~/worktrees/pas/feat-cola");
+    expect(summary.lastMessage).toBe("Primera línea segunda línea");
   });
 });

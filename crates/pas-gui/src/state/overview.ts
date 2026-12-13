@@ -6,6 +6,7 @@ import type {
   ExternalResumeResult,
   ProjectInfo,
   SessionInfo,
+  WorktreeInfo,
 } from "../api/pas";
 import type { AgentLogoKind } from "../components/AgentLogo";
 import { es } from "../i18n/es";
@@ -377,6 +378,114 @@ function defaultOperationId(): string {
   return `op-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function normalizePath(path: string): string {
+  return path.replace(/\/+$/, "");
+}
+
+function shortenAdoptPath(path: string): string {
+  const clean = normalizePath(path.trim());
+  if (!clean) return "";
+  const homeMatch = clean.match(/^\/home\/[^/]+(.*)$/);
+  if (homeMatch) return homeMatch[1] ? `~${homeMatch[1]}` : "~";
+  return clean;
+}
+
+function sessionExtensionAgent(
+  session: SessionInfo,
+  accountsById: ReadonlyMap<string, AccountInfo>,
+): ExtensionAgent | null {
+  const logo = sessionAgentLogoKind(session, accountsById);
+  if (logo === "claude" || logo === "codex") return logo;
+  if (logo === "antigravity") return "agy";
+  return null;
+}
+
+export function findOutsideConversationOwner(
+  sessions: readonly SessionInfo[],
+  item: Pick<ExternalConversation, "agent" | "account_id" | "id">,
+  accountsById: ReadonlyMap<string, AccountInfo>,
+): SessionInfo | null {
+  const convId = item.id.trim();
+  if (!convId) return null;
+  for (const session of sessions) {
+    if (session.state.state === "exited") continue;
+    if (sessionExtensionAgent(session, accountsById) !== item.agent) continue;
+    if (session.conversation_id?.trim() !== convId) continue;
+    if (
+      session.account_id &&
+      item.account_id &&
+      session.account_id !== item.account_id
+    ) {
+      continue;
+    }
+    return session;
+  }
+  return null;
+}
+
+export interface AdoptDialogSummary {
+  agentLogo: AgentLogoKind;
+  agentLabel: string;
+  accountName: string;
+  projectName: string | null;
+  worktreeBranch: string | null;
+  folderDisplay: string;
+  folderFull: string;
+  lastMessage: string | null;
+}
+
+export function buildAdoptDialogSummary(params: {
+  item: ExternalConversation;
+  projectsById: ReadonlyMap<string, ProjectInfo>;
+  accountsById: ReadonlyMap<string, AccountInfo>;
+  sessions: readonly SessionInfo[];
+  worktreesByProject?: ReadonlyMap<string, WorktreeInfo[]>;
+}): AdoptDialogSummary {
+  const { item, projectsById, accountsById, sessions, worktreesByProject } = params;
+  const agentLogo: AgentLogoKind = item.agent === "agy" ? "antigravity" : item.agent;
+  const agentLabel = es.newSessionDialog.agentCardLabels[item.agent];
+  const account = item.account_id ? accountsById.get(item.account_id) : undefined;
+  const accountName = account?.name
+    ?? (item.agent === "agy" ? es.adoptDialog.agySystemAccount : es.adoptDialog.noAccount);
+  const project = item.project_id ? projectsById.get(item.project_id) : undefined;
+  const cleanCwd = normalizePath(item.cwd.trim());
+
+  let worktreeBranch: string | null = null;
+  if (cleanCwd) {
+    if (worktreesByProject) {
+      const candidates = item.project_id
+        ? (worktreesByProject.get(item.project_id) ?? [])
+        : Array.from(worktreesByProject.values()).flat();
+      const matchedWt = candidates.find(
+        (wt) => wt.state !== "removed" && normalizePath(wt.path) === cleanCwd,
+      );
+      if (matchedWt) worktreeBranch = matchedWt.branch;
+    }
+    if (!worktreeBranch) {
+      const matchedSessionWt = sessions.find(
+        (s) => s.worktree && normalizePath(s.worktree.path) === cleanCwd,
+      );
+      if (matchedSessionWt?.worktree) {
+        worktreeBranch = matchedSessionWt.worktree.branch;
+      }
+    }
+  }
+
+  const folderDisplay = shortenAdoptPath(item.cwd) || es.adoptDialog.noFolder;
+  const normalizedMessage = item.last_message.replace(/\s+/g, " ").trim();
+
+  return {
+    agentLogo,
+    agentLabel,
+    accountName,
+    projectName: project?.name ?? null,
+    worktreeBranch,
+    folderDisplay,
+    folderFull: cleanCwd,
+    lastMessage: normalizedMessage || null,
+  };
+}
+
 export async function resumeOutsideConversation(params: {
   item: ExternalConversation;
   inFlight: Set<string>;
@@ -386,6 +495,7 @@ export async function resumeOutsideConversation(params: {
     opts: ExternalResumeOptions,
   ) => Promise<ExternalResumeResult>;
   onOpenSession: (sessionId: string) => void;
+  onExisting?: (sessionId: string) => void;
   onError: (message: string) => void;
   onStart?: (key: string) => void;
   onDone?: (key: string) => void;
@@ -402,6 +512,10 @@ export async function resumeOutsideConversation(params: {
       operationId,
       callerKey: "overview",
     });
+    if (session.existing && params.onExisting) {
+      params.onExisting(session.id);
+      return;
+    }
     params.onOpenSession(session.id);
   } catch (err) {
     params.onError(String(err));

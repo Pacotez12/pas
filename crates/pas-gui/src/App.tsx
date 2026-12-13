@@ -2034,6 +2034,7 @@ export function App() {
               sessions={sessions}
               projectsById={projectsById}
               accountsById={accountsById}
+              worktreesByProject={worktreesByProject}
               chatBySession={chatBySession}
               seenAt={seenAt}
               viewMode={sidebarViewMode}
