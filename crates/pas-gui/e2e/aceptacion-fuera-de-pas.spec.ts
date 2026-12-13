@@ -54,7 +54,10 @@ describe("Fuera de pas", () => {
       // 2026-12-13: antes de adoptar se confirma en un diálogo con agente, cuenta y carpeta.
       const dialog = b.$('[role="dialog"][aria-labelledby="adopt-conv-title"]');
       await dialog.waitForDisplayed({ timeout: 5_000 });
-      expect(await dialog.getText()).toContain("Formulario de gastos");
+      // getText depende de la opacidad y el diálogo entra con animación: leer el contenido.
+      const dialogText = String(await b.execute(() => document.querySelector(".pas-adopt-dialog")?.textContent ?? ""));
+      expect(dialogText).toContain("Formulario de gastos");
+      expect(dialogText).toContain("Trabajo");
       expect(await auditOverflow(b, '[role="dialog"]')).toEqual([]);
       await dialog.$("button.is-primary").click();
       await waitForPaneText(b, 0, "fake-agent listo");
