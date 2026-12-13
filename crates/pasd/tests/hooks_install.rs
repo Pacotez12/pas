@@ -747,51 +747,81 @@ async fn statusline_wrapper_output_identical() {
     assert_eq!(wrapped_ok.stderr, direct.stderr);
     server_task.abort();
 
-    // 3. Con pasd caído (socket inexistente): salida idéntica y < 50 ms
-    let missing_sock = tmp.path().join("no-pasd.sock");
-    let script_c = script.clone();
-    let (wrapped_down, elapsed_down) = tokio::task::spawn_blocking(move || {
-        let t0 = Instant::now();
-        let mut child = Command::new(pas_bin())
-            .args(["statusline", "--agent", "claude", "--", "sh"])
-            .arg(&script_c)
-            .env("PAS_SOCKET", &missing_sock)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child.stdin.take().unwrap().write_all(payload).unwrap();
-        let out = child.wait_with_output().unwrap();
-        (out, t0.elapsed())
-    })
-    .await
-    .unwrap();
+    // 3 y 4. Con pasd caído o colgado: salida idéntica y sin demora apreciable.
+    // Se toma la corrida más rápida de varias, contra la corrida directa más rápida,
+    // para medir el costo del wrapper y no la carga de la máquina.
+    let direct_min = fastest_run(None, &[], &script, payload).1;
 
+    let missing_sock = tmp.path().join("no-pasd.sock");
+    let (wrapped_down, elapsed_down) = fastest_run(
+        Some(&missing_sock),
+        &["statusline", "--agent", "claude", "--", "sh"],
+        &script,
+        payload,
+    );
     assert_eq!(wrapped_down.status.code(), direct.status.code());
     assert_eq!(wrapped_down.stdout, direct.stdout);
     assert!(
-        elapsed_down < Duration::from_millis(50),
-        "con pasd caído no debe demorar más de 50 ms, tardó {elapsed_down:?}"
+        elapsed_down < direct_min + Duration::from_millis(50),
+        "con pasd caído no debe sumar más de 50 ms, tardó {elapsed_down:?} (directo {direct_min:?})"
     );
 
-    // 4. Con pasd colgado (acepta conexión pero nunca responde): salida idéntica y <= 50 ms
+    // pasd colgado: acepta conexiones pero nunca responde.
     let hung_sock = tmp.path().join("hung.sock");
     let hung_listener = UnixListener::bind(&hung_sock).unwrap();
     let hung_task = tokio::spawn(async move {
-        if let Ok((_stream, _)) = hung_listener.accept().await {
-            tokio::time::sleep(Duration::from_secs(5)).await;
+        let mut held = Vec::new();
+        while let Ok((stream, _)) = hung_listener.accept().await {
+            held.push(stream);
         }
     });
+    let (wrapped_hung, elapsed_hung) = tokio::task::spawn_blocking({
+        let script = script.clone();
+        move || {
+            fastest_run(
+                Some(&hung_sock),
+                &["statusline", "--agent", "agy", "--", "sh"],
+                &script,
+                payload,
+            )
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(wrapped_hung.status.code(), direct.status.code());
+    assert_eq!(wrapped_hung.stdout, direct.stdout);
+    // El wrapper espera a pasd como máximo 40 ms (QUOTA_REPORT_TIMEOUT); 25 ms de margen.
+    assert!(
+        elapsed_hung <= direct_min + Duration::from_millis(65),
+        "con pasd colgado no debe sumar más de 65 ms, tardó {elapsed_hung:?} (directo {direct_min:?})"
+    );
 
-    let script_c = script.clone();
-    let hung_sock_c = hung_sock.clone();
-    let (wrapped_hung, elapsed_hung) = tokio::task::spawn_blocking(move || {
+    hung_task.abort();
+}
+
+/// Corre el script (directo o envuelto por `pas`) 5 veces y devuelve la salida de la más rápida.
+fn fastest_run(
+    socket: Option<&Path>,
+    pas_args: &[&str],
+    script: &Path,
+    payload: &[u8],
+) -> (std::process::Output, Duration) {
+    let mut best: Option<(std::process::Output, Duration)> = None;
+    for _ in 0..5 {
         let t0 = Instant::now();
-        let mut child = Command::new(pas_bin())
-            .args(["statusline", "--agent", "agy", "--", "sh"])
-            .arg(&script_c)
-            .env("PAS_SOCKET", &hung_sock_c)
+        let mut cmd = match socket {
+            Some(sock) => {
+                let mut c = Command::new(pas_bin());
+                c.args(pas_args).arg(script).env("PAS_SOCKET", sock);
+                c
+            }
+            None => {
+                let mut c = Command::new("sh");
+                c.arg(script);
+                c
+            }
+        };
+        let mut child = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -799,17 +829,10 @@ async fn statusline_wrapper_output_identical() {
             .unwrap();
         child.stdin.take().unwrap().write_all(payload).unwrap();
         let out = child.wait_with_output().unwrap();
-        (out, t0.elapsed())
-    })
-    .await
-    .unwrap();
-
-    assert_eq!(wrapped_hung.status.code(), direct.status.code());
-    assert_eq!(wrapped_hung.stdout, direct.stdout);
-    assert!(
-        elapsed_hung <= Duration::from_millis(50),
-        "con pasd colgado no debe demorar más de 50 ms, tardó {elapsed_hung:?}"
-    );
-
-    hung_task.abort();
+        let elapsed = t0.elapsed();
+        if best.as_ref().is_none_or(|(_, b)| elapsed < *b) {
+            best = Some((out, elapsed));
+        }
+    }
+    best.unwrap()
 }

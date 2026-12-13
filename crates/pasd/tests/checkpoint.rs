@@ -246,8 +246,15 @@ fn capture_times_out_after_budget() {
     let p = repo.path();
     let fake_dir = tempfile::tempdir().unwrap();
     let slow_git: PathBuf = fake_dir.path().join("slow-git");
-    fs::write(&slow_git, "#!/usr/bin/env bash\nsleep 2\nexit 0\n").unwrap();
+    fs::write(
+        &slow_git,
+        "#!/usr/bin/env bash\n[ \"$1\" = probe ] && exit 0\nsleep 2\nexit 0\n",
+    )
+    .unwrap();
     fs::set_permissions(&slow_git, fs::Permissions::from_mode(0o755)).unwrap();
+    // Con otros tests haciendo fork en paralelo, ejecutar un script recién escrito puede
+    // fallar con ETXTBSY; esperamos a que se pueda ejecutar antes de medir el timeout.
+    wait_until_executable(&slow_git);
 
     let err = capture_with_git_and_budget(
         p,
@@ -288,4 +295,17 @@ fn prune_keeps_30_newest() {
     assert!(!refs.contains("/5-before"));
     assert!(refs.contains("/6-before"));
     assert!(refs.contains("/35-before"));
+}
+
+fn wait_until_executable(script: &Path) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        match std::process::Command::new(script).arg("probe").status() {
+            Ok(status) if status.success() => return,
+            Err(err) if err.raw_os_error() == Some(26) && std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            other => panic!("no se pudo ejecutar {}: {other:?}", script.display()),
+        }
+    }
 }
