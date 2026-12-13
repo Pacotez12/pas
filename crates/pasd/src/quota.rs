@@ -27,7 +27,11 @@ pub fn parse_claude_oauth_usage(body: &Value, now: i64) -> Option<pas_core::prot
     if five_h.is_none() && week.is_none() {
         return None;
     }
-    Some(pas_core::protocol::Quota { five_h, week, updated_at: now })
+    Some(pas_core::protocol::Quota {
+        five_h,
+        week,
+        updated_at: now,
+    })
 }
 
 fn parse_claude_oauth_window(value: &Value) -> Option<QuotaWindow> {
@@ -37,8 +41,14 @@ fn parse_claude_oauth_window(value: &Value) -> Option<QuotaWindow> {
         .or_else(|| object.get("used_percentage"))
         .and_then(json_f64)?
         .clamp(0.0, 100.0) as f32;
-    let resets_at = object.get("resets_at").and_then(parse_claude_reset_at).unwrap_or(0);
-    Some(QuotaWindow { used_percent: used, resets_at })
+    let resets_at = object
+        .get("resets_at")
+        .and_then(parse_claude_reset_at)
+        .unwrap_or(0);
+    Some(QuotaWindow {
+        used_percent: used,
+        resets_at,
+    })
 }
 
 fn parse_claude_reset_at(value: &Value) -> Option<i64> {
@@ -50,7 +60,9 @@ fn parse_claude_reset_at(value: &Value) -> Option<i64> {
         });
     }
     let text = value.as_str()?.trim();
-    if text.is_empty() { return None; }
+    if text.is_empty() {
+        return None;
+    }
     if let Ok(number) = text.parse::<f64>() {
         return Some(if number > 10_000_000_000.0 {
             (number / 1000.0).round() as i64
@@ -93,11 +105,15 @@ impl QuotaService {
     }
 
     pub fn next_refresh_at(&self, account_id: &str) -> Option<QuotaRefreshState> {
-        self.by_account.lock().ok().and_then(|states| states.get(account_id).cloned())
+        self.by_account
+            .lock()
+            .ok()
+            .and_then(|states| states.get(account_id).cloned())
     }
 
     pub fn refresh_account_allowed(&self, account_id: &str, now: tokio::time::Instant) -> bool {
-        self.next_refresh_at(account_id).is_none_or(|state| now >= state.next_refresh_at)
+        self.next_refresh_at(account_id)
+            .is_none_or(|state| now >= state.next_refresh_at)
     }
 
     pub fn record_retry_after(
@@ -108,11 +124,14 @@ impl QuotaService {
         source: &'static str,
     ) {
         if let Ok(mut states) = self.by_account.lock() {
-            states.insert(account_id.to_string(), QuotaRefreshState {
-                next_refresh_at: now + delay,
-                source,
-                consecutive_failures: 0,
-            });
+            states.insert(
+                account_id.to_string(),
+                QuotaRefreshState {
+                    next_refresh_at: now + delay,
+                    source,
+                    consecutive_failures: 0,
+                },
+            );
         }
     }
 
@@ -126,11 +145,14 @@ impl QuotaService {
                 .checked_mul(1u32 << shift)
                 .unwrap_or(QUOTA_BACKOFF_MAX)
                 .min(QUOTA_BACKOFF_MAX);
-            states.insert(account_id.to_string(), QuotaRefreshState {
-                next_refresh_at: now + delay,
-                source: "backoff",
-                consecutive_failures: failures,
-            });
+            states.insert(
+                account_id.to_string(),
+                QuotaRefreshState {
+                    next_refresh_at: now + delay,
+                    source: "backoff",
+                    consecutive_failures: failures,
+                },
+            );
         }
     }
 
@@ -263,16 +285,27 @@ impl QuotaTracker {
     }
 
     pub fn load_file(&self, path: &Path) {
-        let Ok(bytes) = std::fs::read(path) else { return };
-        let Ok(values) = serde_json::from_slice::<HashMap<String, Quota>>(&bytes) else { return };
+        let Ok(bytes) = std::fs::read(path) else {
+            return;
+        };
+        let Ok(values) = serde_json::from_slice::<HashMap<String, Quota>>(&bytes) else {
+            return;
+        };
         self.inner.write().expect("quota lock poisoned").by_account = values;
     }
 
     pub fn save_file(&self, path: &Path) {
-        let values = self.inner.read().expect("quota lock poisoned").by_account.clone();
+        let values = self
+            .inner
+            .read()
+            .expect("quota lock poisoned")
+            .by_account
+            .clone();
         if let Ok(bytes) = serde_json::to_vec(&values) {
             let tmp = path.with_extension("tmp");
-            if std::fs::write(&tmp, bytes).is_ok() { let _ = std::fs::rename(tmp, path); }
+            if std::fs::write(&tmp, bytes).is_ok() {
+                let _ = std::fs::rename(tmp, path);
+            }
         }
     }
 
@@ -386,10 +419,7 @@ pub fn parse_agy_usage_tsv(output: &str, now: i64) -> Option<Quota> {
             continue;
         }
         let used_percent = (100.0 - remaining.clamp(0.0, 100.0)).clamp(0.0, 100.0) as f32;
-        let resets_at = cols
-            .get(3)
-            .and_then(|s| parse_reset_str(s))
-            .unwrap_or(0);
+        let resets_at = cols.get(3).and_then(|s| parse_reset_str(s)).unwrap_or(0);
         let win = QuotaWindow {
             used_percent,
             resets_at,

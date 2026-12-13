@@ -27,7 +27,11 @@ fn defaults_sin_archivo() {
 fn guarda_en_appearance_sin_tocar_el_resto() {
     let td = tempfile::tempdir().unwrap();
     let p = td.path().join("config.toml");
-    fs::write(&p, "# no borrar\nquota_warn_percent = 70\n\n[waiting_patterns]\nclaude = [\"Do you want\"]\n").unwrap();
+    fs::write(
+        &p,
+        "# no borrar\nquota_warn_percent = 70\n\n[waiting_patterns]\nclaude = [\"Do you want\"]\n",
+    )
+    .unwrap();
     let mut a = read_appearance(&p).unwrap();
     a.theme = "claro".into();
     a.follow_system = true;
@@ -53,10 +57,23 @@ fn valores_invalidos_se_rechazan_sin_escribir() {
     let td = tempfile::tempdir().unwrap();
     let p = td.path().join("config.toml");
     fs::write(&p, "# original\n").unwrap();
-    for (campo, valor) in [("theme", "violeta"), ("accent", "dorado"), ("font_size", "enorme"), ("density", "suelta")] {
+    for (campo, valor) in [
+        ("theme", "violeta"),
+        ("accent", "dorado"),
+        ("font_size", "enorme"),
+        ("density", "suelta"),
+    ] {
         let mut a = read_appearance(&p).unwrap();
-        match campo { "theme" => a.theme = valor.into(), "accent" => a.accent = valor.into(), "font_size" => a.font_size = valor.into(), _ => a.density = valor.into() }
-        assert!(write_appearance(&p, &a).is_err(), "{campo}={valor} debió fallar");
+        match campo {
+            "theme" => a.theme = valor.into(),
+            "accent" => a.accent = valor.into(),
+            "font_size" => a.font_size = valor.into(),
+            _ => a.density = valor.into(),
+        }
+        assert!(
+            write_appearance(&p, &a).is_err(),
+            "{campo}={valor} debió fallar"
+        );
     }
     assert_eq!(fs::read_to_string(&p).unwrap(), "# original\n");
 }

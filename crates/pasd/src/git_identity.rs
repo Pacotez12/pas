@@ -23,7 +23,11 @@ pub struct GitIdentity {
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum EmailCheck { NotChecked, Match, Mismatch }
+pub enum EmailCheck {
+    NotChecked,
+    Match,
+    Mismatch,
+}
 
 static CACHE: OnceLock<Mutex<HashMap<PathBuf, (Instant, GitIdentity)>>> = OnceLock::new();
 
@@ -73,8 +77,8 @@ pub fn identity_for_path(path: &Path) -> Result<GitIdentity, String> {
         commit_name: name,
         commit_email: email,
         source,
-            mismatch: email_check == EmailCheck::Mismatch,
-            email_check,
+        mismatch: email_check == EmailCheck::Mismatch,
+        email_check,
     };
     CACHE
         .get_or_init(|| Mutex::new(HashMap::new()))
@@ -160,8 +164,12 @@ fn gh_mismatch(email: &Option<String>, host: &str) -> EmailCheck {
         Path::new("."),
         &["api", "user/emails", "--hostname", host],
     );
-    let Some(raw) = raw else { return EmailCheck::NotChecked };
-    let Ok(mut emails) = serde_json::from_str::<Vec<Value>>(&raw) else { return EmailCheck::NotChecked };
+    let Some(raw) = raw else {
+        return EmailCheck::NotChecked;
+    };
+    let Ok(mut emails) = serde_json::from_str::<Vec<Value>>(&raw) else {
+        return EmailCheck::NotChecked;
+    };
     if let Some(public) = public {
         emails.push(Value::String(public));
     }
@@ -172,7 +180,12 @@ fn gh_mismatch(email: &Option<String>, host: &str) -> EmailCheck {
                 .and_then(Value::as_str)
                 .or_else(|| v.as_str())
         })
-        .any(|v| v.eq_ignore_ascii_case(email)) { EmailCheck::Match } else { EmailCheck::Mismatch }
+        .any(|v| v.eq_ignore_ascii_case(email))
+    {
+        EmailCheck::Match
+    } else {
+        EmailCheck::Mismatch
+    }
 }
 
 #[cfg(test)]

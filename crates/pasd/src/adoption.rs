@@ -1,8 +1,8 @@
+use serde_json::Value;
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Component, Path, PathBuf};
-use serde_json::Value;
 use std::time::UNIX_EPOCH;
 
 use pas_core::protocol::{
@@ -340,7 +340,8 @@ pub fn resolve_and_validate_transcript(
         let Some(acc) = accounts.iter().find(|a| a.id == acc_id) else {
             return Err(RpcError {
                 code: ERR_ACCOUNT_NOT_FOUND,
-                message: "No se encontró esa cuenta. Revisá la lista de cuentas disponibles.".into(),
+                message: "No se encontró esa cuenta. Revisá la lista de cuentas disponibles."
+                    .into(),
             });
         };
         if acc.agent != agent {
@@ -367,13 +368,20 @@ pub fn resolve_and_validate_transcript(
                 ),
             });
         }
-        list.sort_by(|a, b| b.owned.cmp(&a.owned).then_with(|| a.created_at.cmp(&b.created_at)));
+        list.sort_by(|a, b| {
+            b.owned
+                .cmp(&a.owned)
+                .then_with(|| a.created_at.cmp(&b.created_at))
+        });
         list
     };
 
     let canon_requested = if let Some(req_path) = requested_transcript_path {
         validate_requested_transcript_path(req_path)?;
-        Some(resolve_existing_canonical(req_path, "transcript solicitado")?)
+        Some(resolve_existing_canonical(
+            req_path,
+            "transcript solicitado",
+        )?)
     } else {
         None
     };
@@ -559,8 +567,12 @@ fn resolve_in_account(
     }
 
     match account.agent {
-        AgentKind::Claude => resolve_claude_in_account(account, &canon_home, conv_id, canon_requested),
-        AgentKind::Codex => resolve_codex_in_account(account, &canon_home, conv_id, canon_requested),
+        AgentKind::Claude => {
+            resolve_claude_in_account(account, &canon_home, conv_id, canon_requested)
+        }
+        AgentKind::Codex => {
+            resolve_codex_in_account(account, &canon_home, conv_id, canon_requested)
+        }
         AgentKind::Agy => resolve_agy_in_account(account, &canon_home, conv_id, canon_requested),
     }
 }
@@ -607,12 +619,16 @@ fn resolve_claude_in_account(
     conv_id: &str,
     canon_requested: Option<&Path>,
 ) -> Result<Option<ValidatedTranscript>, RpcError> {
-    let Some(canon_store) = check_store_dir(&account.config_dir.join("projects"), canon_home, "Claude")? else {
+    let Some(canon_store) =
+        check_store_dir(&account.config_dir.join("projects"), canon_home, "Claude")?
+    else {
         return Ok(None);
     };
     let entries = fs::read_dir(&canon_store).map_err(|err| RpcError {
         code: ERR_INVALID_PARAMS,
-        message: format!("No pude leer las conversaciones de Claude ({err}). Revisá los permisos de la cuenta."),
+        message: format!(
+            "No pude leer las conversaciones de Claude ({err}). Revisá los permisos de la cuenta."
+        ),
     })?;
     let target_name = format!("{conv_id}.jsonl");
     for entry in entries.flatten() {
@@ -675,11 +691,14 @@ fn resolve_codex_in_account(
     let index_path = account.config_dir.join("session_index.jsonl");
     let mut index_meta: Option<(String, PathBuf, i64)> = None;
     if fs::symlink_metadata(&index_path).is_ok() {
-        let canon_idx = ensure_inside_store(&index_path, canon_home, canon_home, "índice de Codex")?;
+        let canon_idx =
+            ensure_inside_store(&index_path, canon_home, canon_home, "índice de Codex")?;
         index_meta = find_codex_index_entry(&canon_idx, conv_id);
     }
 
-    let Some(canon_store) = check_store_dir(&account.config_dir.join("sessions"), canon_home, "Codex")? else {
+    let Some(canon_store) =
+        check_store_dir(&account.config_dir.join("sessions"), canon_home, "Codex")?
+    else {
         return Ok(None);
     };
 
@@ -710,7 +729,9 @@ fn resolve_codex_in_account(
     {
         return Err(RpcError {
             code: ERR_INVALID_PARAMS,
-            message: "La ruta del transcript no coincide con la conversación de esa cuenta de Codex.".into(),
+            message:
+                "La ruta del transcript no coincide con la conversación de esa cuenta de Codex."
+                    .into(),
         });
     }
 
@@ -718,9 +739,21 @@ fn resolve_codex_in_account(
 
     let (title, cwd, modified_at) = match index_meta {
         Some((idx_title, idx_cwd, idx_mtime)) => (
-            if idx_title.is_empty() { rollout_title } else { idx_title },
-            if idx_cwd.as_os_str().is_empty() { rollout_cwd } else { idx_cwd },
-            if idx_mtime > 0 { idx_mtime } else { rollout_mtime },
+            if idx_title.is_empty() {
+                rollout_title
+            } else {
+                idx_title
+            },
+            if idx_cwd.as_os_str().is_empty() {
+                rollout_cwd
+            } else {
+                idx_cwd
+            },
+            if idx_mtime > 0 {
+                idx_mtime
+            } else {
+                rollout_mtime
+            },
         ),
         None => (rollout_title, rollout_cwd, rollout_mtime),
     };
@@ -759,7 +792,9 @@ fn find_codex_rollout(
     }
     let entries = fs::read_dir(&canon_dir).map_err(|err| RpcError {
         code: ERR_INVALID_PARAMS,
-        message: format!("No pude leer las sesiones de Codex ({err}). Revisá los permisos de la cuenta."),
+        message: format!(
+            "No pude leer las sesiones de Codex ({err}). Revisá los permisos de la cuenta."
+        ),
     })?;
     let suffix = format!("-{conv_id}");
     for entry in entries.flatten() {
@@ -773,14 +808,9 @@ fn find_codex_rollout(
             meta.is_dir()
         };
         if is_dir {
-            if let Some(found) = find_codex_rollout(
-                &path,
-                canon_store,
-                canon_home,
-                conv_id,
-                depth - 1,
-                visited,
-            )? {
+            if let Some(found) =
+                find_codex_rollout(&path, canon_store, canon_home, conv_id, depth - 1, visited)?
+            {
                 return Ok(Some(found));
             }
             continue;
@@ -813,13 +843,19 @@ fn resolve_agy_in_account(
     conv_id: &str,
     canon_requested: Option<&Path>,
 ) -> Result<Option<ValidatedTranscript>, RpcError> {
-    let Some(canon_store) = check_store_dir(&account.config_dir.join("antigravity-cli"), canon_home, "agy")? else {
+    let Some(canon_store) = check_store_dir(
+        &account.config_dir.join("antigravity-cli"),
+        canon_home,
+        "agy",
+    )?
+    else {
         return Ok(None);
     };
     let history_path = canon_store.join("history.jsonl");
     let mut history_meta: Option<(String, PathBuf, i64)> = None;
     if fs::symlink_metadata(&history_path).is_ok() {
-        let canon_hist = ensure_inside_store(&history_path, &canon_store, canon_home, "agy history")?;
+        let canon_hist =
+            ensure_inside_store(&history_path, &canon_store, canon_home, "agy history")?;
         history_meta = find_agy_history_entry(&canon_hist, conv_id);
     }
 
@@ -861,9 +897,8 @@ fn resolve_agy_in_account(
     }
     verify_readable_transcript(&canon_file)?;
 
-    let (title, cwd, modified_at) = history_meta.unwrap_or_else(|| {
-        (String::new(), PathBuf::new(), file_mtime(&canon_file))
-    });
+    let (title, cwd, modified_at) =
+        history_meta.unwrap_or_else(|| (String::new(), PathBuf::new(), file_mtime(&canon_file)));
 
     Ok(Some(ValidatedTranscript {
         account: account.clone(),
@@ -989,7 +1024,9 @@ fn read_codex_rollout_meta(path: &Path) -> (PathBuf, String, i64) {
             }
             if title.is_empty()
                 && v.get("type").and_then(Value::as_str) == Some("event_msg")
-                && v.get("payload").and_then(|p| p.get("type")).and_then(Value::as_str)
+                && v.get("payload")
+                    .and_then(|p| p.get("type"))
+                    .and_then(Value::as_str)
                     == Some("user_message")
                 && let Some(msg) = v
                     .get("payload")

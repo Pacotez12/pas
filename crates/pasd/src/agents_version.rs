@@ -119,17 +119,29 @@ pub fn read_agent_version(bin: &Path) -> Result<String, String> {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-    }).map_err(|e| format!("No se pudo ejecutar {}: {e}", bin.display()))?;
+    })
+    .map_err(|e| format!("No se pudo ejecutar {}: {e}", bin.display()))?;
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        if child.try_wait().map_err(|e| format!("No se pudo leer {}: {e}", bin.display()))?.is_some() { break; }
+        if child
+            .try_wait()
+            .map_err(|e| format!("No se pudo leer {}: {e}", bin.display()))?
+            .is_some()
+        {
+            break;
+        }
         if Instant::now() >= deadline {
             let _ = child.kill();
-            return Err(format!("No pude leer la versión de {} dentro de 5 segundos.", bin.display()));
+            return Err(format!(
+                "No pude leer la versión de {} dentro de 5 segundos.",
+                bin.display()
+            ));
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    let out = child.wait_with_output().map_err(|e| format!("No se pudo leer {}: {e}", bin.display()))?;
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("No se pudo leer {}: {e}", bin.display()))?;
     if !out.status.success() {
         let code = out.status.code().unwrap_or(1);
         return Err(format!(

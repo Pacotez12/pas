@@ -18,8 +18,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use pas_core::protocol::{
-    AccountInfo, AccountQuota, EVENT_QUOTA_CHANGED, METHOD_ACCOUNT_ADD, METHOD_QUOTA_LIST, METHOD_QUOTA_REFRESH,
-    Notification, Request,
+    AccountInfo, AccountQuota, EVENT_QUOTA_CHANGED, METHOD_ACCOUNT_ADD, METHOD_QUOTA_LIST,
+    METHOD_QUOTA_REFRESH, Notification, Request,
 };
 use pasd::manager::Manager;
 use pasd::quota::{parse_claude_oauth_usage, read_claude_oauth_token};
@@ -33,12 +33,28 @@ use tokio::net::TcpListener;
 const TOKEN: &str = "sk-ant-oat01-prueba-falsa-no-real";
 
 fn req(method: &str, params: Value) -> Request {
-    Request { jsonrpc: "2.0".into(), id: 1, method: method.into(), params }
+    Request {
+        jsonrpc: "2.0".into(),
+        id: 1,
+        method: method.into(),
+        params,
+    }
 }
 
 async fn add_account(mgr: &Manager, agent: &str, name: &str, dir: &Path) -> AccountInfo {
-    let resp = dispatch(mgr, req(METHOD_ACCOUNT_ADD, json!({ "agent": agent, "name": name, "config_dir": dir }))).await;
-    assert!(resp.error.is_none(), "error creando cuenta: {:?}", resp.error);
+    let resp = dispatch(
+        mgr,
+        req(
+            METHOD_ACCOUNT_ADD,
+            json!({ "agent": agent, "name": name, "config_dir": dir }),
+        ),
+    )
+    .await;
+    assert!(
+        resp.error.is_none(),
+        "error creando cuenta: {:?}",
+        resp.error
+    );
     serde_json::from_value(resp.result.unwrap()).unwrap()
 }
 
@@ -57,19 +73,32 @@ fn write_credentials(dir: &Path, token: &str) {
 }
 
 /// Servidor HTTP mínimo: responde cada pedido con (status, headers extra, body) y guarda los pedidos crudos.
-async fn mock_server(status: u16, extra: &'static str, body: Value) -> (String, Arc<Mutex<Vec<String>>>) {
+async fn mock_server(
+    status: u16,
+    extra: &'static str,
+    body: Value,
+) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/api/oauth/usage", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
     let seen2 = Arc::clone(&seen);
     tokio::spawn(async move {
         loop {
-            let Ok((mut sock, _)) = listener.accept().await else { return };
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
             let mut buf = vec![0u8; 16 * 1024];
             let n = sock.read(&mut buf).await.unwrap_or(0);
-            seen2.lock().unwrap().push(String::from_utf8_lossy(&buf[..n]).to_string());
+            seen2
+                .lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&buf[..n]).to_string());
             let b = body.to_string();
-            let reason = if status == 200 { "OK" } else { "Too Many Requests" };
+            let reason = if status == 200 {
+                "OK"
+            } else {
+                "Too Many Requests"
+            };
             let resp = format!(
                 "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n{extra}connection: close\r\n\r\n{b}",
                 b.len()
@@ -84,13 +113,25 @@ async fn mock_server(status: u16, extra: &'static str, body: Value) -> (String, 
 #[test]
 fn lee_el_token_de_credentials_json() {
     let tmp = tempdir().unwrap();
-    assert_eq!(read_claude_oauth_token(tmp.path()), None, "sin archivo no hay token");
+    assert_eq!(
+        read_claude_oauth_token(tmp.path()),
+        None,
+        "sin archivo no hay token"
+    );
     write_credentials(tmp.path(), TOKEN);
     assert_eq!(read_claude_oauth_token(tmp.path()).as_deref(), Some(TOKEN));
     fs::write(tmp.path().join(".credentials.json"), "{ roto").unwrap();
-    assert_eq!(read_claude_oauth_token(tmp.path()), None, "JSON roto no es token");
+    assert_eq!(
+        read_claude_oauth_token(tmp.path()),
+        None,
+        "JSON roto no es token"
+    );
     write_credentials(tmp.path(), "");
-    assert_eq!(read_claude_oauth_token(tmp.path()), None, "token vacío no es token");
+    assert_eq!(
+        read_claude_oauth_token(tmp.path()),
+        None,
+        "token vacío no es token"
+    );
 }
 
 #[test]
@@ -111,7 +152,11 @@ fn interpreta_la_respuesta_de_uso() {
 
     let ms = json!({ "five_hour": { "used_percentage": 3.0, "resets_at": 1797120000000u64 } });
     let q = parse_claude_oauth_usage(&ms, 1).unwrap();
-    assert_eq!(q.five_h.unwrap().resets_at, 1_797_120_000, "milisegundos a segundos");
+    assert_eq!(
+        q.five_h.unwrap().resets_at,
+        1_797_120_000,
+        "milisegundos a segundos"
+    );
     assert!(q.week.is_none());
 
     assert!(parse_claude_oauth_usage(&json!({ "spend": {} }), 1).is_none());
@@ -142,23 +187,45 @@ async fn refresh_consulta_anthropic_por_cuenta_y_no_guarda_el_token() {
     assert!(r.error.is_none(), "{:?}", r.error);
 
     let pedidos = seen.lock().unwrap().clone();
-    assert_eq!(pedidos.len(), 1, "solo la cuenta con token consulta: {pedidos:?}");
+    assert_eq!(
+        pedidos.len(),
+        1,
+        "solo la cuenta con token consulta: {pedidos:?}"
+    );
     let p = pedidos[0].to_ascii_lowercase();
     assert!(p.starts_with("get /api/oauth/usage"), "{p}");
-    assert!(p.contains(&format!("authorization: bearer {}", TOKEN.to_ascii_lowercase())), "{p}");
+    assert!(
+        p.contains(&format!(
+            "authorization: bearer {}",
+            TOKEN.to_ascii_lowercase()
+        )),
+        "{p}"
+    );
     assert!(p.contains("anthropic-beta: oauth-2025-04-20"), "{p}");
 
     let list = list_quotas(&mgr).await;
-    let q = list.iter().find(|a| a.account_id == acc.id).and_then(|a| a.quota.clone()).expect("cuota de Trabajo");
+    let q = list
+        .iter()
+        .find(|a| a.account_id == acc.id)
+        .and_then(|a| a.quota.clone())
+        .expect("cuota de Trabajo");
     assert!((q.five_h.unwrap().used_percent - 21.0).abs() < 0.01);
     assert!((q.week.unwrap().used_percent - 44.0).abs() < 0.01);
-    assert!(list.iter().find(|a| a.account_id == otra.id).and_then(|a| a.quota.clone()).is_none());
+    assert!(
+        list.iter()
+            .find(|a| a.account_id == otra.id)
+            .and_then(|a| a.quota.clone())
+            .is_none()
+    );
 
     let mut events: Vec<Notification> = Vec::new();
     while let Ok(e) = rx.try_recv() {
         events.push(e);
     }
-    assert!(events.iter().any(|e| e.method == EVENT_QUOTA_CHANGED), "debería emitir quota.changed");
+    assert!(
+        events.iter().any(|e| e.method == EVENT_QUOTA_CHANGED),
+        "debería emitir quota.changed"
+    );
 
     for entry in walk(&data) {
         let bytes = fs::read(&entry).unwrap_or_default();
@@ -177,7 +244,12 @@ async fn respeta_retry_after_de_un_429() {
     let dir = tmp.path().join("perfil");
     write_credentials(&dir, TOKEN);
     add_account(&mgr, "claude", "Personal", &dir).await;
-    let (url, seen) = mock_server(429, "retry-after: 3600\r\n", json!({ "error": "rate_limited" })).await;
+    let (url, seen) = mock_server(
+        429,
+        "retry-after: 3600\r\n",
+        json!({ "error": "rate_limited" }),
+    )
+    .await;
     mgr.set_claude_usage_url(&url);
 
     dispatch(&mgr, req(METHOD_QUOTA_REFRESH, json!({}))).await;
@@ -185,7 +257,11 @@ async fn respeta_retry_after_de_un_429() {
     // El refresh manual tiene un mínimo de 15 s entre lecturas; esperamos ese mínimo y volvemos a pedir.
     tokio::time::sleep(std::time::Duration::from_millis(15_200)).await;
     dispatch(&mgr, req(METHOD_QUOTA_REFRESH, json!({}))).await;
-    assert_eq!(seen.lock().unwrap().len(), 1, "no debe volver a consultar antes del Retry-After");
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        1,
+        "no debe volver a consultar antes del Retry-After"
+    );
 }
 
 fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
@@ -193,7 +269,11 @@ fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
     if let Ok(rd) = fs::read_dir(dir) {
         for e in rd.flatten() {
             let p = e.path();
-            if p.is_dir() { out.extend(walk(&p)); } else { out.push(p); }
+            if p.is_dir() {
+                out.extend(walk(&p));
+            } else {
+                out.push(p);
+            }
         }
     }
     out

@@ -52,10 +52,18 @@ async fn mover_el_mouse_no_pasa_a_trabajando() {
     ] {
         s.input(seq).unwrap();
         tokio::time::sleep(Duration::from_millis(120)).await;
-        assert_eq!(s.info().state, SessionState::Idle, "la entrada {seq:?} no es trabajo");
+        assert_eq!(
+            s.info().state,
+            SessionState::Idle,
+            "la entrada {seq:?} no es trabajo"
+        );
     }
 
     s.input(b"hola\r").unwrap();
-    assert_eq!(s.info().state, SessionState::Running, "escribir sí es trabajo");
+    assert_eq!(
+        s.info().state,
+        SessionState::Running,
+        "escribir sí es trabajo"
+    );
     s.kill();
 }

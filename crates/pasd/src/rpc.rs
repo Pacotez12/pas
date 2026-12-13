@@ -3,60 +3,60 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use pas_core::protocol::{
-    AccountAddParams, AccountRemoveParams, AccountRenameParams, AccountUpdateParams, AcpInstallParams,
-    AgentsUpdateParams, ChatPermissionParams, ChatPromptParams, ChatSetModeParams, ChatSetModelParams,
-    CheckpointListParams, CheckpointSeqParams, ClaudeConversationsParams, CreateParams, CreateResult,
-    DiffGetParams,
+    AccountAddParams, AccountRemoveParams, AccountRenameParams, AccountUpdateParams,
+    AcpInstallParams, AgentsUpdateParams, ChatPermissionParams, ChatPromptParams,
+    ChatSetModeParams, ChatSetModelParams, CheckpointListParams, CheckpointSeqParams,
+    ClaudeConversationsParams, CreateParams, CreateResult, DiffGetParams,
     ERR_ACCOUNT_ALREADY_EXISTS, ERR_ACCOUNT_DIR_INVALID, ERR_ACCOUNT_NOT_FOUND,
     ERR_GROUP_ALREADY_EXISTS, ERR_GROUP_NOT_FOUND, ERR_HOOKS_CONFIG_INVALID, ERR_INVALID_PARAMS,
     ERR_METHOD_NOT_FOUND, ERR_NOT_A_GIT_REPO, ERR_PROJECT_ALREADY_EXISTS, ERR_PROJECT_NOT_FOUND,
-    ERR_WORKTREE_NOT_FOUND, GroupCreateParams, GroupRenameParams, GuiFocusParams, HookParams,
-    IdParams, InputParams, KeybindingsWriteParams, ListParams, ResumeParams, METHOD_ACCOUNT_ADD,
-    METHOD_ACCOUNT_DISCOVER, METHOD_ACCOUNT_INSTALL_HOOKS, METHOD_ACCOUNT_LIST,
-    METHOD_ACCOUNT_REMOVE, METHOD_ACCOUNT_RENAME, METHOD_ACCOUNT_UNINSTALL_HOOKS, METHOD_ACCOUNT_UPDATE,
-    METHOD_ACP_INSTALL, METHOD_ACP_STATUS, METHOD_AGENTS_UPDATE, METHOD_AGENTS_VERSIONS,
-    METHOD_CHAT_CANCEL, METHOD_CHAT_HISTORY, METHOD_CHAT_PERMISSION, METHOD_CHAT_PROMPT,
-    METHOD_CHAT_SET_MODE, METHOD_CHAT_SET_MODEL,
-    METHOD_CHAT_TERMINAL_COMMAND, METHOD_CHECKPOINT_LIST, METHOD_CHECKPOINT_NOTE,
-    METHOD_CHECKPOINT_PLAN, METHOD_CHECKPOINT_RESTORE, METHOD_CLAUDE_CONVERSATIONS,
-    METHOD_EXTERNAL_LIST, METHOD_EXTERNAL_RESUME, METHOD_CONVERSATION_ADOPT, ExternalResumeParams,
-    METHOD_CONFIG_READ_KEYBINDINGS, METHOD_CONFIG_WRITE_KEYBINDINGS, METHOD_DAEMON_PING,
-    METHOD_DIFF_GET, METHOD_GROUP_CREATE, METHOD_GROUP_LIST, METHOD_GROUP_RENAME, METHOD_GUI_FOCUS,
-    METHOD_NOTES_CREATE, METHOD_NOTES_DELETE, METHOD_NOTES_DELETE_SENT, METHOD_NOTES_LIST,
-    METHOD_NOTES_MARK_SENT, METHOD_NOTES_UPDATE, METHOD_NOTIFY_STATUS, METHOD_OPEN_EXISTS,
-    METHOD_OPEN_PATH, METHOD_PORTS_GET, METHOD_PORTS_SET, METHOD_PORTS_UNWATCH, METHOD_PORTS_WATCH,
+    ERR_WORKTREE_NOT_FOUND, ExternalResumeParams, GroupCreateParams, GroupRenameParams,
+    GuiFocusParams, HookParams, IdParams, InputParams, KeybindingsWriteParams, ListParams,
+    METHOD_ACCOUNT_ADD, METHOD_ACCOUNT_DISCOVER, METHOD_ACCOUNT_INSTALL_HOOKS, METHOD_ACCOUNT_LIST,
+    METHOD_ACCOUNT_REMOVE, METHOD_ACCOUNT_RENAME, METHOD_ACCOUNT_UNINSTALL_HOOKS,
+    METHOD_ACCOUNT_UPDATE, METHOD_ACP_INSTALL, METHOD_ACP_STATUS, METHOD_AGENTS_UPDATE,
+    METHOD_AGENTS_VERSIONS, METHOD_CHAT_CANCEL, METHOD_CHAT_HISTORY, METHOD_CHAT_PERMISSION,
+    METHOD_CHAT_PROMPT, METHOD_CHAT_SET_MODE, METHOD_CHAT_SET_MODEL, METHOD_CHAT_TERMINAL_COMMAND,
+    METHOD_CHECKPOINT_LIST, METHOD_CHECKPOINT_NOTE, METHOD_CHECKPOINT_PLAN,
+    METHOD_CHECKPOINT_RESTORE, METHOD_CLAUDE_CONVERSATIONS, METHOD_CONFIG_READ_KEYBINDINGS,
+    METHOD_CONFIG_WRITE_KEYBINDINGS, METHOD_CONVERSATION_ADOPT, METHOD_DAEMON_PING,
+    METHOD_DIFF_GET, METHOD_EXTERNAL_LIST, METHOD_EXTERNAL_RESUME, METHOD_GROUP_CREATE,
+    METHOD_GROUP_LIST, METHOD_GROUP_RENAME, METHOD_GUI_FOCUS, METHOD_NOTES_CREATE,
+    METHOD_NOTES_DELETE, METHOD_NOTES_DELETE_SENT, METHOD_NOTES_LIST, METHOD_NOTES_MARK_SENT,
+    METHOD_NOTES_UPDATE, METHOD_NOTIFY_STATUS, METHOD_OPEN_EXISTS, METHOD_OPEN_PATH,
+    METHOD_PORTS_GET, METHOD_PORTS_SET, METHOD_PORTS_UNWATCH, METHOD_PORTS_WATCH,
     METHOD_PROJECT_ADD, METHOD_PROJECT_DISCOVER, METHOD_PROJECT_LIST, METHOD_PROJECT_MOVE,
     METHOD_PROJECT_REMOVE, METHOD_PROJECT_RENAME, METHOD_PROJECT_UNPIN, METHOD_QUICK_LIST,
     METHOD_QUICK_NEW, METHOD_QUICK_OPEN, METHOD_QUOTA_LIST, METHOD_QUOTA_REFRESH,
-    METHOD_QUOTA_REFRESH_NOW, METHOD_QUOTA_REPORT, METHOD_RECURRING_CREATE, METHOD_RECURRING_DELETE, METHOD_RECURRING_LIST,
-    METHOD_RECURRING_PREVIEW, METHOD_RECURRING_RUN_NOW, METHOD_RECURRING_SET_ENABLED,
-    METHOD_RECURRING_SKIP_NEXT, METHOD_RECURRING_TRY, METHOD_RECURRING_UPDATE,
-    METHOD_RECURRING_WEEK, METHOD_SESSION_CREATE, METHOD_SESSION_HOOK, METHOD_SESSION_INPUT,
-    METHOD_SSH_ANSWER, METHOD_SSH_ASKPASS, METHOD_SSH_CONNECT, METHOD_SSH_DISCONNECT,
-    METHOD_SSH_HOST_ADD, METHOD_SSH_HOST_REMOVE, METHOD_SSH_HOST_UPDATE, METHOD_SSH_HOSTS,
-    METHOD_SSH_OPEN_VSCODE, METHOD_SSH_REFRESH, METHOD_SSH_TERMINAL_OPEN, METHOD_SSH_TUNNEL_ADD,
-    METHOD_SSH_TUNNEL_OPEN, METHOD_SSH_TUNNEL_REMOVE, METHOD_SSH_TUNNEL_START,
-    METHOD_SSH_TUNNEL_STOP, METHOD_SSH_UPLOAD, SshAnswerParams, SshAskpassParams,
-    SshAskpassResult, SshHostAddParams, SshHostUpdateParams, SshOpenVscodeParams,
-    SshTerminalOpenParams, SshTunnelAddParams, SshTunnelIdParams, SshUploadParams,
-    METHOD_SESSION_KEEP, METHOD_SESSION_KILL, METHOD_SESSION_LIST, METHOD_SESSION_READ,
-    METHOD_SESSION_REMOVE, METHOD_SESSION_RENAME, METHOD_SESSION_RESIZE, METHOD_SESSION_SEND,
-    METHOD_SESSION_TO_CHAT,
-    METHOD_SESSION_SNAPSHOT, METHOD_SESSION_WAIT, METHOD_SESSION_RESUME, METHOD_SETUP_CANCEL,
+    METHOD_QUOTA_REFRESH_NOW, METHOD_QUOTA_REPORT, METHOD_RECURRING_CREATE,
+    METHOD_RECURRING_DELETE, METHOD_RECURRING_LIST, METHOD_RECURRING_PREVIEW,
+    METHOD_RECURRING_RUN_NOW, METHOD_RECURRING_SET_ENABLED, METHOD_RECURRING_SKIP_NEXT,
+    METHOD_RECURRING_TRY, METHOD_RECURRING_UPDATE, METHOD_RECURRING_WEEK, METHOD_SESSION_CREATE,
+    METHOD_SESSION_HOOK, METHOD_SESSION_INPUT, METHOD_SESSION_KEEP, METHOD_SESSION_KILL,
+    METHOD_SESSION_LIST, METHOD_SESSION_READ, METHOD_SESSION_REMOVE, METHOD_SESSION_RENAME,
+    METHOD_SESSION_RESIZE, METHOD_SESSION_RESUME, METHOD_SESSION_SEND, METHOD_SESSION_SNAPSHOT,
+    METHOD_SESSION_TO_CHAT, METHOD_SESSION_WAIT, METHOD_SETUP_CANCEL,
     METHOD_SETUP_CONVERT_ORCA_YAML, METHOD_SETUP_GET, METHOD_SETUP_RETRY, METHOD_SETUP_SAVE,
-    METHOD_SETUP_SKIP_AND_START, METHOD_SETUP_TEST, METHOD_SETUP_TRUST,
+    METHOD_SETUP_SKIP_AND_START, METHOD_SETUP_TEST, METHOD_SETUP_TRUST, METHOD_SSH_ANSWER,
+    METHOD_SSH_ASKPASS, METHOD_SSH_CONNECT, METHOD_SSH_DISCONNECT, METHOD_SSH_HOST_ADD,
+    METHOD_SSH_HOST_REMOVE, METHOD_SSH_HOST_UPDATE, METHOD_SSH_HOSTS, METHOD_SSH_OPEN_VSCODE,
+    METHOD_SSH_REFRESH, METHOD_SSH_TERMINAL_OPEN, METHOD_SSH_TUNNEL_ADD, METHOD_SSH_TUNNEL_OPEN,
+    METHOD_SSH_TUNNEL_REMOVE, METHOD_SSH_TUNNEL_START, METHOD_SSH_TUNNEL_STOP, METHOD_SSH_UPLOAD,
     METHOD_TERMINAL_IMPORT_APPLY, METHOD_TERMINAL_IMPORT_PREVIEW, METHOD_TERMINAL_SETTINGS,
-    METHOD_USAGE_QUERY, METHOD_USAGE_RESCAN,
-    METHOD_WORKTREE_BRANCHES, METHOD_WORKTREE_FETCH, METHOD_WORKTREE_CREATE, METHOD_WORKTREE_LIST, METHOD_WORKTREE_MERGE,
-    METHOD_WORKTREE_REMOVE, METHOD_WORKTREE_SUGGEST_BRANCH, NotesCreateParams,
-    NotesDeleteSentParams, NotesIdParams, NotesListParams, NotesMarkSentParams, NotesUpdateParams,
-    OpenExistsParams, OpenPathParams, PingResult, PortsGetParams, PortsSetParams,
-    PortsUnwatchParams, PortsWatchParams, ProjectAddParams, ProjectMoveParams, ProjectRenameParams,
-    QuickListParams, QuickPlaceParams, QuotaReportParams, ReadParams, ReadResult, Request,
-    ResizeParams, Response, RpcError, SendParams, SendResult, SessionRenameParams, SetupGetParams,
-    SetupRetryParams, SetupSaveParams, SetupSessionParams, SetupTrustParams, SnapshotResult,
-    TerminalImportApplyParams, UsageQueryParams, UsageRescanParams, WaitParams, WorktreeBranchesParams, WorktreeCreateParams, WorktreeFetchParams,
-    WorktreeListParams, WorktreeRemoveParams, WorktreeSuggestBranchParams,
+    METHOD_USAGE_QUERY, METHOD_USAGE_RESCAN, METHOD_WORKTREE_BRANCHES, METHOD_WORKTREE_CREATE,
+    METHOD_WORKTREE_FETCH, METHOD_WORKTREE_LIST, METHOD_WORKTREE_MERGE, METHOD_WORKTREE_REMOVE,
+    METHOD_WORKTREE_SUGGEST_BRANCH, NotesCreateParams, NotesDeleteSentParams, NotesIdParams,
+    NotesListParams, NotesMarkSentParams, NotesUpdateParams, OpenExistsParams, OpenPathParams,
+    PingResult, PortsGetParams, PortsSetParams, PortsUnwatchParams, PortsWatchParams,
+    ProjectAddParams, ProjectMoveParams, ProjectRenameParams, QuickListParams, QuickPlaceParams,
+    QuotaReportParams, ReadParams, ReadResult, Request, ResizeParams, Response, ResumeParams,
+    RpcError, SendParams, SendResult, SessionRenameParams, SetupGetParams, SetupRetryParams,
+    SetupSaveParams, SetupSessionParams, SetupTrustParams, SnapshotResult, SshAnswerParams,
+    SshAskpassParams, SshAskpassResult, SshHostAddParams, SshHostUpdateParams, SshOpenVscodeParams,
+    SshTerminalOpenParams, SshTunnelAddParams, SshTunnelIdParams, SshUploadParams,
+    TerminalImportApplyParams, UsageQueryParams, UsageRescanParams, WaitParams,
+    WorktreeBranchesParams, WorktreeCreateParams, WorktreeFetchParams, WorktreeListParams,
+    WorktreeRemoveParams, WorktreeSuggestBranchParams,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -85,7 +85,8 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
         "config.general_get" => {
             let path = config::Config::default_path().ok_or_else(|| RpcError {
                 code: ERR_INVALID_PARAMS,
-                message: "No encontré la ruta de configuración. Revisá HOME y XDG_CONFIG_HOME.".into(),
+                message: "No encontré la ruta de configuración. Revisá HOME y XDG_CONFIG_HOME."
+                    .into(),
             })?;
             let settings = config::read_general(&path).map_err(config_error_to_rpc)?;
             Ok(json!({ "settings": settings, "path": path }))
@@ -94,7 +95,8 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
             let settings: GeneralSettings = parse_params(req.params)?;
             let path = config::Config::default_path().ok_or_else(|| RpcError {
                 code: ERR_INVALID_PARAMS,
-                message: "No encontré la ruta de configuración. Revisá HOME y XDG_CONFIG_HOME.".into(),
+                message: "No encontré la ruta de configuración. Revisá HOME y XDG_CONFIG_HOME."
+                    .into(),
             })?;
             config::write_general(&path, &settings).map_err(config_error_to_rpc)?;
             Ok(json!({ "settings": settings, "path": path }))
@@ -102,7 +104,8 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
         "config.appearance_get" => {
             let path = config::Config::default_path().ok_or_else(|| RpcError {
                 code: ERR_INVALID_PARAMS,
-                message: "No encontré la ruta de configuración. Revisá HOME y XDG_CONFIG_HOME.".into(),
+                message: "No encontré la ruta de configuración. Revisá HOME y XDG_CONFIG_HOME."
+                    .into(),
             })?;
             let settings = config::read_appearance(&path).map_err(config_error_to_rpc)?;
             Ok(json!({ "settings": settings, "path": path }))
@@ -111,7 +114,8 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
             let settings: AppearanceSettings = parse_params(req.params)?;
             let path = config::Config::default_path().ok_or_else(|| RpcError {
                 code: ERR_INVALID_PARAMS,
-                message: "No encontré la ruta de configuración. Revisá HOME y XDG_CONFIG_HOME.".into(),
+                message: "No encontré la ruta de configuración. Revisá HOME y XDG_CONFIG_HOME."
+                    .into(),
             })?;
             config::write_appearance(&path, &settings).map_err(config_error_to_rpc)?;
             mgr.set_quota_warn_percent(settings.quota_warn_percent as f32);
@@ -902,7 +906,9 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
         METHOD_SESSION_RESUME => {
             let params: ResumeParams = parse_params(req.params)?;
             let session = mgr.resume_session(&params.id, params.account_id.as_deref())?;
-            ok_json(CreateResult { id: session.info().id })
+            ok_json(CreateResult {
+                id: session.info().id,
+            })
         }
         METHOD_SESSION_TO_CHAT => {
             let params: IdParams = parse_params(req.params)?;
@@ -922,9 +928,18 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
         }
         METHOD_EXTERNAL_LIST => {
             #[derive(serde::Deserialize)]
-            struct Params { #[serde(default = "default_days")] days: u32, #[serde(default = "default_limit")] limit: usize }
-            fn default_days() -> u32 { 30 }
-            fn default_limit() -> usize { 50 }
+            struct Params {
+                #[serde(default = "default_days")]
+                days: u32,
+                #[serde(default = "default_limit")]
+                limit: usize,
+            }
+            fn default_days() -> u32 {
+                30
+            }
+            fn default_limit() -> usize {
+                50
+            }
             let p: Params = parse_params(req.params)?;
             let accounts = accounts::list_accounts(mgr.store()).map_err(store_error_to_rpc)?;
             let projects = mgr.store().list_projects().map_err(store_error_to_rpc)?;
@@ -942,7 +957,11 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
             };
             let cutoff = crate::external::now_unix() - i64::from(p.days) * 86400;
             items.retain(|i| i.modified_at >= cutoff && !is_registered(i));
-            items.sort_by(|a, b| b.modified_at.cmp(&a.modified_at).then_with(|| a.id.cmp(&b.id)));
+            items.sort_by(|a, b| {
+                b.modified_at
+                    .cmp(&a.modified_at)
+                    .then_with(|| a.id.cmp(&b.id))
+            });
             items.truncate(p.limit);
             Ok(serde_json::to_value(items).unwrap_or_else(|_| json!([])))
         }
@@ -1062,12 +1081,9 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
                     message: "El correo debe ser texto o null para borrarlo. Indicá un correo válido y volvé a intentar.".into(),
                 })?))
             };
-            let account = accounts::update_account(
-                mgr.store(),
-                &params.id,
-                params.color.as_deref(),
-                email,
-            ).map_err(store_error_to_rpc)?;
+            let account =
+                accounts::update_account(mgr.store(), &params.id, params.color.as_deref(), email)
+                    .map_err(store_error_to_rpc)?;
             ok_json(account)
         }
         METHOD_ACCOUNT_REMOVE => {
@@ -1296,14 +1312,19 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
         }
         METHOD_WORKTREE_BRANCHES => {
             let params: WorktreeBranchesParams = parse_params(req.params)?;
-            let res = worktree::list_branches(mgr.store(), &params.project_id, mgr.worktrees_dir().as_deref())
-                .map_err(worktree::worktree_error_to_rpc)?;
+            let res = worktree::list_branches(
+                mgr.store(),
+                &params.project_id,
+                mgr.worktrees_dir().as_deref(),
+            )
+            .map_err(worktree::worktree_error_to_rpc)?;
             ok_json(res)
         }
         METHOD_WORKTREE_FETCH => {
             let params: WorktreeFetchParams = parse_params(req.params)?;
-            let ok = worktree::fetch_project_remote(mgr.store(), &params.project_id, &params.remote)
-                .map_err(worktree::worktree_error_to_rpc)?;
+            let ok =
+                worktree::fetch_project_remote(mgr.store(), &params.project_id, &params.remote)
+                    .map_err(worktree::worktree_error_to_rpc)?;
             ok_json(json!({ "ok": ok }))
         }
         METHOD_WORKTREE_CREATE => {
@@ -1533,12 +1554,13 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
         }
         METHOD_SSH_HOST_REMOVE => {
             let params: IdParams = parse_params(req.params)?;
-            mgr.ssh().host_remove(&params.id).await.map_err(ssh_error_to_rpc)?;
+            mgr.ssh()
+                .host_remove(&params.id)
+                .await
+                .map_err(ssh_error_to_rpc)?;
             Ok(json!({}))
         }
-        METHOD_SSH_REFRESH => {
-            ok_json(mgr.ssh().refresh(None).map_err(ssh_error_to_rpc)?)
-        }
+        METHOD_SSH_REFRESH => ok_json(mgr.ssh().refresh(None).map_err(ssh_error_to_rpc)?),
         METHOD_SSH_CONNECT => {
             let params: IdParams = parse_params(req.params)?;
             ok_json(
@@ -1630,7 +1652,10 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
 }
 
 fn config_error_to_rpc(error: config::ConfigError) -> RpcError {
-    RpcError { code: ERR_INVALID_PARAMS, message: error.to_string() }
+    RpcError {
+        code: ERR_INVALID_PARAMS,
+        message: error.to_string(),
+    }
 }
 
 pub(crate) fn store_error_to_rpc(err: StoreError) -> RpcError {

@@ -1,11 +1,23 @@
-use chrono::{DateTime, Datelike, Duration, LocalResult, NaiveDate, NaiveTime, TimeZone, Timelike, Weekday};
+use chrono::{
+    DateTime, Datelike, Duration, LocalResult, NaiveDate, NaiveTime, TimeZone, Timelike, Weekday,
+};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Schedule {
-    DaysAt { days: u8, time: NaiveTime },
-    EveryHours { n: u8, from: NaiveTime, to: NaiveTime },
-    Weekly { day: Weekday, time: NaiveTime },
+    DaysAt {
+        days: u8,
+        time: NaiveTime,
+    },
+    EveryHours {
+        n: u8,
+        from: NaiveTime,
+        to: NaiveTime,
+    },
+    Weekly {
+        day: Weekday,
+        time: NaiveTime,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -122,11 +134,7 @@ impl Schedule {
     }
 }
 
-fn resolve_local<Tz: TimeZone>(
-    tz: &Tz,
-    date: NaiveDate,
-    time: NaiveTime,
-) -> Option<DateTime<Tz>> {
+fn resolve_local<Tz: TimeZone>(tz: &Tz, date: NaiveDate, time: NaiveTime) -> Option<DateTime<Tz>> {
     let naive = date.and_time(time);
     match tz.from_local_datetime(&naive) {
         LocalResult::Single(dt) => Some(dt),
@@ -348,10 +356,19 @@ mod tests {
         let weekdays: Vec<Weekday> = next5.iter().map(|d| d.weekday()).collect();
         assert_eq!(
             weekdays,
-            vec![Weekday::Mon, Weekday::Tue, Weekday::Wed, Weekday::Thu, Weekday::Fri]
+            vec![
+                Weekday::Mon,
+                Weekday::Tue,
+                Weekday::Wed,
+                Weekday::Thu,
+                Weekday::Fri
+            ]
         );
         assert!(next5.iter().all(|d| d.hour() == 8 && d.minute() == 30));
-        assert_eq!(next5[0].date_naive(), NaiveDate::from_ymd_opt(2026, 12, 7).unwrap());
+        assert_eq!(
+            next5[0].date_naive(),
+            NaiveDate::from_ymd_opt(2026, 12, 7).unwrap()
+        );
     }
 
     #[test]
@@ -368,8 +385,14 @@ mod tests {
         let next6 = sched.upcoming(start, 6);
         let hours: Vec<u32> = next6.iter().map(|d| d.hour()).collect();
         assert_eq!(hours, vec![8, 11, 14, 17, 20, 8]);
-        assert_eq!(next6[0].date_naive(), NaiveDate::from_ymd_opt(2026, 12, 10).unwrap());
-        assert_eq!(next6[5].date_naive(), NaiveDate::from_ymd_opt(2026, 12, 11).unwrap());
+        assert_eq!(
+            next6[0].date_naive(),
+            NaiveDate::from_ymd_opt(2026, 12, 10).unwrap()
+        );
+        assert_eq!(
+            next6[5].date_naive(),
+            NaiveDate::from_ymd_opt(2026, 12, 11).unwrap()
+        );
     }
 
     #[test]
@@ -385,9 +408,15 @@ mod tests {
         let first = sched.next_after(mon_0959);
         assert_eq!(first.weekday(), Weekday::Mon);
         assert_eq!(first.hour(), 10);
-        assert_eq!(first.date_naive(), NaiveDate::from_ymd_opt(2026, 12, 7).unwrap());
+        assert_eq!(
+            first.date_naive(),
+            NaiveDate::from_ymd_opt(2026, 12, 7).unwrap()
+        );
         let second = sched.next_after(first);
-        assert_eq!(second.date_naive(), NaiveDate::from_ymd_opt(2026, 12, 14).unwrap());
+        assert_eq!(
+            second.date_naive(),
+            NaiveDate::from_ymd_opt(2026, 12, 14).unwrap()
+        );
     }
 
     #[test]
@@ -396,9 +425,15 @@ mod tests {
             days: 0b111_1111,
             time: t(2, 30),
         };
-        let before_gap = FakeDstTz.with_ymd_and_hms(2026, 3, 8, 1, 50, 0).single().unwrap();
+        let before_gap = FakeDstTz
+            .with_ymd_and_hms(2026, 3, 8, 1, 50, 0)
+            .single()
+            .unwrap();
         let next = sched.next_after(before_gap);
-        assert_eq!(next.date_naive(), NaiveDate::from_ymd_opt(2026, 3, 8).unwrap());
+        assert_eq!(
+            next.date_naive(),
+            NaiveDate::from_ymd_opt(2026, 3, 8).unwrap()
+        );
         assert_eq!((next.hour(), next.minute()), (3, 0));
     }
 
@@ -408,13 +443,22 @@ mod tests {
             days: 0b111_1111,
             time: t(1, 30),
         };
-        let before_fold = FakeDstTz.with_ymd_and_hms(2026, 11, 1, 0, 50, 0).single().unwrap();
+        let before_fold = FakeDstTz
+            .with_ymd_and_hms(2026, 11, 1, 0, 50, 0)
+            .single()
+            .unwrap();
         let first = sched.next_after(before_fold);
-        assert_eq!(first.date_naive(), NaiveDate::from_ymd_opt(2026, 11, 1).unwrap());
+        assert_eq!(
+            first.date_naive(),
+            NaiveDate::from_ymd_opt(2026, 11, 1).unwrap()
+        );
         assert_eq!((first.hour(), first.minute()), (1, 30));
         // Al avanzar desde la primera aparición (EDT -04:00), NO repite 01:30 en EST (-05:00): salta al día siguiente.
         let second = sched.next_after(first);
-        assert_eq!(second.date_naive(), NaiveDate::from_ymd_opt(2026, 11, 2).unwrap());
+        assert_eq!(
+            second.date_naive(),
+            NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()
+        );
     }
 
     #[test]

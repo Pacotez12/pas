@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use pasd::config::{read_general, write_general, Config};
+use pasd::config::{Config, read_general, write_general};
 
 const ORIGINAL: &str = "# mis notas, no borrar\nquota_warn_percent = 80\n\n[waiting_patterns]\nclaude = [\"Do you want\"]\n";
 
@@ -32,15 +32,24 @@ fn write_keeps_comments_and_patterns_and_round_trips() {
     g.quota_warn_percent = 70.0;
     g.editor = Some("code -g".into());
     g.worktrees_dir = Some(PathBuf::from("/tmp/wts"));
-    g.discover_dirs = Some(vec![PathBuf::from("/home/x/Proyectos"), PathBuf::from("/home/x/Trabajo")]);
+    g.discover_dirs = Some(vec![
+        PathBuf::from("/home/x/Proyectos"),
+        PathBuf::from("/home/x/Trabajo"),
+    ]);
     g.scheduled_morning = "07:45".into();
     g.max_worker_depth = 3;
     write_general(&p, &g).unwrap();
 
     let text = fs::read_to_string(&p).unwrap();
-    assert!(text.contains("# mis notas, no borrar"), "se perdió el comentario:\n{text}");
+    assert!(
+        text.contains("# mis notas, no borrar"),
+        "se perdió el comentario:\n{text}"
+    );
     let cfg: Config = toml::from_str(&text).unwrap();
-    assert_eq!(cfg.waiting_patterns["claude"], vec!["Do you want".to_string()]);
+    assert_eq!(
+        cfg.waiting_patterns["claude"],
+        vec!["Do you want".to_string()]
+    );
     assert_eq!(read_general(&p).unwrap(), g);
 }
 
@@ -51,11 +60,31 @@ fn rejects_invalid_values_without_touching_file() {
     fs::write(&p, ORIGINAL).unwrap();
     let base = read_general(&p).unwrap();
     for bad in [
-        { let mut g = base.clone(); g.quota_warn_percent = 120.0; g },
-        { let mut g = base.clone(); g.quota_warn_percent = -1.0; g },
-        { let mut g = base.clone(); g.scheduled_morning = "25:00".into(); g },
-        { let mut g = base.clone(); g.scheduled_morning = "manana".into(); g },
-        { let mut g = base.clone(); g.max_worker_depth = 0; g },
+        {
+            let mut g = base.clone();
+            g.quota_warn_percent = 120.0;
+            g
+        },
+        {
+            let mut g = base.clone();
+            g.quota_warn_percent = -1.0;
+            g
+        },
+        {
+            let mut g = base.clone();
+            g.scheduled_morning = "25:00".into();
+            g
+        },
+        {
+            let mut g = base.clone();
+            g.scheduled_morning = "manana".into();
+            g
+        },
+        {
+            let mut g = base.clone();
+            g.max_worker_depth = 0;
+            g
+        },
     ] {
         let err = write_general(&p, &bad).unwrap_err().to_string();
         assert!(!err.is_empty());

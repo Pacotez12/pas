@@ -339,105 +339,112 @@ fn scan_single_file(
     let mut logged_error = false;
     let mut pending_commit_error: Option<StoreError> = None;
 
-    let read_res = read_complete_lines_bounded(BufReader::with_capacity(64 * 1024, file), |chunk| {
-        if pending_commit_error.is_some() {
-            return;
-        }
-        match chunk {
-            LineChunk::Oversized(byte_len) => {
-                current_offset += byte_len as i64;
-                report.lines += 1;
-                batch_lines += 1;
-                if !logged_error {
-                    tracing::warn!(path = %src.path.display(), "línea supera 64 MiB, salteada");
-                    logged_error = true;
-                }
+    let read_res = read_complete_lines_bounded(
+        BufReader::with_capacity(64 * 1024, file),
+        |chunk| {
+            if pending_commit_error.is_some() {
+                return;
             }
-            LineChunk::Line(bytes, byte_len) => {
-                current_offset += byte_len as i64;
-                report.lines += 1;
-                batch_lines += 1;
-
-                let line_str = String::from_utf8_lossy(bytes);
-                let parsed = match src.agent {
-                    AgentKind::Claude => parse_claude_line(&line_str),
-                    AgentKind::Codex => parse_codex_line(&line_str, &mut codex_ctx),
-                    AgentKind::Agy => parse_agy_line(&line_str),
-                };
-
-                match parsed {
-                    Err(_) => {
-                        if !logged_error {
-                            tracing::warn!(path = %src.path.display(), "archivo de uso con línea inválida");
-                            logged_error = true;
-                        }
-                        file_had_error = true;
+            match chunk {
+                LineChunk::Oversized(byte_len) => {
+                    current_offset += byte_len as i64;
+                    report.lines += 1;
+                    batch_lines += 1;
+                    if !logged_error {
+                        tracing::warn!(path = %src.path.display(), "línea supera 64 MiB, salteada");
+                        logged_error = true;
                     }
-                    Ok(None) => {}
-                    Ok(Some(ev)) => {
-                        let is_dupe = src.agent == AgentKind::Claude
-                            && ev.dedupe_id.as_ref().is_some_and(|id| seen_set.contains(id));
-                        if !is_dupe {
-                            if src.agent == AgentKind::Claude
-                                && let Some(ref id) = ev.dedupe_id
-                            {
-                                seen_set.insert(id.clone());
-                                seen_queue.push_back(id.clone());
-                                if seen_queue.len() > CLAUDE_DEDUPE_WINDOW
-                                    && let Some(old) = seen_queue.pop_front()
+                }
+                LineChunk::Line(bytes, byte_len) => {
+                    current_offset += byte_len as i64;
+                    report.lines += 1;
+                    batch_lines += 1;
+
+                    let line_str = String::from_utf8_lossy(bytes);
+                    let parsed = match src.agent {
+                        AgentKind::Claude => parse_claude_line(&line_str),
+                        AgentKind::Codex => parse_codex_line(&line_str, &mut codex_ctx),
+                        AgentKind::Agy => parse_agy_line(&line_str),
+                    };
+
+                    match parsed {
+                        Err(_) => {
+                            if !logged_error {
+                                tracing::warn!(path = %src.path.display(), "archivo de uso con línea inválida");
+                                logged_error = true;
+                            }
+                            file_had_error = true;
+                        }
+                        Ok(None) => {}
+                        Ok(Some(ev)) => {
+                            let is_dupe = src.agent == AgentKind::Claude
+                                && ev
+                                    .dedupe_id
+                                    .as_ref()
+                                    .is_some_and(|id| seen_set.contains(id));
+                            if !is_dupe {
+                                if src.agent == AgentKind::Claude
+                                    && let Some(ref id) = ev.dedupe_id
                                 {
-                                    seen_set.remove(&old);
+                                    seen_set.insert(id.clone());
+                                    seen_queue.push_back(id.clone());
+                                    if seen_queue.len() > CLAUDE_DEDUPE_WINDOW
+                                        && let Some(old) = seen_queue.pop_front()
+                                    {
+                                        seen_set.remove(&old);
+                                    }
                                 }
-                            }
 
-                            let effective_cwd = match src.agent {
-                                AgentKind::Agy => src.agy_cwd.as_deref(),
-                                AgentKind::Claude | AgentKind::Codex => ev.cwd.as_deref(),
-                            };
-                            let (project_id, worktree_path) = match effective_cwd {
-                                Some(c) => attributor.attribute(c),
-                                None => (None, None),
-                            };
-                            let wt_str = worktree_path.map(|p| p.to_string_lossy().into_owned());
-                            let hour = local_hour_start(ev.ts);
-                            let key = (hour, project_id.clone(), wt_str.clone());
-                            let entry = deltas.entry(key).or_insert_with(|| UsageHourlyDelta {
-                                hour,
-                                project_id,
-                                worktree_path: wt_str,
-                                agent: src.agent,
-                                account_id: src.account_id.clone(),
-                                turns: 0,
-                                input: 0,
-                                cached_input: 0,
-                                cache_write: 0,
-                                output: 0,
-                            });
-                            if ev.turn {
-                                entry.turns += 1;
+                                let effective_cwd = match src.agent {
+                                    AgentKind::Agy => src.agy_cwd.as_deref(),
+                                    AgentKind::Claude | AgentKind::Codex => ev.cwd.as_deref(),
+                                };
+                                let (project_id, worktree_path) = match effective_cwd {
+                                    Some(c) => attributor.attribute(c),
+                                    None => (None, None),
+                                };
+                                let wt_str =
+                                    worktree_path.map(|p| p.to_string_lossy().into_owned());
+                                let hour = local_hour_start(ev.ts);
+                                let key = (hour, project_id.clone(), wt_str.clone());
+                                let entry = deltas.entry(key).or_insert_with(|| UsageHourlyDelta {
+                                    hour,
+                                    project_id,
+                                    worktree_path: wt_str,
+                                    agent: src.agent,
+                                    account_id: src.account_id.clone(),
+                                    turns: 0,
+                                    input: 0,
+                                    cached_input: 0,
+                                    cache_write: 0,
+                                    output: 0,
+                                });
+                                if ev.turn {
+                                    entry.turns += 1;
+                                }
+                                entry.input += ev.input;
+                                entry.cached_input += ev.cached_input;
+                                entry.cache_write += ev.cache_write;
+                                entry.output += ev.output;
                             }
-                            entry.input += ev.input;
-                            entry.cached_input += ev.cached_input;
-                            entry.cache_write += ev.cache_write;
-                            entry.output += ev.output;
                         }
                     }
                 }
             }
-        }
 
-        if batch_lines >= BATCH_COMMIT_LINES {
-            state.offset = current_offset;
-            state.last_ids = seen_queue.iter().cloned().collect();
-            state.last_cwd = codex_ctx.cwd.clone();
-            state.unreadable = file_had_error;
-            let batch: Vec<_> = deltas.drain().map(|(_, v)| v).collect();
-            if let Err(err) = store.usage_commit_batch(&mut state, &batch) {
-                pending_commit_error = Some(err);
+            if batch_lines >= BATCH_COMMIT_LINES {
+                state.offset = current_offset;
+                state.last_ids = seen_queue.iter().cloned().collect();
+                state.last_cwd = codex_ctx.cwd.clone();
+                state.unreadable = file_had_error;
+                let batch: Vec<_> = deltas.drain().map(|(_, v)| v).collect();
+                if let Err(err) = store.usage_commit_batch(&mut state, &batch) {
+                    pending_commit_error = Some(err);
+                }
+                batch_lines = 0;
             }
-            batch_lines = 0;
-        }
-    });
+        },
+    );
 
     if let Some(err) = pending_commit_error {
         return Err(err);
@@ -600,9 +607,15 @@ mod tests {
         let proj = root.path().join("proj");
         fs::create_dir_all(&proj).unwrap();
         let file = cdir.join("projects/p/s1.jsonl");
-        write_jsonl(&file, &[claude_asst("m1", &proj, "2026-12-01T10:00:00Z", 5)]);
+        write_jsonl(
+            &file,
+            &[claude_asst("m1", &proj, "2026-12-01T10:00:00Z", 5)],
+        );
 
-        let accounts = vec![acc("a1", AgentKind::Claude, &cdir), acc("ag", AgentKind::Agy, &root.path().join("agy"))];
+        let accounts = vec![
+            acc("a1", AgentKind::Claude, &cdir),
+            acc("ag", AgentKind::Agy, &root.path().join("agy")),
+        ];
         let projects = vec![("p1".into(), proj.clone(), vec![])];
 
         scan_with_home(&store, &accounts, &projects, Some(root.path()), false).unwrap();
@@ -623,19 +636,35 @@ mod tests {
         let proj = root.path().join("proj");
         fs::create_dir_all(&proj).unwrap();
         let file = cdir.join("projects/p/s1.jsonl");
-        write_jsonl(&file, &[claude_asst("m1", &proj, "2026-12-01T10:00:00Z", 5)]);
+        write_jsonl(
+            &file,
+            &[claude_asst("m1", &proj, "2026-12-01T10:00:00Z", 5)],
+        );
 
         let line2 = claude_asst("m2", &proj, "2026-12-01T10:01:00Z", 10).to_string();
         let (a, b) = line2.split_at(line2.len() / 2);
-        OpenOptions::new().append(true).open(&file).unwrap().write_all(a.as_bytes()).unwrap();
+        OpenOptions::new()
+            .append(true)
+            .open(&file)
+            .unwrap()
+            .write_all(a.as_bytes())
+            .unwrap();
 
-        let accounts = vec![acc("a1", AgentKind::Claude, &cdir), acc("ag", AgentKind::Agy, &root.path().join("agy"))];
+        let accounts = vec![
+            acc("a1", AgentKind::Claude, &cdir),
+            acc("ag", AgentKind::Agy, &root.path().join("agy")),
+        ];
         let projects = vec![("p1".into(), proj.clone(), vec![])];
 
         scan_with_home(&store, &accounts, &projects, Some(root.path()), false).unwrap();
         assert_eq!(total_output(&store), 5);
 
-        OpenOptions::new().append(true).open(&file).unwrap().write_all(format!("{b}\n").as_bytes()).unwrap();
+        OpenOptions::new()
+            .append(true)
+            .open(&file)
+            .unwrap()
+            .write_all(format!("{b}\n").as_bytes())
+            .unwrap();
         scan_with_home(&store, &accounts, &projects, Some(root.path()), false).unwrap();
         assert_eq!(total_output(&store), 15);
     }
@@ -655,13 +684,19 @@ mod tests {
                 claude_asst("m2", &proj, "2026-12-01T10:01:00Z", 20),
             ],
         );
-        let accounts = vec![acc("a1", AgentKind::Claude, &cdir), acc("ag", AgentKind::Agy, &root.path().join("agy"))];
+        let accounts = vec![
+            acc("a1", AgentKind::Claude, &cdir),
+            acc("ag", AgentKind::Agy, &root.path().join("agy")),
+        ];
         let projects = vec![("p1".into(), proj.clone(), vec![])];
 
         scan_with_home(&store, &accounts, &projects, Some(root.path()), false).unwrap();
         assert_eq!(total_output(&store), 30);
 
-        write_jsonl(&file, &[claude_asst("m3", &proj, "2026-12-01T10:02:00Z", 4)]);
+        write_jsonl(
+            &file,
+            &[claude_asst("m3", &proj, "2026-12-01T10:02:00Z", 4)],
+        );
         scan_with_home(&store, &accounts, &projects, Some(root.path()), false).unwrap();
         assert_eq!(total_output(&store), 4);
     }
@@ -674,9 +709,15 @@ mod tests {
         let proj = root.path().join("proj");
         fs::create_dir_all(&proj).unwrap();
         let file = cdir.join("projects/p/s1.jsonl");
-        write_jsonl(&file, &[claude_asst("m1", &proj, "2026-12-01T10:00:00Z", 7)]);
+        write_jsonl(
+            &file,
+            &[claude_asst("m1", &proj, "2026-12-01T10:00:00Z", 7)],
+        );
 
-        let accounts = vec![acc("a1", AgentKind::Claude, &cdir), acc("ag", AgentKind::Agy, &root.path().join("agy"))];
+        let accounts = vec![
+            acc("a1", AgentKind::Claude, &cdir),
+            acc("ag", AgentKind::Agy, &root.path().join("agy")),
+        ];
         let projects = vec![("p1".into(), proj.clone(), vec![])];
 
         scan_with_home(&store, &accounts, &projects, Some(root.path()), false).unwrap();
@@ -704,16 +745,27 @@ mod tests {
         let proj = root.path().join("proj");
         fs::create_dir_all(&proj).unwrap();
         let file = cdir.join("projects/p/s1.jsonl");
-        write_jsonl(&file, &[claude_asst("m1", &proj, "2026-12-01T10:00:00Z", 11)]);
+        write_jsonl(
+            &file,
+            &[claude_asst("m1", &proj, "2026-12-01T10:00:00Z", 11)],
+        );
 
-        let accounts = vec![acc("a1", AgentKind::Claude, &cdir), acc("ag", AgentKind::Agy, &root.path().join("agy"))];
+        let accounts = vec![
+            acc("a1", AgentKind::Claude, &cdir),
+            acc("ag", AgentKind::Agy, &root.path().join("agy")),
+        ];
         let projects = vec![("p1".into(), proj.clone(), vec![])];
 
         scan_with_home(&store, &accounts, &projects, Some(root.path()), false).unwrap();
         assert_eq!(total_output(&store), 11);
 
         let mut f = OpenOptions::new().append(true).open(&file).unwrap();
-        writeln!(f, "{}", claude_asst("m1", &proj, "2026-12-01T10:00:00Z", 11)).unwrap();
+        writeln!(
+            f,
+            "{}",
+            claude_asst("m1", &proj, "2026-12-01T10:00:00Z", 11)
+        )
+        .unwrap();
 
         scan_with_home(&store, &accounts, &projects, Some(root.path()), false).unwrap();
         assert_eq!(total_output(&store), 11);
@@ -727,9 +779,15 @@ mod tests {
         let proj = root.path().join("proj");
         fs::create_dir_all(&proj).unwrap();
         let file = cdir.join("projects/p/s1.jsonl");
-        write_jsonl(&file, &[claude_asst("m1", &proj, "2026-12-01T10:00:00Z", 12)]);
+        write_jsonl(
+            &file,
+            &[claude_asst("m1", &proj, "2026-12-01T10:00:00Z", 12)],
+        );
 
-        let accounts = vec![acc("a1", AgentKind::Claude, &cdir), acc("ag", AgentKind::Agy, &root.path().join("agy"))];
+        let accounts = vec![
+            acc("a1", AgentKind::Claude, &cdir),
+            acc("ag", AgentKind::Agy, &root.path().join("agy")),
+        ];
         let projects = vec![("p1".into(), proj, vec![])];
 
         scan_with_home(&store, &accounts, &projects, Some(root.path()), false).unwrap();
@@ -748,22 +806,34 @@ mod tests {
         let proj = root.path().join("proj");
         fs::create_dir_all(&proj).unwrap();
         let file = cdir.join("projects/p/s1.jsonl");
-        write_jsonl(&file, &[claude_asst("m1", &proj, "2026-12-01T10:00:00Z", 15)]);
+        write_jsonl(
+            &file,
+            &[claude_asst("m1", &proj, "2026-12-01T10:00:00Z", 15)],
+        );
 
-        let accounts = vec![acc("a1", AgentKind::Claude, &cdir), acc("ag", AgentKind::Agy, &root.path().join("agy"))];
+        let accounts = vec![
+            acc("a1", AgentKind::Claude, &cdir),
+            acc("ag", AgentKind::Agy, &root.path().join("agy")),
+        ];
 
         scan_with_home(&store, &accounts, &[], Some(root.path()), false).unwrap();
-        let rows = store.usage_query_rows(0, 4_102_444_800, None, None).unwrap();
+        let rows = store
+            .usage_query_rows(0, 4_102_444_800, None, None)
+            .unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].project_id, None);
 
         let projects = vec![("p1".into(), proj, vec![])];
         scan_with_home(&store, &accounts, &projects, Some(root.path()), false).unwrap();
-        let rows_inc = store.usage_query_rows(0, 4_102_444_800, None, None).unwrap();
+        let rows_inc = store
+            .usage_query_rows(0, 4_102_444_800, None, None)
+            .unwrap();
         assert_eq!(rows_inc[0].project_id, None);
 
         scan_with_home(&store, &accounts, &projects, Some(root.path()), true).unwrap();
-        let rows_full = store.usage_query_rows(0, 4_102_444_800, None, None).unwrap();
+        let rows_full = store
+            .usage_query_rows(0, 4_102_444_800, None, None)
+            .unwrap();
         assert_eq!(rows_full.len(), 1);
         assert_eq!(rows_full[0].project_id.as_deref(), Some("p1"));
     }
@@ -786,10 +856,18 @@ mod tests {
                 f.write_all(&chunk).unwrap();
             }
             f.write_all(b"\"}\n").unwrap();
-            writeln!(f, "{}", claude_asst("m1", &proj, "2026-12-01T10:05:00Z", 21)).unwrap();
+            writeln!(
+                f,
+                "{}",
+                claude_asst("m1", &proj, "2026-12-01T10:05:00Z", 21)
+            )
+            .unwrap();
         }
 
-        let accounts = vec![acc("a1", AgentKind::Claude, &cdir), acc("ag", AgentKind::Agy, &root.path().join("agy"))];
+        let accounts = vec![
+            acc("a1", AgentKind::Claude, &cdir),
+            acc("ag", AgentKind::Agy, &root.path().join("agy")),
+        ];
         let projects = vec![("p1".into(), proj, vec![])];
         scan_with_home(&store, &accounts, &projects, Some(root.path()), false).unwrap();
         assert_eq!(total_output(&store), 21);
@@ -814,7 +892,9 @@ mod tests {
         ];
         let projects = vec![("p1".into(), proj, vec![])];
         scan_with_home(&store, &accounts, &projects, Some(root.path()), false).unwrap();
-        let rows = store.usage_query_rows(0, 4_102_444_800, None, None).unwrap();
+        let rows = store
+            .usage_query_rows(0, 4_102_444_800, None, None)
+            .unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].output, 9);
         assert_eq!(rows[0].account_id.as_deref(), Some("first"));
@@ -835,7 +915,10 @@ mod tests {
                 claude_asst("m1", &proj, "2026-12-01T10:05:00Z", 3),
             ],
         );
-        let accounts = vec![acc("a1", AgentKind::Claude, &cdir), acc("ag", AgentKind::Agy, &root.path().join("agy"))];
+        let accounts = vec![
+            acc("a1", AgentKind::Claude, &cdir),
+            acc("ag", AgentKind::Agy, &root.path().join("agy")),
+        ];
         let projects = vec![("p1".into(), proj, vec![])];
         scan_with_home(&store, &accounts, &projects, Some(root.path()), false).unwrap();
         drop(store);

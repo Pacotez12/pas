@@ -141,7 +141,9 @@ pub enum SessionError {
     #[error("{0}")]
     Io(#[from] std::io::Error),
 
-    #[error("La sesión fue interrumpida por el reinicio de pasd. Seguí la conversación o abrila de nuevo para enviar mensajes.")]
+    #[error(
+        "La sesión fue interrumpida por el reinicio de pasd. Seguí la conversación o abrila de nuevo para enviar mensajes."
+    )]
     Restored,
 }
 
@@ -554,15 +556,7 @@ impl Session {
         events_tx: broadcast::Sender<Notification>,
         worktree: Option<WorktreeInfo>,
     ) -> Result<Arc<Self>, SessionError> {
-        Self::spawn_chat_with_history(
-            id,
-            p,
-            agent,
-            chats_dir,
-            events_tx,
-            worktree,
-            Vec::new(),
-        )
+        Self::spawn_chat_with_history(id, p, agent, chats_dir, events_tx, worktree, Vec::new())
     }
 
     pub fn spawn_chat_with_history(
@@ -630,9 +624,7 @@ impl Session {
             .as_secs();
         let (state_tx, _) =
             StateChannel::new(SessionState::Starting, created_at.saturating_mul(1000));
-        let conversation_id = Arc::new(RwLock::new(
-            p.env.get("PAS_LOAD_CONVERSATION_ID").cloned(),
-        ));
+        let conversation_id = Arc::new(RwLock::new(p.env.get("PAS_LOAD_CONVERSATION_ID").cloned()));
 
         let chat = ChatSession::spawn(
             id.clone(),
@@ -754,9 +746,7 @@ impl Session {
             deferred_launch: Mutex::new(Some(deferred)),
             setup_cancel: Mutex::new(None),
             pr: Mutex::new(None),
-            conversation_id: Arc::new(RwLock::new(
-                p.env.get("PAS_LOAD_CONVERSATION_ID").cloned(),
-            )),
+            conversation_id: Arc::new(RwLock::new(p.env.get("PAS_LOAD_CONVERSATION_ID").cloned())),
             agent: RwLock::new(None),
             model: RwLock::new(None),
             restored_history: None,
@@ -1239,7 +1229,9 @@ impl Session {
                 while offset > 0 {
                     parser.screen_mut().set_scrollback(offset);
                     let take = offset.min(rows_usize);
-                    let wrapped: Vec<bool> = (0..take as u16).map(|r| parser.screen().row_wrapped(r)).collect();
+                    let wrapped: Vec<bool> = (0..take as u16)
+                        .map(|r| parser.screen().row_wrapped(r))
+                        .collect();
                     for (row, wrapped) in parser.screen().rows_formatted(0, cols_u16).zip(wrapped) {
                         out.push_str(&row);
                         // Fila partida por ancho: sin salto, así xterm la une al agrandar.
@@ -1263,8 +1255,12 @@ impl Session {
 
     /// true si el scrollback de la terminal se llenó y ya perdió lo más viejo.
     pub fn scrollback_full(&self) -> bool {
-        let Some(SessionKind::Terminal(term)) = self.kind.get() else { return false };
-        let Ok(mut parser) = term.parser.lock() else { return false };
+        let Some(SessionKind::Terminal(term)) = self.kind.get() else {
+            return false;
+        };
+        let Ok(mut parser) = term.parser.lock() else {
+            return false;
+        };
         parser.screen_mut().set_scrollback(usize::MAX);
         let full = parser.screen().scrollback() >= SCROLLBACK_LINES;
         parser.screen_mut().set_scrollback(0);
@@ -1272,9 +1268,15 @@ impl Session {
     }
 
     pub fn history_for_persistence(&self) -> Vec<u8> {
-        if let Some(history) = &self.restored_history { return history.clone(); }
+        if let Some(history) = &self.restored_history {
+            return history.clone();
+        }
         match self.kind.get() {
-            Some(SessionKind::Terminal(term)) => term.parser.lock().map(|mut p| render_parser_lines(&mut p)).unwrap_or_else(|_| self.snapshot()),
+            Some(SessionKind::Terminal(term)) => term
+                .parser
+                .lock()
+                .map(|mut p| render_parser_lines(&mut p))
+                .unwrap_or_else(|_| self.snapshot()),
             _ => self.snapshot(),
         }
     }
@@ -1283,7 +1285,15 @@ impl Session {
         if let Some(history) = &self.restored_history {
             let text = String::from_utf8_lossy(history);
             return match lines {
-                Some(lines) => text.lines().rev().take(lines).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n"),
+                Some(lines) => text
+                    .lines()
+                    .rev()
+                    .take(lines)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect::<Vec<_>>()
+                    .join("\n"),
                 None => text.into_owned(),
             };
         }
@@ -1369,7 +1379,9 @@ impl Session {
         if self.restored && self.mode == Mode::Chat {
             return Err(crate::manager::session_error_to_rpc(SessionError::Restored));
         }
-        let chat = self.as_chat().map_err(crate::manager::session_error_to_rpc)?;
+        let chat = self
+            .as_chat()
+            .map_err(crate::manager::session_error_to_rpc)?;
         chat.set_mode(mode_id).await
     }
 
@@ -1377,7 +1389,9 @@ impl Session {
         if self.restored && self.mode == Mode::Chat {
             return Err(crate::manager::session_error_to_rpc(SessionError::Restored));
         }
-        let chat = self.as_chat().map_err(crate::manager::session_error_to_rpc)?;
+        let chat = self
+            .as_chat()
+            .map_err(crate::manager::session_error_to_rpc)?;
         chat.set_model(value).await
     }
 
@@ -1465,12 +1479,18 @@ impl Session {
     }
 
     pub fn set_agent(&self, agent: AgentKind) {
-        if let Ok(mut value) = self.agent.write() { *value = Some(agent); }
+        if let Ok(mut value) = self.agent.write() {
+            *value = Some(agent);
+        }
     }
 
-    pub fn disable_persistence(&self) { self.persistence_enabled.store(false, Ordering::Release); }
+    pub fn disable_persistence(&self) {
+        self.persistence_enabled.store(false, Ordering::Release);
+    }
 
-    pub fn persistence_enabled(&self) -> bool { self.persistence_enabled.load(Ordering::Acquire) }
+    pub fn persistence_enabled(&self) -> bool {
+        self.persistence_enabled.load(Ordering::Acquire)
+    }
 
     pub fn agent(&self) -> Option<AgentKind> {
         self.agent.read().ok().and_then(|value| *value)
@@ -1542,7 +1562,8 @@ impl Session {
             quota_out: None,
             conversation_id: self.conversation_id.read().ok().and_then(|v| v.clone()),
             restored: self.restored,
-            history_truncated: self.history_truncated || self.history_for_persistence().len() > SESSION_HISTORY_LIMIT,
+            history_truncated: self.history_truncated
+                || self.history_for_persistence().len() > SESSION_HISTORY_LIMIT,
             model: self.model.read().ok().and_then(|m| m.clone()),
             chat_options: self.chat_options(),
         }
@@ -1559,7 +1580,9 @@ impl Session {
     }
 
     pub fn set_model(&self, model: Option<String>) {
-        if let Ok(mut value) = self.model.write() { *value = model; }
+        if let Ok(mut value) = self.model.write() {
+            *value = model;
+        }
     }
 
     pub(crate) fn append_system_notice(&self, notice: &str) {
@@ -1621,7 +1644,9 @@ impl Session {
         }
     }
 
-    pub fn kill_requested(&self) -> bool { self.kill_requested.load(Ordering::Acquire) }
+    pub fn kill_requested(&self) -> bool {
+        self.kill_requested.load(Ordering::Acquire)
+    }
 
     pub async fn kill_async(&self) {
         self.cancel_setup();
@@ -1745,10 +1770,18 @@ fn row_as_sgr_line(screen: &vt100::Screen, row: u16, cols: u16, keep_trailing: b
     let mut pending_spaces = 0usize;
     let mut current = String::new();
     for col in 0..cols {
-        let Some(cell) = screen.cell(row, col) else { break };
-        if cell.is_wide_continuation() { continue; }
+        let Some(cell) = screen.cell(row, col) else {
+            break;
+        };
+        if cell.is_wide_continuation() {
+            continue;
+        }
         let sgr = cell_sgr(cell);
-        let text = if cell.has_contents() { cell.contents() } else { " " };
+        let text = if cell.has_contents() {
+            cell.contents()
+        } else {
+            " "
+        };
         if text == " " && sgr.is_empty() {
             pending_spaces += 1;
             continue;
@@ -1767,23 +1800,40 @@ fn row_as_sgr_line(screen: &vt100::Screen, row: u16, cols: u16, keep_trailing: b
         }
         out.push_str(text);
     }
-    if keep_trailing { out.push_str(&" ".repeat(pending_spaces)); }
-    if !current.is_empty() { out.push_str("\x1b[0m"); }
+    if keep_trailing {
+        out.push_str(&" ".repeat(pending_spaces));
+    }
+    if !current.is_empty() {
+        out.push_str("\x1b[0m");
+    }
     out
 }
 
 fn cell_sgr(cell: &vt100::Cell) -> String {
     let mut s = String::new();
-    if cell.bold() { s.push_str(";1"); }
-    if cell.dim() { s.push_str(";2"); }
-    if cell.italic() { s.push_str(";3"); }
-    if cell.underline() { s.push_str(";4"); }
-    if cell.inverse() { s.push_str(";7"); }
-    for (color, base, bright, ext) in [(cell.fgcolor(), 30, 90, 38), (cell.bgcolor(), 40, 100, 48)] {
+    if cell.bold() {
+        s.push_str(";1");
+    }
+    if cell.dim() {
+        s.push_str(";2");
+    }
+    if cell.italic() {
+        s.push_str(";3");
+    }
+    if cell.underline() {
+        s.push_str(";4");
+    }
+    if cell.inverse() {
+        s.push_str(";7");
+    }
+    for (color, base, bright, ext) in [(cell.fgcolor(), 30, 90, 38), (cell.bgcolor(), 40, 100, 48)]
+    {
         match color {
             vt100::Color::Default => {}
             vt100::Color::Idx(n) if n < 8 => s.push_str(&format!(";{}", base + u16::from(n))),
-            vt100::Color::Idx(n) if n < 16 => s.push_str(&format!(";{}", bright + u16::from(n - 8))),
+            vt100::Color::Idx(n) if n < 16 => {
+                s.push_str(&format!(";{}", bright + u16::from(n - 8)))
+            }
             vt100::Color::Idx(n) => s.push_str(&format!(";{ext};5;{n}")),
             vt100::Color::Rgb(r, g, b) => s.push_str(&format!(";{ext};2;{r};{g};{b}")),
         }
@@ -1943,7 +1993,9 @@ fn is_pointer_report(mut data: &[u8]) -> bool {
     }
     while !data.is_empty() {
         if let Some(rest) = data.strip_prefix(b"\x1b[<") {
-            let Some(end) = rest.iter().position(|b| *b == b'M' || *b == b'm') else { return false };
+            let Some(end) = rest.iter().position(|b| *b == b'M' || *b == b'm') else {
+                return false;
+            };
             if end == 0 || !rest[..end].iter().all(|b| b.is_ascii_digit() || *b == b';') {
                 return false;
             }
@@ -1953,7 +2005,10 @@ fn is_pointer_report(mut data: &[u8]) -> bool {
                 return false;
             }
             data = &rest[3..];
-        } else if let Some(rest) = data.strip_prefix(b"\x1b[I").or_else(|| data.strip_prefix(b"\x1b[O")) {
+        } else if let Some(rest) = data
+            .strip_prefix(b"\x1b[I")
+            .or_else(|| data.strip_prefix(b"\x1b[O"))
+        {
             data = rest;
         } else {
             return false;

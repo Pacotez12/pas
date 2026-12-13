@@ -23,11 +23,11 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 
-use pas_core::protocol::{Request, METHOD_ACCOUNT_ADD, METHOD_PROJECT_ADD};
+use pas_core::protocol::{METHOD_ACCOUNT_ADD, METHOD_PROJECT_ADD, Request};
 use pasd::manager::Manager;
 use pasd::rpc::dispatch;
 use pasd::store::Store;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tempfile::tempdir;
 
 const SECRETO: &str = "texto-secreto-claude-9f3a";
@@ -35,7 +35,12 @@ const DEC1: i64 = 1_796_083_200; // 2026-12-01T00:00:00Z
 const DEC2: i64 = DEC1 + 86_400;
 
 fn req(method: &str, params: Value) -> Request {
-    Request { jsonrpc: "2.0".into(), id: 1, method: method.into(), params }
+    Request {
+        jsonrpc: "2.0".into(),
+        id: 1,
+        method: method.into(),
+        params,
+    }
 }
 
 async fn call(mgr: &Arc<Manager>, method: &str, params: Value) -> Value {
@@ -60,7 +65,12 @@ fn lines(path: &Path, rows: &[Value]) {
 }
 
 fn append(path: &Path, raw: &str) {
-    OpenOptions::new().append(true).open(path).unwrap().write_all(raw.as_bytes()).unwrap();
+    OpenOptions::new()
+        .append(true)
+        .open(path)
+        .unwrap()
+        .write_all(raw.as_bytes())
+        .unwrap();
 }
 
 fn claude_asst(id: &str, cwd: &Path, u: (u64, u64, u64, u64)) -> Value {
@@ -84,78 +94,145 @@ async fn fixture() -> Fx {
     let root = tempdir().unwrap();
     let r = root.path();
     let db_dir = r.join("data");
-    let mgr = Manager::with_paths(200, Store::open(&db_dir.join("pas.db")).unwrap(), Some(r.join("acc")), None);
+    let mgr = Manager::with_paths(
+        200,
+        Store::open(&db_dir.join("pas.db")).unwrap(),
+        Some(r.join("acc")),
+        None,
+    );
 
     let p1 = project_dir(&r.join("proyectos/app")).to_path_buf();
     let pb = project_dir(&r.join("proyectos/b")).to_path_buf();
     fs::create_dir_all(r.join("proyectos/bc")).unwrap();
     fs::create_dir_all(p1.join("sub")).unwrap();
     std::os::unix::fs::symlink(&p1, r.join("enlace-a-app")).unwrap();
-    let p1_id = call(&mgr, METHOD_PROJECT_ADD, json!({"path": p1})).await["id"].as_str().unwrap().to_string();
-    let pb_id = call(&mgr, METHOD_PROJECT_ADD, json!({"path": pb})).await["id"].as_str().unwrap().to_string();
+    let p1_id = call(&mgr, METHOD_PROJECT_ADD, json!({"path": p1})).await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let pb_id = call(&mgr, METHOD_PROJECT_ADD, json!({"path": pb})).await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
     // Claude
     let cdir = r.join("cuentas/claude");
     let claude_file = cdir.join("projects/-proyectos-app/s1.jsonl");
-    lines(&claude_file, &[
-        json!({"type":"user","timestamp":"2026-12-01T10:00:00Z","cwd":p1,"message":{"role":"user","content":SECRETO}}),
-        claude_asst("msg_A", &p1, (10, 100, 1000, 5)),
-        claude_asst("msg_A", &p1, (10, 100, 1000, 5)),
-        json!({"type":"user","timestamp":"2026-12-01T10:06:00Z","cwd":p1,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":SECRETO}]}}),
-        claude_asst("msg_B", &p1.join("sub"), (1, 0, 0, 7)),
-    ]);
-    fs::write(cdir.join("projects/-proyectos-app/roto.jsonl"), "\u{0}\u{1}{{{{ no es json\n").unwrap();
+    lines(
+        &claude_file,
+        &[
+            json!({"type":"user","timestamp":"2026-12-01T10:00:00Z","cwd":p1,"message":{"role":"user","content":SECRETO}}),
+            claude_asst("msg_A", &p1, (10, 100, 1000, 5)),
+            claude_asst("msg_A", &p1, (10, 100, 1000, 5)),
+            json!({"type":"user","timestamp":"2026-12-01T10:06:00Z","cwd":p1,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":SECRETO}]}}),
+            claude_asst("msg_B", &p1.join("sub"), (1, 0, 0, 7)),
+        ],
+    );
+    fs::write(
+        cdir.join("projects/-proyectos-app/roto.jsonl"),
+        "\u{0}\u{1}{{{{ no es json\n",
+    )
+    .unwrap();
     fs::create_dir_all(&cdir).unwrap();
-    let claude_id = call(&mgr, METHOD_ACCOUNT_ADD, json!({"agent":"claude","name":"Personal","config_dir":cdir})).await["id"].as_str().unwrap().to_string();
+    let claude_id = call(
+        &mgr,
+        METHOD_ACCOUNT_ADD,
+        json!({"agent":"claude","name":"Personal","config_dir":cdir}),
+    )
+    .await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
     // Codex
     let xdir = r.join("cuentas/codex");
-    lines(&xdir.join("sessions/2026/12/01/rollout-2026-12-01T10-00-00-a.jsonl"), &[
-        json!({"timestamp":"2026-12-01T10:00:00Z","type":"session_meta","payload":{"cwd": r.join("proyectos/bc")}}),
-        json!({"timestamp":"2026-12-01T10:00:01Z","type":"event_msg","payload":{"type":"task_started"}}),
-        json!({"timestamp":"2026-12-01T10:00:02Z","type":"event_msg","payload":{"type":"token_count","info":{
+    lines(
+        &xdir.join("sessions/2026/12/01/rollout-2026-12-01T10-00-00-a.jsonl"),
+        &[
+            json!({"timestamp":"2026-12-01T10:00:00Z","type":"session_meta","payload":{"cwd": r.join("proyectos/bc")}}),
+            json!({"timestamp":"2026-12-01T10:00:01Z","type":"event_msg","payload":{"type":"task_started"}}),
+            json!({"timestamp":"2026-12-01T10:00:02Z","type":"event_msg","payload":{"type":"token_count","info":{
             "last_token_usage":{"input_tokens":20,"cached_input_tokens":5,"cache_write_input_tokens":0,"output_tokens":3},
             "total_token_usage":{"input_tokens":999999,"cached_input_tokens":0,"output_tokens":999999}}}}),
-        json!({"timestamp":"2026-12-01T10:00:03Z","type":"event_msg","payload":{"type":"token_count","info":{
+            json!({"timestamp":"2026-12-01T10:00:03Z","type":"event_msg","payload":{"type":"token_count","info":{
             "last_token_usage":{"input_tokens":30,"cached_input_tokens":10,"cache_write_input_tokens":0,"output_tokens":4},
             "total_token_usage":{"input_tokens":999999,"cached_input_tokens":0,"output_tokens":999999}}}}),
-        json!({"timestamp":"2026-12-01T10:10:00Z","type":"turn_context","payload":{"cwd": pb}}),
-        json!({"timestamp":"2026-12-01T10:10:01Z","type":"event_msg","payload":{"type":"task_started"}}),
-        json!({"timestamp":"2026-12-01T10:10:02Z","type":"event_msg","payload":{"type":"token_count","info":{
+            json!({"timestamp":"2026-12-01T10:10:00Z","type":"turn_context","payload":{"cwd": pb}}),
+            json!({"timestamp":"2026-12-01T10:10:01Z","type":"event_msg","payload":{"type":"task_started"}}),
+            json!({"timestamp":"2026-12-01T10:10:02Z","type":"event_msg","payload":{"type":"token_count","info":{
             "last_token_usage":{"input_tokens":1,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":1}}}}),
-    ]);
-    call(&mgr, METHOD_ACCOUNT_ADD, json!({"agent":"codex","name":"Cx","config_dir":xdir})).await;
+        ],
+    );
+    call(
+        &mgr,
+        METHOD_ACCOUNT_ADD,
+        json!({"agent":"codex","name":"Cx","config_dir":xdir}),
+    )
+    .await;
 
     // agy
     let gdir = r.join("cuentas/gemini");
     let brain = gdir.join("antigravity-cli/brain");
-    lines(&brain.join("conv1/.system_generated/logs/transcript.jsonl"), &[
-        json!({"type":"USER_INPUT","created_at":"2026-12-01T10:20:00Z","content":SECRETO}),
-        json!({"type":"PLANNER_RESPONSE","created_at":"2026-12-01T10:20:05Z","input_tokens":100,"cache_read_tokens":50,"output_tokens":9}),
-    ]);
-    lines(&brain.join("conv2/.system_generated/logs/transcript.jsonl"), &[
-        json!({"type":"USER_INPUT","created_at":"2026-11-30T12:00:00Z"}),
-        json!({"type":"PLANNER_RESPONSE","created_at":"2026-11-30T12:00:05Z","input_tokens":2,"cache_read_tokens":0,"output_tokens":1}),
-    ]);
-    lines(&gdir.join("antigravity-cli/history.jsonl"), &[
-        json!({"conversationId":"conv1","display":SECRETO,"timestamp":1764584400000i64,"workspace": r.join("enlace-a-app")}),
-    ]);
-    call(&mgr, METHOD_ACCOUNT_ADD, json!({"agent":"agy","name":"Ag","config_dir":gdir})).await;
+    lines(
+        &brain.join("conv1/.system_generated/logs/transcript.jsonl"),
+        &[
+            json!({"type":"USER_INPUT","created_at":"2026-12-01T10:20:00Z","content":SECRETO}),
+            json!({"type":"PLANNER_RESPONSE","created_at":"2026-12-01T10:20:05Z","input_tokens":100,"cache_read_tokens":50,"output_tokens":9}),
+        ],
+    );
+    lines(
+        &brain.join("conv2/.system_generated/logs/transcript.jsonl"),
+        &[
+            json!({"type":"USER_INPUT","created_at":"2026-11-30T12:00:00Z"}),
+            json!({"type":"PLANNER_RESPONSE","created_at":"2026-11-30T12:00:05Z","input_tokens":2,"cache_read_tokens":0,"output_tokens":1}),
+        ],
+    );
+    lines(
+        &gdir.join("antigravity-cli/history.jsonl"),
+        &[
+            json!({"conversationId":"conv1","display":SECRETO,"timestamp":1764584400000i64,"workspace": r.join("enlace-a-app")}),
+        ],
+    );
+    call(
+        &mgr,
+        METHOD_ACCOUNT_ADD,
+        json!({"agent":"agy","name":"Ag","config_dir":gdir}),
+    )
+    .await;
 
-    Fx { _root: root, mgr, db_dir, claude_file, p1: p1_id, pb: pb_id, claude_id, cwd_p1: p1 }
+    Fx {
+        _root: root,
+        mgr,
+        db_dir,
+        claude_file,
+        p1: p1_id,
+        pb: pb_id,
+        claude_id,
+        cwd_p1: p1,
+    }
 }
 
 async fn query(mgr: &Arc<Manager>, extra: Value) -> Value {
     let mut p = json!({"from": 0, "to": 4_102_444_800i64});
-    for (k, v) in extra.as_object().unwrap() { p[k] = v.clone(); }
+    for (k, v) in extra.as_object().unwrap() {
+        p[k] = v.clone();
+    }
     call(mgr, "usage.query", p).await
 }
 
-fn n(v: &Value, k: &str) -> u64 { v[k].as_u64().unwrap_or_else(|| panic!("falta {k} en {v}")) }
+fn n(v: &Value, k: &str) -> u64 {
+    v[k].as_u64().unwrap_or_else(|| panic!("falta {k} en {v}"))
+}
 
 fn proj<'a>(q: &'a Value, id: Option<&str>) -> &'a Value {
-    q["by_project"].as_array().unwrap().iter()
-        .find(|p| match id { Some(i) => p["project_id"] == i, None => p["project_id"].is_null() })
+    q["by_project"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| match id {
+            Some(i) => p["project_id"] == i,
+            None => p["project_id"].is_null(),
+        })
         .unwrap_or_else(|| panic!("by_project sin {id:?}: {}", q["by_project"]))
 }
 
@@ -163,12 +240,19 @@ fn proj<'a>(q: &'a Value, id: Option<&str>) -> &'a Value {
 async fn totales_atribucion_y_filtros() {
     let f = fixture().await;
     let rep = call(&f.mgr, "usage.rescan", json!({})).await;
-    assert!(rep["unreadable"]["claude"].as_u64().unwrap_or(0) >= 1, "el archivo roto tiene que contar como ilegible: {rep}");
+    assert!(
+        rep["unreadable"]["claude"].as_u64().unwrap_or(0) >= 1,
+        "el archivo roto tiene que contar como ilegible: {rep}"
+    );
 
     let q = query(&f.mgr, json!({})).await;
     let t = &q["totals"];
     assert_eq!(n(t, "turns"), 5, "1 claude + 2 codex + 2 agy: {t}");
-    assert_eq!(n(t, "output"), 5 + 7 + 3 + 4 + 1 + 9 + 1, "msg_A una sola vez; codex last, no total: {t}");
+    assert_eq!(
+        n(t, "output"),
+        5 + 7 + 3 + 4 + 1 + 9 + 1,
+        "msg_A una sola vez; codex last, no total: {t}"
+    );
     assert_eq!(n(t, "input"), 10 + 1 + 20 + 30 + 1 + 100 + 2);
     assert_eq!(n(t, "cached_input"), 1000 + 5 + 10 + 50);
     assert_eq!(n(t, "cache_write"), 100);
@@ -181,19 +265,41 @@ async fn totales_atribucion_y_filtros() {
     let b = proj(&q, Some(&f.pb));
     assert_eq!(n(b, "output"), 1, "b: {b}");
     let fuera = proj(&q, None);
-    assert_eq!(n(fuera, "output"), 3 + 4 + 1, "fuera de proyectos: codex en bc + agy sin history: {fuera}");
+    assert_eq!(
+        n(fuera, "output"),
+        3 + 4 + 1,
+        "fuera de proyectos: codex en bc + agy sin history: {fuera}"
+    );
 
     let heat = q["heat"].as_array().unwrap();
     assert_eq!(heat.len(), 7);
     assert!(heat.iter().all(|r| r.as_array().unwrap().len() == 24));
-    let heat_sum: u64 = heat.iter().flat_map(|r| r.as_array().unwrap().iter().map(|c| c.as_u64().unwrap())).sum();
+    let heat_sum: u64 = heat
+        .iter()
+        .flat_map(|r| r.as_array().unwrap().iter().map(|c| c.as_u64().unwrap()))
+        .sum();
     assert_eq!(heat_sum, 5, "el mapa de calor suma turnos");
 
-    assert_eq!(n(&query(&f.mgr, json!({"agent":"codex"})).await["totals"], "output"), 8);
-    assert_eq!(n(&query(&f.mgr, json!({"account_id": f.claude_id})).await["totals"], "output"), 12);
+    assert_eq!(
+        n(
+            &query(&f.mgr, json!({"agent":"codex"})).await["totals"],
+            "output"
+        ),
+        8
+    );
+    assert_eq!(
+        n(
+            &query(&f.mgr, json!({"account_id": f.claude_id})).await["totals"],
+            "output"
+        ),
+        12
+    );
 
     let rows = q["rows"].as_array().unwrap();
-    let claude_row = rows.iter().find(|r| r["agent"] == "claude" && r["project_id"] == f.p1.as_str()).expect("fila claude/app");
+    let claude_row = rows
+        .iter()
+        .find(|r| r["agent"] == "claude" && r["project_id"] == f.p1.as_str())
+        .expect("fila claude/app");
     assert_eq!(claude_row["account_id"], f.claude_id.as_str());
     assert!(q["scanned_at"].as_i64().unwrap_or(0) > 0);
 }
@@ -204,7 +310,11 @@ async fn periodo_anterior() {
     call(&f.mgr, "usage.rescan", json!({})).await;
     let q = call(&f.mgr, "usage.query", json!({"from": DEC1, "to": DEC2})).await;
     assert_eq!(n(&q["totals"], "output"), 5 + 7 + 3 + 4 + 1 + 9);
-    assert_eq!(n(&q["previous"], "output"), 1, "el 30/11 es el período anterior del mismo largo");
+    assert_eq!(
+        n(&q["previous"], "output"),
+        1,
+        "el 30/11 es el período anterior del mismo largo"
+    );
     assert_eq!(n(&q["previous"], "turns"), 1);
 }
 
@@ -225,25 +335,47 @@ async fn incremental_linea_parcial_duplicados_y_truncado() {
     let (a, b) = full.split_at(full.len() / 2);
     append(&f.claude_file, a);
     call(&f.mgr, "usage.rescan", json!({})).await;
-    assert_eq!(out(query(&f.mgr, json!({"agent":"claude"})).await), 12, "línea parcial contada");
+    assert_eq!(
+        out(query(&f.mgr, json!({"agent":"claude"})).await),
+        12,
+        "línea parcial contada"
+    );
     append(&f.claude_file, &format!("{b}\n"));
     call(&f.mgr, "usage.rescan", json!({})).await;
     assert_eq!(out(query(&f.mgr, json!({"agent":"claude"})).await), 52);
 
     // Un message.id ya contado en un escaneo anterior no se vuelve a sumar.
-    append(&f.claude_file, &format!("{}\n", claude_asst("msg_B", &f.cwd_p1, (1, 0, 0, 7))));
+    append(
+        &f.claude_file,
+        &format!("{}\n", claude_asst("msg_B", &f.cwd_p1, (1, 0, 0, 7))),
+    );
     call(&f.mgr, "usage.rescan", json!({})).await;
-    assert_eq!(out(query(&f.mgr, json!({"agent":"claude"})).await), 52, "duplicado entre escaneos");
+    assert_eq!(
+        out(query(&f.mgr, json!({"agent":"claude"})).await),
+        52,
+        "duplicado entre escaneos"
+    );
 
     // Truncado: se relee desde 0 sin duplicar.
-    lines(&f.claude_file, &[claude_asst("msg_Z", &f.cwd_p1, (0, 0, 0, 2))]);
+    lines(
+        &f.claude_file,
+        &[claude_asst("msg_Z", &f.cwd_p1, (0, 0, 0, 2))],
+    );
     call(&f.mgr, "usage.rescan", json!({})).await;
-    assert_eq!(out(query(&f.mgr, json!({"agent":"claude"})).await), 2, "tras truncar cuenta solo lo que hay");
+    assert_eq!(
+        out(query(&f.mgr, json!({"agent":"claude"})).await),
+        2,
+        "tras truncar cuenta solo lo que hay"
+    );
 
     // Un archivo borrado conserva su uso.
     fs::remove_file(&f.claude_file).unwrap();
     call(&f.mgr, "usage.rescan", json!({})).await;
-    assert_eq!(out(query(&f.mgr, json!({"agent":"claude"})).await), 2, "borrar el log no borra el uso");
+    assert_eq!(
+        out(query(&f.mgr, json!({"agent":"claude"})).await),
+        2,
+        "borrar el log no borra el uso"
+    );
 }
 
 #[tokio::test]
@@ -251,9 +383,16 @@ async fn escaneos_simultaneos_no_duplican() {
     let f = fixture().await;
     let (m1, m2) = (f.mgr.clone(), f.mgr.clone());
     let a = tokio::spawn(async move { dispatch(&m1, req("usage.rescan", json!({}))).await });
-    let b = tokio::spawn(async move { dispatch(&m2, req("usage.rescan", json!({"full": true}))).await });
+    let b = tokio::spawn(
+        async move { dispatch(&m2, req("usage.rescan", json!({"full": true}))).await },
+    );
     let (a, b) = (a.await.unwrap(), b.await.unwrap());
-    assert!(a.error.is_none() && b.error.is_none(), "{:?} {:?}", a.error, b.error);
+    assert!(
+        a.error.is_none() && b.error.is_none(),
+        "{:?} {:?}",
+        a.error,
+        b.error
+    );
     assert_eq!(n(&query(&f.mgr, json!({})).await["totals"], "output"), 30);
 }
 
@@ -266,7 +405,13 @@ async fn la_base_no_guarda_texto_de_mensajes() {
         let p = e.unwrap().path();
         if p.is_file() {
             let bytes = fs::read(&p).unwrap();
-            assert!(!bytes.windows(SECRETO.len()).any(|w| w == SECRETO.as_bytes()), "texto de mensaje guardado en {}", p.display());
+            assert!(
+                !bytes
+                    .windows(SECRETO.len())
+                    .any(|w| w == SECRETO.as_bytes()),
+                "texto de mensaje guardado en {}",
+                p.display()
+            );
         }
     }
 }
@@ -274,10 +419,20 @@ async fn la_base_no_guarda_texto_de_mensajes() {
 #[tokio::test]
 async fn sin_uso_devuelve_ceros_y_listas_vacias() {
     let root = tempdir().unwrap();
-    let mgr = Manager::with_paths(200, Store::open(&root.path().join("pas.db")).unwrap(), Some(root.path().join("acc")), None);
+    let mgr = Manager::with_paths(
+        200,
+        Store::open(&root.path().join("pas.db")).unwrap(),
+        Some(root.path().join("acc")),
+        None,
+    );
     let gdir = root.path().join("gemini-vacio");
     fs::create_dir_all(&gdir).unwrap();
-    call(&mgr, METHOD_ACCOUNT_ADD, json!({"agent":"agy","name":"Ag","config_dir":gdir})).await;
+    call(
+        &mgr,
+        METHOD_ACCOUNT_ADD,
+        json!({"agent":"agy","name":"Ag","config_dir":gdir}),
+    )
+    .await;
     call(&mgr, "usage.rescan", json!({})).await;
     let q = query(&mgr, json!({})).await;
     assert_eq!(n(&q["totals"], "turns"), 0);

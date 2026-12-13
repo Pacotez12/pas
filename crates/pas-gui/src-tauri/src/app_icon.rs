@@ -100,8 +100,7 @@ pub fn apply_icon(
                 "Solo podés enviar una imagen personalizada con la variante \"custom\".".into(),
             );
         }
-        variant_png(variant)
-            .ok_or_else(|| format!("Variante de ícono desconocida: {variant}."))?
+        variant_png(variant).ok_or_else(|| format!("Variante de ícono desconocida: {variant}."))?
     };
 
     install_icon(bytes, icons_root).map_err(|err| format!("No se pudo instalar el ícono: {err}"))
@@ -139,13 +138,11 @@ pub fn prepare_and_apply_icon(
 ) -> Result<Image<'static>, String> {
     let bytes: Vec<u8> = if variant == "custom" {
         let raw = if let Some(path) = custom_path {
-            fs::read(path).map_err(|err| {
-                format!("No se pudo leer la imagen en {}: {err}", path.display())
-            })?
+            fs::read(path)
+                .map_err(|err| format!("No se pudo leer la imagen en {}: {err}", path.display()))?
         } else if custom_dest.is_file() {
-            fs::read(custom_dest).map_err(|err| {
-                format!("No se pudo leer el ícono personalizado guardado: {err}")
-            })?
+            fs::read(custom_dest)
+                .map_err(|err| format!("No se pudo leer el ícono personalizado guardado: {err}"))?
         } else {
             return Err("Elegí una imagen PNG para el ícono personalizado.".into());
         };
@@ -153,9 +150,7 @@ pub fn prepare_and_apply_icon(
         raw
     } else {
         if custom_path.is_some() {
-            return Err(
-                "Solo podés elegir una imagen cuando usás el ícono personalizado.".into(),
-            );
+            return Err("Solo podés elegir una imagen cuando usás el ícono personalizado.".into());
         }
         variant_png(variant)
             .ok_or_else(|| format!("Variante de ícono desconocida: {variant}."))?
@@ -215,7 +210,8 @@ mod tests {
             enc.set_color(png::ColorType::Rgba);
             enc.set_depth(png::BitDepth::Eight);
             let mut wr = enc.write_header().unwrap();
-            wr.write_image_data(&vec![128u8; (w * h * 4) as usize]).unwrap();
+            wr.write_image_data(&vec![128u8; (w * h * 4) as usize])
+                .unwrap();
         }
         out
     }
@@ -229,7 +225,9 @@ mod tests {
 
         let bad_file = td.path().join("bad.png");
         fs::write(&bad_file, make_png(128, 128)).unwrap();
-        assert!(prepare_and_apply_icon("custom", Some(&bad_file), &icons_root, &custom_dest).is_err());
+        assert!(
+            prepare_and_apply_icon("custom", Some(&bad_file), &icons_root, &custom_dest).is_err()
+        );
         assert!(!custom_dest.exists());
         assert!(!icons_root.exists());
 

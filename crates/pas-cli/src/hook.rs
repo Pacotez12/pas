@@ -11,7 +11,13 @@ const HOOK_TIMEOUT: Duration = Duration::from_millis(300);
 const MAX_STDIN_BYTES: usize = 1024 * 1024;
 
 fn conversation_id_from_input(_agent: &str, input: &[u8]) -> Option<String> {
-    serde_json::from_slice::<Value>(input).ok()?.get("session_id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(ToOwned::to_owned)
+    serde_json::from_slice::<Value>(input)
+        .ok()?
+        .get("session_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
 }
 
 pub async fn run(agent: &str, event: &str) {
@@ -22,14 +28,23 @@ pub async fn run(agent: &str, event: &str) {
         .name("pas-hook-stdin".into())
         .spawn(move || {
             let mut input = Vec::new();
-            let _ = io::stdin().lock().take((MAX_STDIN_BYTES + 1) as u64).read_to_end(&mut input);
+            let _ = io::stdin()
+                .lock()
+                .take((MAX_STDIN_BYTES + 1) as u64)
+                .read_to_end(&mut input);
             let _ = stdin_tx.send(input);
         });
 
-    let session_id = stdin_rx.recv_timeout(HOOK_TIMEOUT).ok().and_then(|input| conversation_id_from_input(agent, &input)).or_else(|| std::env::var("PAS_SESSION_ID")
+    let session_id = stdin_rx
+        .recv_timeout(HOOK_TIMEOUT)
         .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty()));
+        .and_then(|input| conversation_id_from_input(agent, &input))
+        .or_else(|| {
+            std::env::var("PAS_SESSION_ID")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        });
 
     if let (Some(id), Some(agent_kind), Ok(path)) =
         (session_id.clone(), AgentKind::parse(agent), socket_path())

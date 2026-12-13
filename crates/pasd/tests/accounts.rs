@@ -121,11 +121,17 @@ async fn account_add_persists_the_selected_unused_color() {
     }
 
     let listed: Vec<AccountInfo> = serde_json::from_value(
-        dispatch(&mgr, req(METHOD_ACCOUNT_LIST, json!({}))).await.result.unwrap(),
+        dispatch(&mgr, req(METHOD_ACCOUNT_LIST, json!({})))
+            .await
+            .result
+            .unwrap(),
     )
     .unwrap();
     for account in added {
-        let listed_account = listed.iter().find(|candidate| candidate.id == account.id).unwrap();
+        let listed_account = listed
+            .iter()
+            .find(|candidate| candidate.id == account.id)
+            .unwrap();
         assert!(!account.color.is_empty());
         assert_eq!(account.color, listed_account.color);
     }

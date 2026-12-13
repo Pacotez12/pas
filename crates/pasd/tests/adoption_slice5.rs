@@ -56,7 +56,11 @@ async fn call_raw(mgr: &Manager, method: &str, params: Value) -> Response {
 
 async fn call_ok(mgr: &Manager, method: &str, params: Value) -> Value {
     let r = call_raw(mgr, method, params).await;
-    assert!(r.error.is_none(), "error inesperado en {method}: {:?}", r.error);
+    assert!(
+        r.error.is_none(),
+        "error inesperado en {method}: {:?}",
+        r.error
+    );
     r.result.unwrap_or(Value::Null)
 }
 
@@ -81,8 +85,16 @@ fn set_mtime_ago(p: &Path, secs: u64) {
         .unwrap();
 }
 
-fn write_claude_conv(config_dir: &Path, cwd: &Path, id: &str, title: &str, ago_secs: u64) -> PathBuf {
-    let dir = config_dir.join("projects").join(pasd::claude::encode_cwd(cwd));
+fn write_claude_conv(
+    config_dir: &Path,
+    cwd: &Path,
+    id: &str,
+    title: &str,
+    ago_secs: u64,
+) -> PathBuf {
+    let dir = config_dir
+        .join("projects")
+        .join(pasd::claude::encode_cwd(cwd));
     fs::create_dir_all(&dir).unwrap();
     let p = dir.join(format!("{id}.jsonl"));
     let lines = [
@@ -92,14 +104,25 @@ fn write_claude_conv(config_dir: &Path, cwd: &Path, id: &str, title: &str, ago_s
     ];
     fs::write(
         &p,
-        lines.iter().map(|l| l.to_string()).collect::<Vec<_>>().join("\n") + "\n",
+        lines
+            .iter()
+            .map(|l| l.to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n",
     )
     .unwrap();
     set_mtime_ago(&p, ago_secs);
     p
 }
 
-fn write_codex_modern(config_dir: &Path, cwd: &Path, id: &str, title: &str, ago_secs: u64) -> PathBuf {
+fn write_codex_modern(
+    config_dir: &Path,
+    cwd: &Path,
+    id: &str,
+    title: &str,
+    ago_secs: u64,
+) -> PathBuf {
     fs::create_dir_all(config_dir).unwrap();
     let idx = config_dir.join("session_index.jsonl");
     let mut existing = fs::read_to_string(&idx).unwrap_or_default();
@@ -118,7 +141,12 @@ fn write_codex_modern(config_dir: &Path, cwd: &Path, id: &str, title: &str, ago_
     ];
     fs::write(
         &rollout,
-        lines.iter().map(|l| l.to_string()).collect::<Vec<_>>().join("\n") + "\n",
+        lines
+            .iter()
+            .map(|l| l.to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n",
     )
     .unwrap();
     set_mtime_ago(&rollout, ago_secs);
@@ -137,7 +165,12 @@ fn write_codex_legacy_rollout(config_dir: &Path, cwd: &Path, id: &str, ago_secs:
     ];
     fs::write(
         &rollout,
-        lines.iter().map(|l| l.to_string()).collect::<Vec<_>>().join("\n") + "\n",
+        lines
+            .iter()
+            .map(|l| l.to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n",
     )
     .unwrap();
     set_mtime_ago(&rollout, ago_secs);
@@ -146,7 +179,10 @@ fn write_codex_legacy_rollout(config_dir: &Path, cwd: &Path, id: &str, ago_secs:
 
 fn write_agy_conv(config_dir: &Path, cwd: &Path, id: &str, title: &str, ago_secs: u64) -> PathBuf {
     let cli_dir = config_dir.join("antigravity-cli");
-    let log_dir = cli_dir.join("brain").join(id).join(".system_generated/logs");
+    let log_dir = cli_dir
+        .join("brain")
+        .join(id)
+        .join(".system_generated/logs");
     fs::create_dir_all(&log_dir).unwrap();
     let history = cli_dir.join("history.jsonl");
     let mut existing = fs::read_to_string(&history).unwrap_or_default();
@@ -158,7 +194,10 @@ fn write_agy_conv(config_dir: &Path, cwd: &Path, id: &str, title: &str, ago_secs
     let transcript = log_dir.join("transcript.jsonl");
     fs::write(
         &transcript,
-        format!("{}\n", json!({"type":"USER_INPUT","created_at":"2026-12-01T10:00:00Z"})),
+        format!(
+            "{}\n",
+            json!({"type":"USER_INPUT","created_at":"2026-12-01T10:00:00Z"})
+        ),
     )
     .unwrap();
     set_mtime_ago(&transcript, ago_secs);
@@ -241,7 +280,10 @@ async fn replay_idempotente_con_mismo_operation_id_devuelve_mismo_resultado() {
         }),
     )
     .await;
-    assert!(r_conflict.error.is_some(), "operation_id reutilizado para otra conversación debe fallar");
+    assert!(
+        r_conflict.error.is_some(),
+        "operation_id reutilizado para otra conversación debe fallar"
+    );
 
     kill_all_sessions(&mgr).await;
 }
@@ -307,7 +349,10 @@ async fn dueno_vivo_devuelve_sesion_existente_sin_duplicar_y_enfoca() {
             break;
         }
     }
-    assert!(saw_focus, "tiene que emitir session.focus_request para la sesión existente");
+    assert!(
+        saw_focus,
+        "tiene que emitir session.focus_request para la sesión existente"
+    );
 
     kill_all_sessions(&mgr).await;
 }
@@ -404,7 +449,14 @@ async fn home_equivocado_falla_y_no_colisiona_con_otra_cuenta() {
         "mensaje poco claro: {}",
         err.message
     );
-    assert_eq!(call_ok(&mgr, METHOD_SESSION_LIST, json!({})).await.as_array().unwrap().len(), 0);
+    assert_eq!(
+        call_ok(&mgr, METHOD_SESSION_LIST, json!({}))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
 
     // Mismo id en ambas cuentas: dueño en A no bloquea ni devuelve sesión de B.
     write_claude_conv(&home_a, &cwd, "conv-compartida", "En A", 600);
@@ -447,7 +499,9 @@ async fn rechaza_path_traversal_y_symlinks_afuera_del_home() {
     // 1) Claude: traversal en id y en transcript_path + symlink archivo afuera + symlink dir afuera
     let claude_home = td.path().join("claude-home");
     let claude_acc = add_account(&mgr, "claude", "Claude Sec", &claude_home).await;
-    let enc_dir = claude_home.join("projects").join(pasd::claude::encode_cwd(&cwd));
+    let enc_dir = claude_home
+        .join("projects")
+        .join(pasd::claude::encode_cwd(&cwd));
     fs::create_dir_all(&enc_dir).unwrap();
 
     for bad_id in ["../afuera/secreto", "sub/conv", "..", "."] {
@@ -461,7 +515,11 @@ async fn rechaza_path_traversal_y_symlinks_afuera_del_home() {
     }
 
     let valid = write_claude_conv(&claude_home, &cwd, "conv-valida", "Valida", 600);
-    let trav_path = valid.parent().unwrap().join("../").join(valid.file_name().unwrap());
+    let trav_path = valid
+        .parent()
+        .unwrap()
+        .join("../")
+        .join(valid.file_name().unwrap());
     let r_trav = call_raw(
         &mgr,
         "external.resume",
@@ -473,7 +531,10 @@ async fn rechaza_path_traversal_y_symlinks_afuera_del_home() {
         }),
     )
     .await;
-    assert!(r_trav.error.is_some(), "transcript_path con .. debe rechazarse");
+    assert!(
+        r_trav.error.is_some(),
+        "transcript_path con .. debe rechazarse"
+    );
 
     symlink(&secret, enc_dir.join("conv-sym-file.jsonl")).unwrap();
     let r_sym_file = call_raw(
@@ -482,7 +543,10 @@ async fn rechaza_path_traversal_y_symlinks_afuera_del_home() {
         json!({"agent": "claude", "id": "conv-sym-file", "account_id": claude_acc}),
     )
     .await;
-    assert!(r_sym_file.error.is_some(), "symlink hacia afuera debe rechazarse");
+    assert!(
+        r_sym_file.error.is_some(),
+        "symlink hacia afuera debe rechazarse"
+    );
 
     let outside_dir = outside.join("dir-ext");
     fs::create_dir_all(&outside_dir).unwrap();
@@ -494,21 +558,31 @@ async fn rechaza_path_traversal_y_symlinks_afuera_del_home() {
         json!({"agent": "claude", "id": "conv-sym-dir", "account_id": claude_acc}),
     )
     .await;
-    assert!(r_sym_dir.error.is_some(), "symlink de carpeta hacia afuera debe rechazarse");
+    assert!(
+        r_sym_dir.error.is_some(),
+        "symlink de carpeta hacia afuera debe rechazarse"
+    );
 
     // 2) Codex: symlink afuera en sessions/
     let codex_home = td.path().join("codex-home");
     let codex_acc = add_account(&mgr, "codex", "Codex Sec", &codex_home).await;
     let sdir = codex_home.join("sessions/2026/12/01");
     fs::create_dir_all(&sdir).unwrap();
-    symlink(&secret, sdir.join("rollout-2026-12-01T10-00-00-codex-sym.jsonl")).unwrap();
+    symlink(
+        &secret,
+        sdir.join("rollout-2026-12-01T10-00-00-codex-sym.jsonl"),
+    )
+    .unwrap();
     let r_codex_sym = call_raw(
         &mgr,
         "external.resume",
         json!({"agent": "codex", "id": "codex-sym", "account_id": codex_acc}),
     )
     .await;
-    assert!(r_codex_sym.error.is_some(), "symlink de Codex hacia afuera debe rechazarse");
+    assert!(
+        r_codex_sym.error.is_some(),
+        "symlink de Codex hacia afuera debe rechazarse"
+    );
 
     // 3) Agy: symlink afuera en brain/
     let agy_home = td.path().join("agy-home");
@@ -522,9 +596,19 @@ async fn rechaza_path_traversal_y_symlinks_afuera_del_home() {
         json!({"agent": "agy", "id": "agy-sym", "account_id": agy_acc}),
     )
     .await;
-    assert!(r_agy_sym.error.is_some(), "symlink de Agy hacia afuera debe rechazarse");
+    assert!(
+        r_agy_sym.error.is_some(),
+        "symlink de Agy hacia afuera debe rechazarse"
+    );
 
-    assert_eq!(call_ok(&mgr, METHOD_SESSION_LIST, json!({})).await.as_array().unwrap().len(), 0);
+    assert_eq!(
+        call_ok(&mgr, METHOD_SESSION_LIST, json!({}))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -557,7 +641,10 @@ async fn transcript_inexistente_o_ilegible_falla_con_error_claro() {
     // 2) Codex: está en session_index.jsonl pero falta el archivo en sessions/
     fs::write(
         codex_home.join("session_index.jsonl"),
-        format!("{}\n", json!({"id":"codex-sin-rollout","thread_name":"Sin archivo","cwd":cwd})),
+        format!(
+            "{}\n",
+            json!({"id":"codex-sin-rollout","thread_name":"Sin archivo","cwd":cwd})
+        ),
     )
     .unwrap();
     fs::create_dir_all(codex_home.join("sessions")).unwrap();
@@ -582,7 +669,10 @@ async fn transcript_inexistente_o_ilegible_falla_con_error_claro() {
     )
     .await;
     fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(r_unreadable.error.is_some(), "transcript con chmod 000 debe fallar");
+    assert!(
+        r_unreadable.error.is_some(),
+        "transcript con chmod 000 debe fallar"
+    );
 
     let corrupt = write_claude_conv(&claude_home, &cwd, "conv-corrupto", "Corrupto", 600);
     fs::write(&corrupt, b"\xff\xfe\x00\x01").unwrap();
@@ -593,7 +683,10 @@ async fn transcript_inexistente_o_ilegible_falla_con_error_claro() {
         json!({"agent": "claude", "id": "conv-corrupto", "account_id": claude_acc}),
     )
     .await;
-    assert!(r_corrupt.error.is_some(), "transcript binario/corrupto debe fallar");
+    assert!(
+        r_corrupt.error.is_some(),
+        "transcript binario/corrupto debe fallar"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -637,7 +730,11 @@ async fn codex_formato_viejo_sin_session_index_funciona_y_no_modifica_original()
     assert_eq!(s["command"], json!(["codex", "resume", "codex-old-42"]));
     assert_eq!(Path::new(s["cwd"].as_str().unwrap()), cwd.as_path());
 
-    assert_eq!(fs::read(&rollout).unwrap(), before_bytes, "no debe modificar el archivo CLI");
+    assert_eq!(
+        fs::read(&rollout).unwrap(),
+        before_bytes,
+        "no debe modificar el archivo CLI"
+    );
     assert_eq!(
         fs::metadata(&rollout).unwrap().modified().unwrap(),
         before_mtime,
@@ -667,9 +764,21 @@ async fn nunca_modifica_conversacion_cli_original_en_ningun_agente() {
     let g_file = write_agy_conv(&agy_home, &cwd, "g-orig", "G", 600);
 
     let snapshots = [
-        (&c_file, fs::read(&c_file).unwrap(), fs::metadata(&c_file).unwrap().modified().unwrap()),
-        (&x_file, fs::read(&x_file).unwrap(), fs::metadata(&x_file).unwrap().modified().unwrap()),
-        (&g_file, fs::read(&g_file).unwrap(), fs::metadata(&g_file).unwrap().modified().unwrap()),
+        (
+            &c_file,
+            fs::read(&c_file).unwrap(),
+            fs::metadata(&c_file).unwrap().modified().unwrap(),
+        ),
+        (
+            &x_file,
+            fs::read(&x_file).unwrap(),
+            fs::metadata(&x_file).unwrap().modified().unwrap(),
+        ),
+        (
+            &g_file,
+            fs::read(&g_file).unwrap(),
+            fs::metadata(&g_file).unwrap().modified().unwrap(),
+        ),
     ];
 
     for (agent, id, acc) in [

@@ -19,39 +19,81 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine;
-use pas_core::protocol::{Request, METHOD_SESSION_CREATE, METHOD_SESSION_HOOK, METHOD_SESSION_KILL, METHOD_SESSION_LIST, METHOD_SESSION_REMOVE, METHOD_SESSION_SNAPSHOT};
+use pas_core::protocol::{
+    METHOD_SESSION_CREATE, METHOD_SESSION_HOOK, METHOD_SESSION_KILL, METHOD_SESSION_LIST,
+    METHOD_SESSION_REMOVE, METHOD_SESSION_SNAPSHOT, Request,
+};
 use pasd::manager::Manager;
 use pasd::rpc::dispatch;
 use pasd::store::Store;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tempfile::tempdir;
 
 fn req(method: &str, params: Value) -> Request {
-    Request { jsonrpc: "2.0".into(), id: 1, method: method.into(), params }
+    Request {
+        jsonrpc: "2.0".into(),
+        id: 1,
+        method: method.into(),
+        params,
+    }
 }
 
 fn mgr(root: &Path) -> Arc<Manager> {
-    Manager::with_paths(200, Store::open(&root.join("pas.db")).unwrap(), Some(root.join("accounts")), None)
+    Manager::with_paths(
+        200,
+        Store::open(&root.join("pas.db")).unwrap(),
+        Some(root.join("accounts")),
+        None,
+    )
 }
 
 async fn create(m: &Manager, cwd: &Path, script: &str) -> String {
-    let r = dispatch(m, req(METHOD_SESSION_CREATE, json!({"command":["/bin/sh","-c",script],"cwd":cwd,"title":"prueba"}))).await;
-    r.result.unwrap_or_else(|| panic!("session.create: {:?}", r.error))["id"].as_str().unwrap().to_string()
+    let r = dispatch(
+        m,
+        req(
+            METHOD_SESSION_CREATE,
+            json!({"command":["/bin/sh","-c",script],"cwd":cwd,"title":"prueba"}),
+        ),
+    )
+    .await;
+    r.result
+        .unwrap_or_else(|| panic!("session.create: {:?}", r.error))["id"]
+        .as_str()
+        .unwrap()
+        .to_string()
 }
 
 async fn list(m: &Manager) -> Vec<Value> {
-    dispatch(m, req(METHOD_SESSION_LIST, json!({}))).await.result.unwrap().as_array().unwrap().clone()
+    dispatch(m, req(METHOD_SESSION_LIST, json!({})))
+        .await
+        .result
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .clone()
 }
 
 async fn snapshot_text(m: &Manager, id: &str) -> String {
     let r = dispatch(m, req(METHOD_SESSION_SNAPSHOT, json!({"id": id}))).await;
-    let b64 = r.result.unwrap_or_else(|| panic!("snapshot: {:?}", r.error))["data_b64"].as_str().unwrap().to_string();
-    String::from_utf8_lossy(&base64::engine::general_purpose::STANDARD.decode(b64).unwrap()).to_string()
+    let b64 = r
+        .result
+        .unwrap_or_else(|| panic!("snapshot: {:?}", r.error))["data_b64"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    String::from_utf8_lossy(
+        &base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .unwrap(),
+    )
+    .to_string()
 }
 
 async fn wait_text(m: &Manager, id: &str, needle: &str) {
     for _ in 0..100 {
-        if snapshot_text(m, id).await.contains(needle) { return; }
+        if snapshot_text(m, id).await.contains(needle) {
+            return;
+        }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     panic!("la sesión nunca mostró {needle:?}");
@@ -69,18 +111,32 @@ async fn viva_vuelve_interrumpida_con_su_historial() {
     let cwd = td.path().join("repo");
     fs::create_dir_all(&cwd).unwrap();
     let m = mgr(td.path());
-    let id = create(&m, &cwd, "echo linea-uno; echo linea-dos; echo linea-tres; exec sleep 60").await;
+    let id = create(
+        &m,
+        &cwd,
+        "echo linea-uno; echo linea-dos; echo linea-tres; exec sleep 60",
+    )
+    .await;
     wait_text(&m, &id, "linea-tres").await;
     crash(m).await;
 
     let m2 = mgr(td.path());
-    let s = list(&m2).await.into_iter().find(|s| s["id"] == id).expect("la sesión no volvió después del reinicio");
-    assert!(s.to_string().contains("\"interrupted\""), "estado esperado interrupted: {s}");
+    let s = list(&m2)
+        .await
+        .into_iter()
+        .find(|s| s["id"] == id)
+        .expect("la sesión no volvió después del reinicio");
+    assert!(
+        s.to_string().contains("\"interrupted\""),
+        "estado esperado interrupted: {s}"
+    );
     assert_eq!(s["restored"], true);
     assert_eq!(s["history_truncated"], false);
     assert_eq!(Path::new(s["cwd"].as_str().unwrap()), cwd.as_path());
     let txt = snapshot_text(&m2, &id).await;
-    for l in ["linea-uno", "linea-dos", "linea-tres"] { assert!(txt.contains(l), "falta {l} en el historial: {txt:?}"); }
+    for l in ["linea-uno", "linea-dos", "linea-tres"] {
+        assert!(txt.contains(l), "falta {l} en el historial: {txt:?}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -91,13 +147,23 @@ async fn terminada_vuelve_con_su_codigo_y_remove_borra_el_disco() {
     let m = mgr(td.path());
     let id = create(&m, &cwd, "echo chau; exit 3").await;
     for _ in 0..100 {
-        if list(&m).await.iter().any(|s| s["id"] == id && s.to_string().contains("exited")) { break; }
+        if list(&m)
+            .await
+            .iter()
+            .any(|s| s["id"] == id && s.to_string().contains("exited"))
+        {
+            break;
+        }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     drop(m);
 
     let m2 = mgr(td.path());
-    let s = list(&m2).await.into_iter().find(|s| s["id"] == id).expect("la terminada no volvió");
+    let s = list(&m2)
+        .await
+        .into_iter()
+        .find(|s| s["id"] == id)
+        .expect("la terminada no volvió");
     assert!(s.to_string().contains("exited"), "{s}");
     assert_eq!(s["state"]["code"], 3, "{s}");
     assert!(snapshot_text(&m2, &id).await.contains("chau"));
@@ -108,7 +174,10 @@ async fn terminada_vuelve_con_su_codigo_y_remove_borra_el_disco() {
     assert!(!dir.exists(), "remove no borró {dir:?}");
     assert!(list(&m2).await.iter().all(|s| s["id"] != id));
     drop(m2);
-    assert!(list(&mgr(td.path())).await.iter().all(|s| s["id"] != id), "volvió después de borrarla");
+    assert!(
+        list(&mgr(td.path())).await.iter().all(|s| s["id"] != id),
+        "volvió después de borrarla"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -138,7 +207,11 @@ async fn historial_enorme_se_recorta_a_5_mib() {
     let s = list(&m2).await.into_iter().find(|s| s["id"] == id).unwrap();
     assert_eq!(s["history_truncated"], true);
     let txt = snapshot_text(&m2, &id).await;
-    assert!(txt.len() <= 5 * 1024 * 1024 + 64 * 1024, "historial de {} bytes", txt.len());
+    assert!(
+        txt.len() <= 5 * 1024 * 1024 + 64 * 1024,
+        "historial de {} bytes",
+        txt.len()
+    );
     assert!(txt.contains("FIN-MARCA"), "se perdió lo último");
 }
 
@@ -150,12 +223,25 @@ async fn seguir_conversacion_reanuda_claude_en_la_misma_carpeta() {
     let bin = td.path().join("bin");
     fs::create_dir_all(&bin).unwrap();
     let fake = bin.join("claude");
-    fs::write(&fake, "#!/bin/sh\necho claude-falso \"$@\"\nexec sleep 30\n").unwrap();
+    fs::write(
+        &fake,
+        "#!/bin/sh\necho claude-falso \"$@\"\nexec sleep 30\n",
+    )
+    .unwrap();
     let mut perm = fs::metadata(&fake).unwrap().permissions();
     std::os::unix::fs::PermissionsExt::set_mode(&mut perm, 0o755);
     fs::set_permissions(&fake, perm).unwrap();
     // shortcut: PATH del proceso de test; único test de este archivo que lanza "claude".
-    unsafe { std::env::set_var("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default())) };
+    unsafe {
+        std::env::set_var(
+            "PATH",
+            format!(
+                "{}:{}",
+                bin.display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        )
+    };
 
     let m = mgr(td.path());
     let id = create(&m, &cwd, "echo trabajando; exec sleep 60").await;
@@ -166,14 +252,26 @@ async fn seguir_conversacion_reanuda_claude_en_la_misma_carpeta() {
 
     let m2 = mgr(td.path());
     let r = dispatch(&m2, req("session.resume", json!({"id": id}))).await;
-    let new_id = r.result.unwrap_or_else(|| panic!("session.resume: {:?}", r.error))["id"].as_str().unwrap().to_string();
+    let new_id = r
+        .result
+        .unwrap_or_else(|| panic!("session.resume: {:?}", r.error))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert_ne!(new_id, id);
     let all = list(&m2).await;
-    assert!(all.iter().all(|s| s["id"] != id), "la interrumpida sigue en la lista");
+    assert!(
+        all.iter().all(|s| s["id"] != id),
+        "la interrumpida sigue en la lista"
+    );
     let s = all.iter().find(|s| s["id"] == new_id).unwrap();
     let cmd: Vec<String> = serde_json::from_value(s["command"].clone()).unwrap();
     assert_eq!(Path::new(&cmd[0]).file_name().unwrap(), "claude", "{cmd:?}");
-    assert!(cmd.windows(2).any(|w| w[0] == "--resume" && w[1] == "conv-xyz"), "{cmd:?}");
+    assert!(
+        cmd.windows(2)
+            .any(|w| w[0] == "--resume" && w[1] == "conv-xyz"),
+        "{cmd:?}"
+    );
     assert_eq!(Path::new(s["cwd"].as_str().unwrap()), cwd.as_path());
 }
 
@@ -186,15 +284,27 @@ async fn interrumpida_se_muestra_recortada_y_sin_cursor() {
     let cwd = td.path().join("repo");
     fs::create_dir_all(&cwd).unwrap();
     let m = mgr(td.path());
-    let id = create(&m, &cwd, "printf '%0300d\\n' 7; echo LISTO-ANCHO; exec sleep 60").await;
+    let id = create(
+        &m,
+        &cwd,
+        "printf '%0300d\\n' 7; echo LISTO-ANCHO; exec sleep 60",
+    )
+    .await;
     wait_text(&m, &id, "LISTO-ANCHO").await;
     let viva = snapshot_text(&m, &id).await;
-    assert!(!viva.contains("\x1b[?7l"), "una sesión viva no debe apagar el salto de línea");
+    assert!(
+        !viva.contains("\x1b[?7l"),
+        "una sesión viva no debe apagar el salto de línea"
+    );
     crash(m).await;
 
     let m2 = mgr(td.path());
     let txt = snapshot_text(&m2, &id).await;
-    assert!(txt.starts_with("\x1b[?7l"), "la copia debe empezar apagando el salto automático: {:?}", &txt[..txt.len().min(40)]);
+    assert!(
+        txt.starts_with("\x1b[?7l"),
+        "la copia debe empezar apagando el salto automático: {:?}",
+        &txt[..txt.len().min(40)]
+    );
     assert!(txt.contains("\x1b[?25l"), "la copia debe ocultar el cursor");
     assert!(txt.contains("LISTO-ANCHO"));
 }

@@ -211,8 +211,12 @@ async fn refresh_now_isolates_failures_respects_claude_backoff_and_keeps_codex_u
     )
     .unwrap();
     add_account(&mgr, "claude", "Claude", &claude_dir).await;
-    let (claude_url, claude_hits) =
-        mock_claude_server(429, "retry-after: 3600\r\n", json!({ "error": "rate_limited" })).await;
+    let (claude_url, claude_hits) = mock_claude_server(
+        429,
+        "retry-after: 3600\r\n",
+        json!({ "error": "rate_limited" }),
+    )
+    .await;
     mgr.set_claude_usage_url(&claude_url);
 
     // Codex account with existing rollout quota

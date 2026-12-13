@@ -22,17 +22,35 @@ use serde_json::{Value, json};
 use tempfile::tempdir;
 
 fn workspace_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().to_path_buf()
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf()
 }
 
 fn fake_acp_agent_bin() -> PathBuf {
-    let st = Command::new("cargo").args(["build", "-p", "fake-acp-agent", "--quiet"]).current_dir(workspace_root()).status().unwrap();
+    let st = Command::new("cargo")
+        .args(["build", "-p", "fake-acp-agent", "--quiet"])
+        .current_dir(workspace_root())
+        .status()
+        .unwrap();
     assert!(st.success(), "falló cargo build -p fake-acp-agent");
-    std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| workspace_root().join("target")).join("debug").join("fake-acp-agent")
+    std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| workspace_root().join("target"))
+        .join("debug")
+        .join("fake-acp-agent")
 }
 
 fn req(method: &str, params: Value) -> Request {
-    Request { jsonrpc: "2.0".into(), id: 1, method: method.into(), params }
+    Request {
+        jsonrpc: "2.0".into(),
+        id: 1,
+        method: method.into(),
+        params,
+    }
 }
 
 async fn call(mgr: &Manager, method: &str, params: Value) -> Value {
@@ -43,7 +61,12 @@ async fn call(mgr: &Manager, method: &str, params: Value) -> Value {
 
 async fn state_of(mgr: &Manager, id: &str) -> String {
     let list = call(mgr, "session.list", json!({})).await;
-    list.as_array().unwrap().iter().find(|x| x["id"] == id).map(|x| x["state"]["state"].as_str().unwrap_or("").to_string()).unwrap_or_else(|| "gone".into())
+    list.as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == id)
+        .map(|x| x["state"]["state"].as_str().unwrap_or("").to_string())
+        .unwrap_or_else(|| "gone".into())
 }
 
 #[tokio::test]
@@ -56,7 +79,14 @@ async fn terminal_de_claude_pasa_a_chat_con_la_misma_conversacion() {
     let log = tmp.path().join("acp.log");
     // SAFETY: único test de este binario; nada más lee el entorno en paralelo.
     unsafe {
-        std::env::set_var("PATH", format!("{}:{}", bin_dir.display(), std::env::var("PATH").unwrap_or_default()));
+        std::env::set_var(
+            "PATH",
+            format!(
+                "{}:{}",
+                bin_dir.display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        );
         std::env::set_var("FAKE_ACP_LOG", &log);
     }
 
@@ -65,14 +95,28 @@ async fn terminal_de_claude_pasa_a_chat_con_la_misma_conversacion() {
     let gdir = tmp.path().join("gemini");
     std::fs::create_dir_all(&cdir).unwrap();
     std::fs::create_dir_all(&gdir).unwrap();
-    let acc = call(&mgr, "account.add", json!({"agent":"claude","name":"Trabajo","config_dir":cdir})).await;
-    let ag = call(&mgr, "account.add", json!({"agent":"agy","name":"Ag","config_dir":gdir})).await;
+    let acc = call(
+        &mgr,
+        "account.add",
+        json!({"agent":"claude","name":"Trabajo","config_dir":cdir}),
+    )
+    .await;
+    let ag = call(
+        &mgr,
+        "account.add",
+        json!({"agent":"agy","name":"Ag","config_dir":gdir}),
+    )
+    .await;
 
     // 1) Sin conversation_id: error claro y la terminal sigue.
     let t0 = call(&mgr, "session.create", json!({"command":["/bin/sh","-c","sleep 60"],"cwd":tmp.path(),"title":"Sin conversación","account_id":acc["id"]})).await;
     let r = dispatch(&mgr, req("session.to_chat", json!({"id":t0["id"]}))).await;
     let e = r.error.expect("sin conversation_id debe dar error");
-    assert!(e.message.to_lowercase().contains("conversaci"), "el error debe hablar de la conversación: {}", e.message);
+    assert!(
+        e.message.to_lowercase().contains("conversaci"),
+        "el error debe hablar de la conversación: {}",
+        e.message
+    );
     assert_eq!(state_of(&mgr, t0["id"].as_str().unwrap()).await, "running");
 
     // 2) agy: error que nombra a agy y la terminal sigue.
@@ -80,13 +124,22 @@ async fn terminal_de_claude_pasa_a_chat_con_la_misma_conversacion() {
     call(&mgr, "session.hook", json!({"id":ta["id"],"agent":"agy","event":"UserPromptSubmit","conversation_id":"conv-agy"})).await;
     let r = dispatch(&mgr, req("session.to_chat", json!({"id":ta["id"]}))).await;
     let e = r.error.expect("agy no tiene chat en pas");
-    assert!(e.message.contains("agy"), "el error debe nombrar a agy: {}", e.message);
+    assert!(
+        e.message.contains("agy"),
+        "el error debe nombrar a agy: {}",
+        e.message
+    );
     assert_eq!(state_of(&mgr, ta["id"].as_str().unwrap()).await, "running");
 
     // 3) Claude con conversación conocida: pasa a chat cargando esa conversación.
     let t = call(&mgr, "session.create", json!({"command":["/bin/sh","-c","sleep 60"],"cwd":tmp.path(),"title":"App de gastos","account_id":acc["id"]})).await;
     let tid = t["id"].as_str().unwrap().to_string();
-    call(&mgr, "session.hook", json!({"id":tid,"agent":"claude","event":"UserPromptSubmit","conversation_id":"conv-777"})).await;
+    call(
+        &mgr,
+        "session.hook",
+        json!({"id":tid,"agent":"claude","event":"UserPromptSubmit","conversation_id":"conv-777"}),
+    )
+    .await;
     let chat = call(&mgr, "session.to_chat", json!({"id":tid})).await;
     assert_eq!(chat["mode"], json!("chat"));
     assert_eq!(chat["account_id"], acc["id"]);
@@ -97,8 +150,13 @@ async fn terminal_de_claude_pasa_a_chat_con_la_misma_conversacion() {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
         let st = state_of(&mgr, &tid).await;
-        if st != "running" && st != "idle" { break; }
-        assert!(tokio::time::Instant::now() < deadline, "la terminal vieja sigue corriendo ({st})");
+        if st != "running" && st != "idle" {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "la terminal vieja sigue corriendo ({st})"
+        );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 
@@ -107,10 +165,16 @@ async fn terminal_de_claude_pasa_a_chat_con_la_misma_conversacion() {
     loop {
         let txt = std::fs::read_to_string(&log).unwrap_or_default();
         if txt.contains("session/load conv-777") {
-            assert!(!txt.contains("session/new"), "no debe abrir una conversación nueva: {txt}");
+            assert!(
+                !txt.contains("session/new"),
+                "no debe abrir una conversación nueva: {txt}"
+            );
             break;
         }
-        assert!(tokio::time::Instant::now() < deadline, "el adaptador no recibió session/load conv-777: {txt:?}");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "el adaptador no recibió session/load conv-777: {txt:?}"
+        );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 

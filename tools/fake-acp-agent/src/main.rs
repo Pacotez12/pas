@@ -420,7 +420,10 @@ fn no_modes() -> bool {
 
 fn append_log(line: &str) {
     if let Ok(path) = std::env::var("FAKE_ACP_LOG")
-        && let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path)
+        && let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
     {
         let _ = writeln!(file, "{line}");
     }
@@ -430,12 +433,10 @@ fn default_modes() -> SessionModeState {
     SessionModeState::new(
         "default",
         vec![
-            SessionMode::new("default", "Manual")
-                .description("Always ask before making changes"),
+            SessionMode::new("default", "Manual").description("Always ask before making changes"),
             SessionMode::new("acceptEdits", "Accept edits")
                 .description("Automatically accept all file edits"),
-            SessionMode::new("plan", "Plan")
-                .description("Create a plan before making changes"),
+            SessionMode::new("plan", "Plan").description("Create a plan before making changes"),
             SessionMode::new("bypassPermissions", "Bypass permissions")
                 .description("Accepts all permissions"),
         ],

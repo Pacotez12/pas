@@ -22,15 +22,17 @@ fn sum_totals(rows: &[UsageHourlyRow]) -> UsageTotals {
     totals
 }
 
-pub fn query_usage(store: &Store, params: &UsageQueryParams) -> Result<UsageQueryResult, StoreError> {
+pub fn query_usage(
+    store: &Store,
+    params: &UsageQueryParams,
+) -> Result<UsageQueryResult, StoreError> {
     let account_id = params
         .account_id
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
-    let current_rows =
-        store.usage_query_rows(params.from, params.to, account_id, params.agent)?;
+    let current_rows = store.usage_query_rows(params.from, params.to, account_id, params.agent)?;
 
     let span = (params.to - params.from).max(0);
     let prev_from = params.from.saturating_sub(span);
@@ -316,7 +318,14 @@ mod tests {
 
         seed(
             &store,
-            &[delta(hour, Some("p1"), AgentKind::Claude, Some("a1"), 4, 10)],
+            &[delta(
+                hour,
+                Some("p1"),
+                AgentKind::Claude,
+                Some("a1"),
+                4,
+                10,
+            )],
         );
         let res = query_usage(
             &store,

@@ -104,7 +104,9 @@ pub fn decide(task: &RecurringTask, due_at: i64, ctx: &DecisionContext) -> Decis
             .as_ref()
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| task.project_id.clone());
-        return Decision::Fail(format!("La carpeta {path_str} ya no existe. Editá la tarea."));
+        return Decision::Fail(format!(
+            "La carpeta {path_str} ya no existe. Editá la tarea."
+        ));
     }
 
     // Sesión fija: esperar hasta 30 min si está trabajando, o fallar si está cerrada.
@@ -117,7 +119,9 @@ pub fn decide(task: &RecurringTask, due_at: i64, ctx: &DecisionContext) -> Decis
             }
             Some(SessionStatus::Running) => {
                 if ctx.now.saturating_sub(due_at) >= FIXED_SESSION_WAIT_SECS {
-                    return Decision::Skip("El agente siguió trabajando 30 min; no lo mandé.".into());
+                    return Decision::Skip(
+                        "El agente siguió trabajando 30 min; no lo mandé.".into(),
+                    );
                 }
                 return Decision::Wait;
             }
@@ -342,10 +346,17 @@ impl RecurringRunner {
                             if task.skip_next_at == Some(due_at)
                                 || task.skip_next_at.is_some_and(|s| s <= due_at)
                             {
-                                let _ = self.deps.store.recurring_set_skip_next(&task.id, None, now);
+                                let _ =
+                                    self.deps.store.recurring_set_skip_next(&task.id, None, now);
                             }
                             (self.deps.on_changed)(&task.id);
-                            self.notify_outcome(&task, RunState::Skipped, Some(&reason), None, None);
+                            self.notify_outcome(
+                                &task,
+                                RunState::Skipped,
+                                Some(&reason),
+                                None,
+                                None,
+                            );
                         }
                     }
                 }
@@ -480,7 +491,10 @@ impl RecurringRunner {
         }
     }
 
-    pub async fn try_draft(&self, draft: &RecurringCreateParams) -> Result<LaunchOutcome, RpcError> {
+    pub async fn try_draft(
+        &self,
+        draft: &RecurringCreateParams,
+    ) -> Result<LaunchOutcome, RpcError> {
         let project = self
             .deps
             .store
@@ -506,13 +520,10 @@ impl RecurringRunner {
             .filter(|s| !s.is_empty())
             .map(ToOwned::to_owned);
         if let Some(ref aid) = account_id {
-            self.deps
-                .store
-                .get_account(aid)
-                .map_err(|_| RpcError {
-                    code: ERR_INVALID_PARAMS,
-                    message: "La cuenta de esta tarea ya no existe. Editá la tarea.".into(),
-                })?;
+            self.deps.store.get_account(aid).map_err(|_| RpcError {
+                code: ERR_INVALID_PARAMS,
+                message: "La cuenta de esta tarea ya no existe. Editá la tarea.".into(),
+            })?;
         }
         let terminal_payload = (draft.mode == Mode::Terminal)
             .then(|| format_terminal_payload(draft.agent, &draft.prompt));
@@ -676,11 +687,7 @@ impl RecurringRunner {
                     .map(|p| p.path)
             });
         let folder_exists = target_folder.as_ref().is_some_and(|p| p.is_dir());
-        let running_count = self
-            .deps
-            .store
-            .recurring_count_running_runs()
-            .unwrap_or(0);
+        let running_count = self.deps.store.recurring_count_running_runs().unwrap_or(0);
         let fixed_session_status = if !task.fresh_session {
             Some(
                 task.session_id
@@ -875,10 +882,10 @@ impl RecurringRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
-    use std::sync::atomic::AtomicI64;
     use chrono::{Local, TimeZone};
     use pas_core::protocol::Quota;
+    use std::fs;
+    use std::sync::atomic::AtomicI64;
     use tempfile::tempdir;
 
     use crate::recurring::schedule::Schedule;
@@ -908,7 +915,12 @@ mod tests {
         }
     }
     impl Notifier for FakeNotifier {
-        fn notify_waiting(&self, _notice: crate::notify::WaitingNotice, _on_open: Box<dyn FnOnce() + Send>) {}
+        fn notify_waiting(
+            &self,
+            _notice: crate::notify::WaitingNotice,
+            _on_open: Box<dyn FnOnce() + Send>,
+        ) {
+        }
         fn notify_recurring(&self, notice: RecurringNotice) {
             self.notices.lock().unwrap().push(notice);
         }
@@ -931,7 +943,10 @@ mod tests {
             self.fixed_calls.lock().unwrap().clone()
         }
         fn set_fixed_status(&self, sid: &str, status: SessionStatus) {
-            self.fixed_statuses.lock().unwrap().insert(sid.to_string(), status);
+            self.fixed_statuses
+                .lock()
+                .unwrap()
+                .insert(sid.to_string(), status);
         }
     }
     impl RunLauncher for FakeLauncher {
@@ -1124,7 +1139,13 @@ mod tests {
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].state, RunState::Skipped);
         assert_eq!(runs[0].due_at, ts(2026, 12, 7, 10, 0, 0));
-        assert!(runs[0].reason.as_deref().unwrap().contains("pas estaba cerrado"));
+        assert!(
+            runs[0]
+                .reason
+                .as_deref()
+                .unwrap()
+                .contains("pas estaba cerrado")
+        );
     }
 
     #[tokio::test]
@@ -1141,7 +1162,10 @@ mod tests {
 
         let runs = h.store.recurring_list_runs(&task.id, 10).unwrap();
         assert_eq!(runs[0].state, RunState::Skipped);
-        assert_eq!(runs[0].reason.as_deref(), Some("La corrida anterior seguía trabajando."));
+        assert_eq!(
+            runs[0].reason.as_deref(),
+            Some("La corrida anterior seguía trabajando.")
+        );
     }
 
     #[tokio::test]
@@ -1149,7 +1173,10 @@ mod tests {
         let h = Harness::new(ts(2026, 12, 7, 8, 55, 0));
         let acc_dir = h._root.path().join("acc/trabajo");
         fs::create_dir_all(&acc_dir).unwrap();
-        let acc = h.store.insert_account("a1", AgentKind::Claude, "trabajo", &acc_dir, true).unwrap();
+        let acc = h
+            .store
+            .insert_account("a1", AgentKind::Claude, "trabajo", &acc_dir, true)
+            .unwrap();
         let now = h.clock.now_unix();
         h.quotas.record(
             &acc.id,
@@ -1193,7 +1220,10 @@ mod tests {
         assert_eq!(h.launcher.fresh_calls().len(), 0);
         let runs = h.store.recurring_list_runs(&task.id, 10).unwrap();
         assert_eq!(runs[0].state, RunState::Skipped);
-        assert_eq!(runs[0].reason.as_deref(), Some("Sin cuota de Claude · trabajo."));
+        assert_eq!(
+            runs[0].reason.as_deref(),
+            Some("Sin cuota de Claude · trabajo.")
+        );
     }
 
     #[tokio::test]
@@ -1201,7 +1231,10 @@ mod tests {
         let h = Harness::new(ts(2026, 12, 7, 8, 55, 0));
         let acc_dir = h._root.path().join("acc/personal");
         fs::create_dir_all(&acc_dir).unwrap();
-        let acc = h.store.insert_account("a2", AgentKind::Claude, "personal", &acc_dir, true).unwrap();
+        let acc = h
+            .store
+            .insert_account("a2", AgentKind::Claude, "personal", &acc_dir, true)
+            .unwrap();
         let now = h.clock.now_unix();
         let _task = h
             .store
@@ -1269,7 +1302,13 @@ mod tests {
         assert_eq!(h.launcher.fresh_calls().len(), 0);
         let runs = h.store.recurring_list_runs(&task.id, 10).unwrap();
         assert_eq!(runs[0].state, RunState::Failed);
-        assert!(runs[0].reason.as_deref().unwrap().contains("ya no existe. Editá la tarea."));
+        assert!(
+            runs[0]
+                .reason
+                .as_deref()
+                .unwrap()
+                .contains("ya no existe. Editá la tarea.")
+        );
     }
 
     #[tokio::test]
@@ -1277,7 +1316,10 @@ mod tests {
         let h = Harness::new(ts(2026, 12, 7, 8, 55, 0));
         let acc_dir = h._root.path().join("acc/temp");
         fs::create_dir_all(&acc_dir).unwrap();
-        let acc = h.store.insert_account("a3", AgentKind::Claude, "temp", &acc_dir, true).unwrap();
+        let acc = h
+            .store
+            .insert_account("a3", AgentKind::Claude, "temp", &acc_dir, true)
+            .unwrap();
         let now = h.clock.now_unix();
         let task = h
             .store
@@ -1329,7 +1371,18 @@ mod tests {
         let earlier = ts(2026, 12, 7, 8, 0, 0);
         for (i, t) in [&t1, &t2, &t3].iter().enumerate() {
             h.store
-                .recurring_insert_run(&format!("run-{i}"), &t.id, earlier, RunState::Running, None, None, None, Some(earlier), None, false)
+                .recurring_insert_run(
+                    &format!("run-{i}"),
+                    &t.id,
+                    earlier,
+                    RunState::Running,
+                    None,
+                    None,
+                    None,
+                    Some(earlier),
+                    None,
+                    false,
+                )
                 .unwrap();
         }
 
@@ -1348,7 +1401,10 @@ mod tests {
         let runs4 = h.store.recurring_list_runs(&t4.id, 10).unwrap();
         assert_eq!(runs4.len(), 1);
         assert_eq!(runs4[0].state, RunState::Skipped);
-        assert_eq!(runs4[0].reason.as_deref(), Some("Había 3 tareas corriendo."));
+        assert_eq!(
+            runs4[0].reason.as_deref(),
+            Some("Había 3 tareas corriendo.")
+        );
     }
 
     #[tokio::test]
@@ -1404,7 +1460,8 @@ mod tests {
                 now,
             )
             .unwrap();
-        h.launcher.set_fixed_status("sess-dead", SessionStatus::Closed);
+        h.launcher
+            .set_fixed_status("sess-dead", SessionStatus::Closed);
 
         h.clock.set(ts(2026, 12, 7, 9, 0, 0));
         h.runner.tick().await;
@@ -1457,7 +1514,10 @@ mod tests {
         );
         let failed = &h.store.recurring_list_runs(&task.id, 10).unwrap()[0];
         assert_eq!(failed.state, RunState::Failed);
-        assert_eq!(failed.reason.as_deref(), Some("El agente salió con código 1."));
+        assert_eq!(
+            failed.reason.as_deref(),
+            Some("El agente salió con código 1.")
+        );
     }
 
     #[tokio::test]
@@ -1490,7 +1550,10 @@ mod tests {
         let runs = h.store.recurring_list_runs(&task.id, 10).unwrap();
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].state, RunState::Skipped);
-        assert_eq!(runs[0].reason.as_deref(), Some("pas estaba cerrado a las 09:00"));
+        assert_eq!(
+            runs[0].reason.as_deref(),
+            Some("pas estaba cerrado a las 09:00")
+        );
     }
 
     #[tokio::test]
@@ -1529,7 +1592,10 @@ mod tests {
         let calls = h.launcher.fresh_calls();
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].prompt, multiline);
-        let payload = calls[0].terminal_payload.as_ref().expect("bracketed paste payload");
+        let payload = calls[0]
+            .terminal_payload
+            .as_ref()
+            .expect("bracketed paste payload");
         let text = String::from_utf8_lossy(payload);
         assert!(text.starts_with("\x1b[200~"));
         assert!(text.ends_with("\x1b[201~"));
@@ -1552,7 +1618,13 @@ mod tests {
         h.clock.set(ts(2026, 12, 7, 10, 0, 0));
         h.runner.tick().await;
         let run = &h.store.recurring_list_runs(&task.id, 10).unwrap()[0];
-        h.runner.finish_run(&task.id, &run.id, RunState::Done, None, Some("3 PRs listos"));
+        h.runner.finish_run(
+            &task.id,
+            &run.id,
+            RunState::Done,
+            None,
+            Some("3 PRs listos"),
+        );
         let notices = h.notifier.notices();
         assert_eq!(notices.len(), 1);
         assert_eq!(notices[0].summary, "PRs terminó: 3 PRs listos");
@@ -1561,7 +1633,13 @@ mod tests {
         h.clock.set(ts(2026, 12, 7, 11, 0, 0));
         h.runner.tick().await;
         let run2 = &h.store.recurring_list_runs(&task.id, 10).unwrap()[0];
-        h.runner.finish_run(&task.id, &run2.id, RunState::Failed, Some("salió con código 1"), None);
+        h.runner.finish_run(
+            &task.id,
+            &run2.id,
+            RunState::Failed,
+            Some("salió con código 1"),
+            None,
+        );
         let notices = h.notifier.notices();
         assert_eq!(notices.len(), 2);
         assert_eq!(notices[1].summary, "PRs falló: salió con código 1");
@@ -1630,16 +1708,21 @@ mod tests {
                 now,
             )
             .unwrap();
-        h.launcher.set_fixed_status("sess-live", SessionStatus::Running);
+        h.launcher
+            .set_fixed_status("sess-live", SessionStatus::Running);
         h.clock.set(ts(2026, 12, 7, 9, 0, 0));
         h.runner.tick().await;
         assert!(h.launcher.fixed_calls().is_empty());
 
-        h.launcher.set_fixed_status("sess-live", SessionStatus::Idle);
+        h.launcher
+            .set_fixed_status("sess-live", SessionStatus::Idle);
         h.clock.set(ts(2026, 12, 7, 9, 5, 0));
         h.runner.tick().await;
         assert_eq!(h.launcher.fixed_calls().len(), 1);
-        assert_eq!(h.store.recurring_list_runs(&task.id, 10).unwrap()[0].state, RunState::Running);
+        assert_eq!(
+            h.store.recurring_list_runs(&task.id, 10).unwrap()[0].state,
+            RunState::Running
+        );
     }
 
     #[tokio::test]

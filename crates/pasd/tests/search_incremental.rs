@@ -72,7 +72,11 @@ fn isolated_manager(data_dir: &std::path::Path) -> Arc<Manager> {
 
 async fn wait_for_search_hits(mgr: &Manager, query: &str) -> Vec<Value> {
     for _ in 0..40 {
-        let res = dispatch(mgr, req("search.global", json!({ "q": query, "limit": 20 }))).await;
+        let res = dispatch(
+            mgr,
+            req("search.global", json!({ "q": query, "limit": 20 })),
+        )
+        .await;
         assert!(res.error.is_none(), "search.global error: {:?}", res.error);
         let hits = res.result.unwrap().as_array().cloned().unwrap_or_default();
         if !hits.is_empty() {
@@ -104,7 +108,11 @@ async fn spawn_chat_and_send_prompt(
         ),
     )
     .await;
-    assert!(created_res.error.is_none(), "session.create: {:?}", created_res.error);
+    assert!(
+        created_res.error.is_none(),
+        "session.create: {:?}",
+        created_res.error
+    );
     let created: CreateResult = serde_json::from_value(created_res.result.unwrap()).unwrap();
 
     dispatch(
@@ -119,10 +127,17 @@ async fn spawn_chat_and_send_prompt(
     let mut events_rx = mgr.subscribe_events();
     let prompt_res = dispatch(
         mgr,
-        req("chat.prompt", json!({ "id": created.id, "text": prompt_text })),
+        req(
+            "chat.prompt",
+            json!({ "id": created.id, "text": prompt_text }),
+        ),
     )
     .await;
-    assert!(prompt_res.error.is_none(), "chat.prompt: {:?}", prompt_res.error);
+    assert!(
+        prompt_res.error.is_none(),
+        "chat.prompt: {:?}",
+        prompt_res.error
+    );
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     while tokio::time::Instant::now() < deadline {
@@ -164,7 +179,10 @@ async fn global_search_does_not_rebuild_each_query() {
 
     let second = dispatch(
         &mgr,
-        req("search.global", json!({ "q": "token_huerfano_sin_rebuild", "limit": 20 })),
+        req(
+            "search.global",
+            json!({ "q": "token_huerfano_sin_rebuild", "limit": 20 }),
+        ),
     )
     .await;
     assert!(second.error.is_none());
@@ -182,10 +200,18 @@ async fn removed_session_disappears_from_search() {
         spawn_chat_and_send_prompt(&mgr, dir.path(), "chat-privado", "secreto_borrado_123").await;
 
     let hits = wait_for_search_hits(&mgr, "secreto_borrado_123").await;
-    assert_eq!(hits.len(), 1, "el evento debería estar indexado antes de borrar");
+    assert_eq!(
+        hits.len(),
+        1,
+        "el evento debería estar indexado antes de borrar"
+    );
 
     let kill_res = dispatch(&mgr, req(METHOD_SESSION_KILL, json!({ "id": session_id }))).await;
-    assert!(kill_res.error.is_none(), "session.kill: {:?}", kill_res.error);
+    assert!(
+        kill_res.error.is_none(),
+        "session.kill: {:?}",
+        kill_res.error
+    );
     let _ = dispatch(
         &mgr,
         req(
@@ -204,12 +230,23 @@ async fn removed_session_disappears_from_search() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 
-    let remove_res = dispatch(&mgr, req(METHOD_SESSION_REMOVE, json!({ "id": session_id }))).await;
-    assert!(remove_res.error.is_none(), "session.remove: {:?}", remove_res.error);
+    let remove_res = dispatch(
+        &mgr,
+        req(METHOD_SESSION_REMOVE, json!({ "id": session_id })),
+    )
+    .await;
+    assert!(
+        remove_res.error.is_none(),
+        "session.remove: {:?}",
+        remove_res.error
+    );
 
     let after = dispatch(
         &mgr,
-        req("search.global", json!({ "q": "secreto_borrado_123", "limit": 20 })),
+        req(
+            "search.global",
+            json!({ "q": "secreto_borrado_123", "limit": 20 }),
+        ),
     )
     .await;
     assert!(after.error.is_none());
@@ -247,7 +284,10 @@ async fn index_rebuilds_when_version_changes() {
     // La primera consulta responde con lo que haya mientras reconstruye en segundo plano.
     let first = dispatch(
         &mgr,
-        req("search.global", json!({ "q": "token_existente_previo", "limit": 20 })),
+        req(
+            "search.global",
+            json!({ "q": "token_existente_previo", "limit": 20 }),
+        ),
     )
     .await;
     assert!(first.error.is_none());
@@ -258,8 +298,13 @@ async fn index_rebuilds_when_version_changes() {
     assert_eq!(rebuilt_hits.len(), 1);
 
     let conn = Connection::open(&db_path).unwrap();
-    let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-    assert_ne!(version, 99, "PRAGMA user_version debe actualizarse al reconstruir");
+    let version: i32 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_ne!(
+        version, 99,
+        "PRAGMA user_version debe actualizarse al reconstruir"
+    );
     assert!(version >= 1);
 }
 
@@ -271,7 +316,11 @@ async fn new_chat_event_searchable_without_rebuild() {
 
     let mgr = isolated_manager(dir.path());
     // Inicializar el índice vacío y colocar un archivo señuelo en disco que no debería indexarse sin rebuild.
-    let init = dispatch(&mgr, req("search.global", json!({ "q": "nada", "limit": 10 }))).await;
+    let init = dispatch(
+        &mgr,
+        req("search.global", json!({ "q": "nada", "limit": 10 })),
+    )
+    .await;
     assert!(init.error.is_none());
     std::fs::write(
         chats.join("decoy.jsonl"),
@@ -284,7 +333,10 @@ async fn new_chat_event_searchable_without_rebuild() {
 
     let live_res = dispatch(
         &mgr,
-        req("search.global", json!({ "q": "evento_vivo_sin_rebuild", "limit": 20 })),
+        req(
+            "search.global",
+            json!({ "q": "evento_vivo_sin_rebuild", "limit": 20 }),
+        ),
     )
     .await;
     assert!(live_res.error.is_none());
@@ -296,7 +348,10 @@ async fn new_chat_event_searchable_without_rebuild() {
 
     let decoy_res = dispatch(
         &mgr,
-        req("search.global", json!({ "q": "decoy_sin_rebuild", "limit": 20 })),
+        req(
+            "search.global",
+            json!({ "q": "decoy_sin_rebuild", "limit": 20 }),
+        ),
     )
     .await;
     assert!(decoy_res.error.is_none());

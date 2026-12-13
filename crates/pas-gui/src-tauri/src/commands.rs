@@ -1143,12 +1143,8 @@ pub async fn app_icon_set(
     let custom_dest = crate::app_icon::custom_icon_path(&data_dir);
     let custom_ref = custom_path.as_deref().map(Path::new);
 
-    let icon = crate::app_icon::prepare_and_apply_icon(
-        &variant,
-        custom_ref,
-        &icons_root,
-        &custom_dest,
-    )?;
+    let icon =
+        crate::app_icon::prepare_and_apply_icon(&variant, custom_ref, &icons_root, &custom_dest)?;
 
     let current = bridge
         .call_json("config.appearance_get", serde_json::json!({}))

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::fmt;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
@@ -8,28 +8,28 @@ use std::time::{Duration, Instant, SystemTime};
 
 use pas_core::protocol::{
     AccountQuota, AcpAdapterStatus, AgentKind, AgentsUpdateOutputEvent, ChatEvent,
-    CheckpointChangeEffect,
-    CheckpointChangedEvent, CheckpointFileChange, CheckpointInfo, CheckpointNoteResult,
-    CheckpointRestorePlan, CheckpointRestoreResult, CheckpointStateDto, CreateParams, DiffNoteDto,
-    DiffResult, DiffScope, ERR_ADAPTER_INSTALL_FAILED, ERR_ADAPTER_NOT_FOUND, ERR_CHAT_BUSY,
-    ERR_DEPTH_LIMIT, ERR_INVALID_PARAMS, ERR_NO_CHECKPOINTS, ERR_NOT_A_GIT_REPO,
-    ERR_PERMISSION_NOT_FOUND, ERR_SESSION_ACCOUNT_MISSING, ERR_SESSION_EXITED, ERR_SESSION_NOT_FOUND, ERR_SESSION_RUNNING,
-    ERR_SPAWN_FAILED, ERR_WAIT_TIMEOUT, ERR_WRONG_SESSION_MODE, EVENT_AGENTS_UPDATE_OUTPUT,
-    EVENT_CHECKPOINT_CHANGED, EVENT_NOTES_CHANGED, EVENT_QUOTA_CHANGED, EVENT_QUOTA_WARNING,
-    EVENT_SESSION_CREATED, EVENT_SESSION_FOCUS_REQUEST, EVENT_SESSION_REMOVED, EVENT_SESSION_STATE,
-    GuiFocusParams, KeybindingsReadResult, Mode, NotesChangedEvent, NotesCreateParams,
-    NotesUpdateParams, Notification, NotifyStatusResult, PlaceRef, QuickInfo, QuickOpenResult,
-    QuotaAccountError, QuotaRefreshNowResult, QuotaReportParams, RpcError, SessionCreatedEvent,
-    SessionFocusRequestEvent, SessionInfo,
-    SessionKind, SessionRemovedEvent, SessionState, SessionStateEvent, SetupConfig, SetupGetParams,
-    SetupGetResult, SetupRetryParams, SetupSaveParams, SetupSessionParams, SetupSource, SetupState,
-    SetupTrustParams, SetupTrustRequired, WorktreeCreateParams, WorktreeState,
+    CheckpointChangeEffect, CheckpointChangedEvent, CheckpointFileChange, CheckpointInfo,
+    CheckpointNoteResult, CheckpointRestorePlan, CheckpointRestoreResult, CheckpointStateDto,
+    CreateParams, DiffNoteDto, DiffResult, DiffScope, ERR_ADAPTER_INSTALL_FAILED,
+    ERR_ADAPTER_NOT_FOUND, ERR_CHAT_BUSY, ERR_DEPTH_LIMIT, ERR_INVALID_PARAMS, ERR_NO_CHECKPOINTS,
+    ERR_NOT_A_GIT_REPO, ERR_PERMISSION_NOT_FOUND, ERR_SESSION_ACCOUNT_MISSING, ERR_SESSION_EXITED,
+    ERR_SESSION_NOT_FOUND, ERR_SESSION_RUNNING, ERR_SPAWN_FAILED, ERR_WAIT_TIMEOUT,
+    ERR_WRONG_SESSION_MODE, EVENT_AGENTS_UPDATE_OUTPUT, EVENT_CHECKPOINT_CHANGED,
+    EVENT_NOTES_CHANGED, EVENT_QUOTA_CHANGED, EVENT_QUOTA_WARNING, EVENT_SESSION_CREATED,
+    EVENT_SESSION_FOCUS_REQUEST, EVENT_SESSION_REMOVED, EVENT_SESSION_STATE, GuiFocusParams,
+    KeybindingsReadResult, Mode, NotesChangedEvent, NotesCreateParams, NotesUpdateParams,
+    Notification, NotifyStatusResult, PlaceRef, QuickInfo, QuickOpenResult, QuotaAccountError,
+    QuotaRefreshNowResult, QuotaReportParams, RpcError, SessionCreatedEvent,
+    SessionFocusRequestEvent, SessionInfo, SessionKind, SessionRemovedEvent, SessionState,
+    SessionStateEvent, SetupConfig, SetupGetParams, SetupGetResult, SetupRetryParams,
+    SetupSaveParams, SetupSessionParams, SetupSource, SetupState, SetupTrustParams,
+    SetupTrustRequired, WorktreeCreateParams, WorktreeState,
 };
 use pas_core::socket::socket_path as default_socket_path;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
-use serde::{Deserialize, Serialize};
 
 use crate::accounts;
 use crate::acp::{self, AcpEnv, AcpError};
@@ -378,7 +378,11 @@ impl Manager {
         ssh.set_pas_socket_path(socket_path.clone());
         let quotas = Arc::new(QuotaTracker::default());
         quotas.set_warn_percent(config.quota_warn_percent);
-        if let Some(path) = accounts_dir.as_deref().and_then(Path::parent).map(|p| p.join("quota.json")) {
+        if let Some(path) = accounts_dir
+            .as_deref()
+            .and_then(Path::parent)
+            .map(|p| p.join("quota.json"))
+        {
             quotas.load_file(&path);
         }
         let notify_gate = Arc::new(Mutex::new(NotifyGate::default()));
@@ -549,14 +553,22 @@ impl Manager {
     }
 
     fn restore_sessions(&self) {
-        let Some(root) = self.sessions_dir() else { return };
-        let Ok(entries) = fs::read_dir(&root) else { return };
+        let Some(root) = self.sessions_dir() else {
+            return;
+        };
+        let Ok(entries) = fs::read_dir(&root) else {
+            return;
+        };
         let chats_dir = self.chats_dir();
         let now = crate::quota::now_unix_secs() as u64;
         for entry in entries.flatten() {
             let dir = entry.path();
-            let Ok(meta_text) = fs::read_to_string(dir.join("meta.json")) else { continue };
-            let Ok(meta) = serde_json::from_str::<SessionMeta>(&meta_text) else { continue };
+            let Ok(meta_text) = fs::read_to_string(dir.join("meta.json")) else {
+                continue;
+            };
+            let Ok(meta) = serde_json::from_str::<SessionMeta>(&meta_text) else {
+                continue;
+            };
             if let Some(ended_at) = meta.ended_at
                 && now.saturating_sub(ended_at) > 7 * 24 * 60 * 60
             {
@@ -593,12 +605,27 @@ impl Manager {
                 }
             };
             let session = Session::restore(
-                meta.id.clone(), meta.title, meta.cwd, meta.command, meta.created_at,
-                meta.ended_at.map(|_| SessionState::Exited { code: meta.exit_code }).unwrap_or(SessionState::Interrupted),
-                meta.project_id, meta.account_id, meta.mode, meta.conversation_id,
-                history, history_truncated, chat_history,
+                meta.id.clone(),
+                meta.title,
+                meta.cwd,
+                meta.command,
+                meta.created_at,
+                meta.ended_at
+                    .map(|_| SessionState::Exited {
+                        code: meta.exit_code,
+                    })
+                    .unwrap_or(SessionState::Interrupted),
+                meta.project_id,
+                meta.account_id,
+                meta.mode,
+                meta.conversation_id,
+                history,
+                history_truncated,
+                chat_history,
             );
-            if let Some(agent) = meta.agent { session.set_agent(agent); }
+            if let Some(agent) = meta.agent {
+                session.set_agent(agent);
+            }
             if let Ok(mut sessions) = self.sessions.write() {
                 sessions.insert(meta.id, session);
             }
@@ -606,19 +633,32 @@ impl Manager {
     }
 
     fn persist_session(&self, session: &Session) {
-        let Some(root) = self.sessions_dir() else { return };
+        let Some(root) = self.sessions_dir() else {
+            return;
+        };
         let dir = root.join(&session.info().id);
-        if fs::create_dir_all(&dir).is_err() { return; }
+        if fs::create_dir_all(&dir).is_err() {
+            return;
+        }
         let info = session.info();
         let (ended_at, exit_code) = match info.state {
             SessionState::Exited { code } => (Some(crate::quota::now_unix_secs() as u64), code),
             _ => (None, None),
         };
         let meta = SessionMeta {
-            id: info.id.clone(), title: info.title, command: info.command, cwd: info.cwd,
-            mode: info.mode, project_id: info.project_id, account_id: info.account_id,
-            conversation_id: info.conversation_id, agent: session.agent(), created_at: info.created_at,
-            ended_at, exit_code, history_truncated: info.history_truncated,
+            id: info.id.clone(),
+            title: info.title,
+            command: info.command,
+            cwd: info.cwd,
+            mode: info.mode,
+            project_id: info.project_id,
+            account_id: info.account_id,
+            conversation_id: info.conversation_id,
+            agent: session.agent(),
+            created_at: info.created_at,
+            ended_at,
+            exit_code,
+            history_truncated: info.history_truncated,
         };
         if let Some(opts) = session.chat_options() {
             if let Some(ref modes) = opts.modes {
@@ -636,9 +676,15 @@ impl Manager {
         let history = session.history_for_persistence();
         let (history, truncated) = if history.len() > SESSION_HISTORY_LIMIT {
             let start = history.len() - SESSION_HISTORY_LIMIT;
-            let start = history[start..].iter().position(|b| *b == b'\n').map(|p| start + p + 1).unwrap_or(start);
+            let start = history[start..]
+                .iter()
+                .position(|b| *b == b'\n')
+                .map(|p| start + p + 1)
+                .unwrap_or(start);
             (history[start..].to_vec(), true)
-        } else { (history, session.scrollback_full()) };
+        } else {
+            (history, session.scrollback_full())
+        };
         if truncated {
             if let Ok(bytes) = fs::read(dir.join("meta.json"))
                 && let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&bytes)
@@ -660,10 +706,16 @@ impl Manager {
             loop {
                 tick.tick().await;
                 let Some(session) = weak.upgrade() else { break };
-                let Some(manager) = manager.upgrade() else { break };
-                if !session.persistence_enabled() { break; }
+                let Some(manager) = manager.upgrade() else {
+                    break;
+                };
+                if !session.persistence_enabled() {
+                    break;
+                }
                 manager.persist_session(&session);
-                if matches!(session.state(), SessionState::Exited { .. }) { break; }
+                if matches!(session.state(), SessionState::Exited { .. }) {
+                    break;
+                }
             }
         });
     }
@@ -706,10 +758,16 @@ impl Manager {
             let quota_account = serde_json::from_str::<serde_json::Value>(&row.trigger_json)
                 .ok()
                 .and_then(|trigger| trigger.get("quota_reset").cloned())
-                .and_then(|reset| reset.get("account_id").and_then(serde_json::Value::as_str).map(str::to_owned))
+                .and_then(|reset| {
+                    reset
+                        .get("account_id")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                })
                 .or_else(|| session.info().account_id.clone());
             let quota = quota_account.as_deref().and_then(|id| self.quotas.get(id));
-            if crate::scheduled::quota_reset_still_exhausted(&row.trigger_json, quota.as_ref(), now) {
+            if crate::scheduled::quota_reset_still_exhausted(&row.trigger_json, quota.as_ref(), now)
+            {
                 let _ = self.store.scheduled_mark_missed(
                     &row.id,
                     "La cuota sigue agotada. Revisá el agente y reprogramá el mensaje.",
@@ -722,7 +780,9 @@ impl Manager {
                 SessionState::Starting | SessionState::Running | SessionState::Waiting => {
                     crate::scheduled::SessionStatus::Running
                 }
-                SessionState::Exited { .. } | SessionState::Interrupted => crate::scheduled::SessionStatus::Closed,
+                SessionState::Exited { .. } | SessionState::Interrupted => {
+                    crate::scheduled::SessionStatus::Closed
+                }
             };
             match crate::scheduled::decide(row.due_at, now, false, status) {
                 crate::scheduled::Decision::Send => {
@@ -1243,7 +1303,9 @@ impl Manager {
     pub fn allowed_open_roots(&self) -> Vec<PathBuf> {
         let mut roots = Vec::new();
         if let Some(path) = Config::default_path() {
-            if let Some(parent) = path.parent() { roots.push(parent.to_path_buf()); }
+            if let Some(parent) = path.parent() {
+                roots.push(parent.to_path_buf());
+            }
         }
         if let Ok(projects) = self.store.list_projects() {
             for p in projects {
@@ -1299,7 +1361,12 @@ impl Manager {
         if let Some(session_id) = params.session_id.as_deref()
             && let Ok(session) = self.get(session_id)
         {
-            let model = params.payload.get("model").and_then(|m| m.get("display_name")).and_then(|v| v.as_str()).map(str::to_owned);
+            let model = params
+                .payload
+                .get("model")
+                .and_then(|m| m.get("display_name"))
+                .and_then(|v| v.as_str())
+                .map(str::to_owned);
             session.set_model(model);
         }
         let Some(account_id) = self.resolve_quota_account(&params) else {
@@ -1324,7 +1391,10 @@ impl Manager {
             if acc.agent != AgentKind::Codex {
                 continue;
             }
-            if !self.quota_service.refresh_account_allowed(&acc.id, refresh_now.into()) {
+            if !self
+                .quota_service
+                .refresh_account_allowed(&acc.id, refresh_now.into())
+            {
                 continue;
             }
             let update = self
@@ -1359,30 +1429,62 @@ impl Manager {
     }
 
     async fn poll_claude_quotas_at(&self, now: Instant) {
-        let Ok(accounts) = self.store.list_accounts() else { return };
-        let url = self.claude_usage_url.read().map(|value| value.clone()).unwrap_or_else(|_| CLAUDE_USAGE_URL.to_string());
-        let client = match reqwest::Client::builder().timeout(Duration::from_secs(10)).build() {
+        let Ok(accounts) = self.store.list_accounts() else {
+            return;
+        };
+        let url = self
+            .claude_usage_url
+            .read()
+            .map(|value| value.clone())
+            .unwrap_or_else(|_| CLAUDE_USAGE_URL.to_string());
+        let client = match reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .build()
+        {
             Ok(client) => client,
             Err(_) => return,
         };
-        for account in accounts.into_iter().filter(|account| account.agent == AgentKind::Claude) {
-            if !self.quota_service.refresh_account_allowed(&account.id, now.into()) {
+        for account in accounts
+            .into_iter()
+            .filter(|account| account.agent == AgentKind::Claude)
+        {
+            if !self
+                .quota_service
+                .refresh_account_allowed(&account.id, now.into())
+            {
                 continue;
             }
             let credentials = account.config_dir.join(".credentials.json");
-            let mtime = fs::metadata(&credentials).and_then(|metadata| metadata.modified()).ok();
-            let blocked = self.claude_usage_backoff.lock().ok().and_then(|backoffs| {
-                backoffs.get(&account.id).and_then(|backoff| {
-                    backoff.retry_at.filter(|retry_at| *retry_at > now).map(|_| ())
-                        .or_else(|| backoff.credentials_mtime.and_then(|old| (mtime == Some(old)).then_some(())))
+            let mtime = fs::metadata(&credentials)
+                .and_then(|metadata| metadata.modified())
+                .ok();
+            let blocked = self
+                .claude_usage_backoff
+                .lock()
+                .ok()
+                .and_then(|backoffs| {
+                    backoffs.get(&account.id).and_then(|backoff| {
+                        backoff
+                            .retry_at
+                            .filter(|retry_at| *retry_at > now)
+                            .map(|_| ())
+                            .or_else(|| {
+                                backoff
+                                    .credentials_mtime
+                                    .and_then(|old| (mtime == Some(old)).then_some(()))
+                            })
+                    })
                 })
-            }).is_some();
+                .is_some();
             if blocked {
                 tracing::info!(account = %account.id, "uso de Claude en espera (backoff, Retry-After o token rechazado)");
                 continue;
             }
-            let Some(token) = quota::read_claude_oauth_token(&account.config_dir) else { continue; };
-            let response = client.get(&url)
+            let Some(token) = quota::read_claude_oauth_token(&account.config_dir) else {
+                continue;
+            };
+            let response = client
+                .get(&url)
                 .bearer_auth(&token)
                 .header("anthropic-beta", "oauth-2025-04-20")
                 .header(reqwest::header::USER_AGENT, "claude-code/2.1.0")
@@ -1390,13 +1492,22 @@ impl Manager {
                 .await;
             // Solo cuenta y código HTTP: el token nunca va al log.
             match &response {
-                Ok(r) => tracing::info!(account = %account.id, status = r.status().as_u16(), "uso de Claude consultado"),
-                Err(err) => tracing::warn!(account = %account.id, timeout = err.is_timeout(), connect = err.is_connect(), "uso de Claude sin respuesta"),
+                Ok(r) => {
+                    tracing::info!(account = %account.id, status = r.status().as_u16(), "uso de Claude consultado")
+                }
+                Err(err) => {
+                    tracing::warn!(account = %account.id, timeout = err.is_timeout(), connect = err.is_connect(), "uso de Claude sin respuesta")
+                }
             }
             match response {
                 Ok(response) if response.status().is_success() => {
-                    let parsed = response.json::<serde_json::Value>().await.ok()
-                        .and_then(|body| quota::parse_claude_oauth_usage(&body, self.clock.now_unix()));
+                    let parsed = response
+                        .json::<serde_json::Value>()
+                        .await
+                        .ok()
+                        .and_then(|body| {
+                            quota::parse_claude_oauth_usage(&body, self.clock.now_unix())
+                        });
                     if let Some(parsed) = parsed {
                         let update = self.quotas.record(&account.id, parsed);
                         self.persist_quotas();
@@ -1410,16 +1521,30 @@ impl Manager {
                     }
                 }
                 Ok(response) if response.status().as_u16() == 429 => {
-                    let header = response.headers().get("retry-after").and_then(|value| value.to_str().ok());
-                    let delay = parse_retry_after(header, self.clock.now_unix()).unwrap_or(CLAUDE_DEFAULT_RETRY_AFTER);
-                    self.quota_service.record_retry_after(&account.id, now.into(), delay, "retry-after");
-                    let retry_at = now.checked_add(delay).or_else(|| now.checked_add(CLAUDE_DEFAULT_RETRY_AFTER));
+                    let header = response
+                        .headers()
+                        .get("retry-after")
+                        .and_then(|value| value.to_str().ok());
+                    let delay = parse_retry_after(header, self.clock.now_unix())
+                        .unwrap_or(CLAUDE_DEFAULT_RETRY_AFTER);
+                    self.quota_service.record_retry_after(
+                        &account.id,
+                        now.into(),
+                        delay,
+                        "retry-after",
+                    );
+                    let retry_at = now
+                        .checked_add(delay)
+                        .or_else(|| now.checked_add(CLAUDE_DEFAULT_RETRY_AFTER));
                     if let Ok(mut backoffs) = self.claude_usage_backoff.lock() {
-                        backoffs.insert(account.id.clone(), ClaudeUsageBackoff {
-                            retry_at,
-                            credentials_mtime: None,
-                            consecutive_failures: 0,
-                        });
+                        backoffs.insert(
+                            account.id.clone(),
+                            ClaudeUsageBackoff {
+                                retry_at,
+                                credentials_mtime: None,
+                                consecutive_failures: 0,
+                            },
+                        );
                     }
                 }
                 Ok(response) if matches!(response.status().as_u16(), 401 | 403) => {
@@ -1427,11 +1552,14 @@ impl Manager {
                     let body = response.text().await.unwrap_or_default();
                     tracing::warn!(account = %account.id, status, motivo = %body.chars().take(300).collect::<String>(), "Anthropic rechazó la consulta de uso");
                     if let Ok(mut backoffs) = self.claude_usage_backoff.lock() {
-                        backoffs.insert(account.id.clone(), ClaudeUsageBackoff {
-                            retry_at: None,
-                            credentials_mtime: mtime,
-                            consecutive_failures: 0,
-                        });
+                        backoffs.insert(
+                            account.id.clone(),
+                            ClaudeUsageBackoff {
+                                retry_at: None,
+                                credentials_mtime: mtime,
+                                consecutive_failures: 0,
+                            },
+                        );
                     }
                 }
                 _ => {
@@ -1452,7 +1580,12 @@ impl Manager {
     }
 
     fn persist_quotas(&self) {
-        if let Some(path) = self.accounts_dir.as_deref().and_then(Path::parent).map(|p| p.join("quota.json")) {
+        if let Some(path) = self
+            .accounts_dir
+            .as_deref()
+            .and_then(Path::parent)
+            .map(|p| p.join("quota.json"))
+        {
             self.quotas.save_file(&path);
         }
     }
@@ -1464,9 +1597,21 @@ impl Manager {
             let mut last_claude = Instant::now();
             loop {
                 let now = Instant::now();
-                let codex_due = mgr.current_quota_poll_interval(now).saturating_sub(now.saturating_duration_since(last_codex));
-                let claude_interval = if mgr.focus.lock().map(|focus| focus.is_active(now)).unwrap_or(false) { CLAUDE_POLL_INTERVAL } else { CLAUDE_IDLE_POLL_INTERVAL };
-                let claude_due = claude_interval.saturating_sub(now.saturating_duration_since(last_claude));
+                let codex_due = mgr
+                    .current_quota_poll_interval(now)
+                    .saturating_sub(now.saturating_duration_since(last_codex));
+                let claude_interval = if mgr
+                    .focus
+                    .lock()
+                    .map(|focus| focus.is_active(now))
+                    .unwrap_or(false)
+                {
+                    CLAUDE_POLL_INTERVAL
+                } else {
+                    CLAUDE_IDLE_POLL_INTERVAL
+                };
+                let claude_due =
+                    claude_interval.saturating_sub(now.saturating_duration_since(last_claude));
                 tokio::select! {
                     _ = tokio::time::sleep(codex_due.min(claude_due)) => {
                         let now = Instant::now();
@@ -1585,7 +1730,8 @@ impl Manager {
             let bin = bin.clone();
             let now_unix = self.clock.now_unix();
             set.spawn(async move {
-                let res = quota::fetch_agy_usage(&bin, &account.config_dir, now_unix, timeout).await;
+                let res =
+                    quota::fetch_agy_usage(&bin, &account.config_dir, now_unix, timeout).await;
                 (account, res)
             });
         }
@@ -1654,7 +1800,9 @@ impl Manager {
         if let Some(config_dir) = params.config_dir.as_ref() {
             let wanted = fs::canonicalize(config_dir).unwrap_or_else(|_| config_dir.clone());
             let account = self.store.list_accounts().ok()?.into_iter().find(|a| {
-                a.agent == params.agent && fs::canonicalize(&a.config_dir).unwrap_or_else(|_| a.config_dir.clone()) == wanted
+                a.agent == params.agent
+                    && fs::canonicalize(&a.config_dir).unwrap_or_else(|_| a.config_dir.clone())
+                        == wanted
             });
             return account.map(|a| a.id);
         }
@@ -1965,10 +2113,7 @@ impl Manager {
         let name = params.name.as_deref().unwrap_or(&existing.name);
         let prompt = params.prompt.as_deref().unwrap_or(&existing.prompt);
         let schedule = params.schedule.as_ref().unwrap_or(&existing.schedule);
-        let project_id = params
-            .project_id
-            .as_deref()
-            .unwrap_or(&existing.project_id);
+        let project_id = params.project_id.as_deref().unwrap_or(&existing.project_id);
         let fresh_session = params.fresh_session.unwrap_or(existing.fresh_session);
         let session_id = match &params.session_id {
             Some(v) => v.as_deref(),
@@ -1997,7 +2142,9 @@ impl Manager {
     }
 
     pub fn recurring_delete(&self, id: &str) -> Result<(), RpcError> {
-        self.store.recurring_delete(id).map_err(store_error_to_rpc)?;
+        self.store
+            .recurring_delete(id)
+            .map_err(store_error_to_rpc)?;
         self.recurring_changed(id);
         Ok(())
     }
@@ -2017,10 +2164,7 @@ impl Manager {
     }
 
     pub fn recurring_skip_next(&self, id: &str) -> Result<RecurringTaskView, RpcError> {
-        let existing = self
-            .store
-            .recurring_get(id)
-            .map_err(store_error_to_rpc)?;
+        let existing = self.store.recurring_get(id).map_err(store_error_to_rpc)?;
         let now = self.clock.now_unix();
         let next_at = existing.schedule.next_after(local_at(now)).timestamp();
         let task = self
@@ -2058,7 +2202,10 @@ impl Manager {
         self.recurring_task_view(task)
     }
 
-    pub async fn recurring_try(&self, params: RecurringTryParams) -> Result<serde_json::Value, RpcError> {
+    pub async fn recurring_try(
+        &self,
+        params: RecurringTryParams,
+    ) -> Result<serde_json::Value, RpcError> {
         let draft = params.into_draft();
         self.validate_recurring_fields(
             &draft.name,
@@ -2588,7 +2735,8 @@ impl Manager {
                                 mgr.mark_checkpoints_closed(&id);
                             }
                         }
-                        SessionState::Starting | SessionState::Idle | SessionState::Interrupted => {}
+                        SessionState::Starting | SessionState::Idle | SessionState::Interrupted => {
+                        }
                     }
                     if session_mode == Mode::Chat && !matches!(state, SessionState::Exited { .. }) {
                         if let Some(mgr) = mgr_weak.upgrade() {
@@ -2687,7 +2835,6 @@ impl Manager {
         Ok(session)
     }
 
-
     pub fn keep_session(&self, id_or_title: &str) -> Result<(), RpcError> {
         let session = self.get(id_or_title)?;
         let auto_close = session.keep();
@@ -2746,8 +2893,10 @@ impl Manager {
         };
 
         let session = Arc::clone(sessions.get(&id).expect("sesión recién localizada"));
-        if !matches!(session.state(), SessionState::Exited { .. } | SessionState::Interrupted)
-            && !session.kill_requested()
+        if !matches!(
+            session.state(),
+            SessionState::Exited { .. } | SessionState::Interrupted
+        ) && !session.kill_requested()
         {
             return Err(RpcError {
                 code: ERR_SESSION_RUNNING,
@@ -2787,12 +2936,25 @@ impl Manager {
             code: ERR_INVALID_PARAMS,
             message: "Todavía no sé qué conversación tiene esta terminal; mandale un mensaje al agente y probá de nuevo.".into(),
         })?;
-        let agent = terminal.agent().or_else(|| info.command.first().and_then(|c| Path::new(c).file_name()).and_then(|n| n.to_str()).and_then(AgentKind::parse));
+        let agent = terminal.agent().or_else(|| {
+            info.command
+                .first()
+                .and_then(|c| Path::new(c).file_name())
+                .and_then(|n| n.to_str())
+                .and_then(AgentKind::parse)
+        });
         if agent == Some(AgentKind::Agy) {
-            return Err(RpcError { code: ERR_INVALID_PARAMS, message: "agy no tiene modo chat en pas; seguí en la terminal.".into() });
+            return Err(RpcError {
+                code: ERR_INVALID_PARAMS,
+                message: "agy no tiene modo chat en pas; seguí en la terminal.".into(),
+            });
         }
         let Some(agent) = agent else {
-            return Err(RpcError { code: ERR_INVALID_PARAMS, message: "No pude identificar el agente de esta terminal; seguí en la terminal.".into() });
+            return Err(RpcError {
+                code: ERR_INVALID_PARAMS,
+                message: "No pude identificar el agente de esta terminal; seguí en la terminal."
+                    .into(),
+            });
         };
         let key = pas_core::protocol::ConversationKey {
             agent,
@@ -2812,9 +2974,18 @@ impl Manager {
         let mut env = std::collections::BTreeMap::new();
         env.insert("PAS_LOAD_CONVERSATION_ID".into(), conversation_id.clone());
         let chat = self.create(CreateParams {
-            command: vec![agent.as_str().into()], cwd: info.cwd.clone(), title: Some(info.title.clone()),
-            env, cols: 120, rows: 40, project_id: info.project_id.clone(), account_id: info.account_id.clone(),
-            mode: Mode::Chat, worktree: None, parent_id: None, auto_close: false,
+            command: vec![agent.as_str().into()],
+            cwd: info.cwd.clone(),
+            title: Some(info.title.clone()),
+            env,
+            cols: 120,
+            rows: 40,
+            project_id: info.project_id.clone(),
+            account_id: info.account_id.clone(),
+            mode: Mode::Chat,
+            worktree: None,
+            parent_id: None,
+            auto_close: false,
         })?;
         chat.rename_by_user(info.title.clone());
         chat.set_agent(agent);
@@ -2824,21 +2995,48 @@ impl Manager {
         Ok(chat)
     }
 
-    pub fn resume_session(&self, id: &str, requested_account_id: Option<&str>) -> Result<Arc<Session>, RpcError> {
+    pub fn resume_session(
+        &self,
+        id: &str,
+        requested_account_id: Option<&str>,
+    ) -> Result<Arc<Session>, RpcError> {
         let old = self.get(id)?;
         let info = old.info();
         if !info.restored {
-            return Err(RpcError { code: ERR_INVALID_PARAMS, message: "Solo podés reanudar una sesión restaurada después de un reinicio.".into() });
+            return Err(RpcError {
+                code: ERR_INVALID_PARAMS,
+                message: "Solo podés reanudar una sesión restaurada después de un reinicio.".into(),
+            });
         }
         if !info.cwd.is_dir() {
-            return Err(RpcError { code: ERR_INVALID_PARAMS, message: format!("La carpeta {} ya no existe. Movela de vuelta o cerrá esta sesión.", info.cwd.display()) });
+            return Err(RpcError {
+                code: ERR_INVALID_PARAMS,
+                message: format!(
+                    "La carpeta {} ya no existe. Movela de vuelta o cerrá esta sesión.",
+                    info.cwd.display()
+                ),
+            });
         }
-        let old_agent = old.agent().or_else(|| info.command.first().and_then(|c| Path::new(c).file_name()).and_then(|n| n.to_str()).and_then(AgentKind::parse));
+        let old_agent = old.agent().or_else(|| {
+            info.command
+                .first()
+                .and_then(|c| Path::new(c).file_name())
+                .and_then(|n| n.to_str())
+                .and_then(AgentKind::parse)
+        });
         let account_id = match requested_account_id {
             Some(account_id) => {
-                let account = self.store.get_account(account_id).map_err(store_error_to_rpc)?;
+                let account = self
+                    .store
+                    .get_account(account_id)
+                    .map_err(store_error_to_rpc)?;
                 if Some(account.agent) != old_agent {
-                    return Err(RpcError { code: ERR_INVALID_PARAMS, message: "La cuenta elegida es de otro agente y no puede reanudar esta sesión.".into() });
+                    return Err(RpcError {
+                        code: ERR_INVALID_PARAMS,
+                        message:
+                            "La cuenta elegida es de otro agente y no puede reanudar esta sesión."
+                                .into(),
+                    });
                 }
                 Some(account_id.to_string())
             }
@@ -2856,11 +3054,17 @@ impl Manager {
         let session = if info.mode == Mode::Chat {
             let old_chat_history = old.chat_history().unwrap_or_default();
             let mut env = std::collections::BTreeMap::new();
-            if let Some(conversation_id) = info.conversation_id.clone().filter(|c| !c.trim().is_empty()) {
+            if let Some(conversation_id) = info
+                .conversation_id
+                .clone()
+                .filter(|c| !c.trim().is_empty())
+            {
                 env.insert("PAS_LOAD_CONVERSATION_ID".into(), conversation_id);
             }
             let command = if info.command.is_empty() {
-                old.agent().map(|a| vec![a.as_str().into()]).unwrap_or_default()
+                old.agent()
+                    .map(|a| vec![a.as_str().into()])
+                    .unwrap_or_default()
             } else {
                 info.command.clone()
             };
@@ -2884,25 +3088,58 @@ impl Manager {
             )?
         } else {
             let command = if let Some(conversation_id) = info.conversation_id.clone() {
-                match old.agent().or_else(|| info.command.first().and_then(|c| Path::new(c).file_name()).and_then(|n| n.to_str()).and_then(AgentKind::parse)) {
-                    Some(AgentKind::Claude) => vec!["claude".into(), "--resume".into(), conversation_id],
-                    Some(AgentKind::Codex) => vec!["codex".into(), "resume".into(), conversation_id],
-                    Some(AgentKind::Agy) => vec!["agy".into(), "--conversation".into(), conversation_id],
+                match old.agent().or_else(|| {
+                    info.command
+                        .first()
+                        .and_then(|c| Path::new(c).file_name())
+                        .and_then(|n| n.to_str())
+                        .and_then(AgentKind::parse)
+                }) {
+                    Some(AgentKind::Claude) => {
+                        vec!["claude".into(), "--resume".into(), conversation_id]
+                    }
+                    Some(AgentKind::Codex) => {
+                        vec!["codex".into(), "resume".into(), conversation_id]
+                    }
+                    Some(AgentKind::Agy) => {
+                        vec!["agy".into(), "--conversation".into(), conversation_id]
+                    }
                     None => info.command.clone(),
                 }
-            } else { info.command.clone() };
+            } else {
+                info.command.clone()
+            };
             self.create(CreateParams {
-                command, cwd: info.cwd.clone(), title: Some(info.title.clone()), env: Default::default(),
-                cols: 120, rows: 40, project_id: info.project_id.clone(), account_id: account_id.clone(),
-                mode: info.mode, worktree: None, parent_id: None, auto_close: false,
+                command,
+                cwd: info.cwd.clone(),
+                title: Some(info.title.clone()),
+                env: Default::default(),
+                cols: 120,
+                rows: 40,
+                project_id: info.project_id.clone(),
+                account_id: account_id.clone(),
+                mode: info.mode,
+                worktree: None,
+                parent_id: None,
+                auto_close: false,
             })?
         };
-        if let Some(conv) = info.conversation_id { session.set_conversation_id(conv); }
-        if let Some(agent) = old.agent() { session.set_agent(agent); }
+        if let Some(conv) = info.conversation_id {
+            session.set_conversation_id(conv);
+        }
+        if let Some(agent) = old.agent() {
+            session.set_agent(agent);
+        }
         let _ = self.store.chat_prefs_reassign(&info.id, &session.info().id);
-        self.store.scheduled_reassign_pending(&info.id, &session.info().id).map_err(store_error_to_rpc)?;
-        if let Ok(mut sessions) = self.sessions.write() { sessions.remove(&info.id); }
-        if let Some(root) = self.sessions_dir() { let _ = fs::remove_dir_all(root.join(&info.id)); }
+        self.store
+            .scheduled_reassign_pending(&info.id, &session.info().id)
+            .map_err(store_error_to_rpc)?;
+        if let Ok(mut sessions) = self.sessions.write() {
+            sessions.remove(&info.id);
+        }
+        if let Some(root) = self.sessions_dir() {
+            let _ = fs::remove_dir_all(root.join(&info.id));
+        }
         if info.mode == Mode::Chat
             && let Some(chats) = self.chats_dir()
         {
@@ -2911,7 +3148,10 @@ impl Manager {
         if let Ok(Some(index)) = self.search_index() {
             let _ = index.remove_session(&info.id);
         }
-        let _ = self.events_tx.send(Notification::new(EVENT_SESSION_REMOVED, json!(SessionRemovedEvent { id: info.id })));
+        let _ = self.events_tx.send(Notification::new(
+            EVENT_SESSION_REMOVED,
+            json!(SessionRemovedEvent { id: info.id }),
+        ));
         Ok(session)
     }
 
@@ -3295,9 +3535,8 @@ impl Manager {
                 if let SessionState::Exited { code } = st {
                     let dropped = code != Some(0) || ssh.is_host_disconnected(&host_id);
                     if dropped && !sess_watch.kill_requested() {
-                        sess_watch.append_system_notice(
-                            crate::ssh::terminal::TERMINAL_DROP_MESSAGE,
-                        );
+                        sess_watch
+                            .append_system_notice(crate::ssh::terminal::TERMINAL_DROP_MESSAGE);
                     }
                     ssh.unregister_terminal_session(&host_id, &sid_watch);
                     break;
@@ -3325,7 +3564,11 @@ impl Manager {
         Ok(url)
     }
 
-    pub fn ssh_open_vscode(&self, host_or_id: &str, remote_path: &str) -> Result<Vec<String>, RpcError> {
+    pub fn ssh_open_vscode(
+        &self,
+        host_or_id: &str,
+        remote_path: &str,
+    ) -> Result<Vec<String>, RpcError> {
         let host = self
             .ssh
             .find_host(host_or_id)
@@ -4937,7 +5180,11 @@ mod tests {
             exit_code: None,
             history_truncated: false,
         };
-        fs::write(dir.join("meta.json"), serde_json::to_vec_pretty(&meta).unwrap()).unwrap();
+        fs::write(
+            dir.join("meta.json"),
+            serde_json::to_vec_pretty(&meta).unwrap(),
+        )
+        .unwrap();
     }
 
     #[tokio::test]
@@ -5240,7 +5487,11 @@ mod tests {
             .unwrap();
 
             let (url, seen) = mock_claude_server(move |_| {
-                (429, header.to_string(), "{\"error\":\"rate_limited\"}".to_string())
+                (
+                    429,
+                    header.to_string(),
+                    "{\"error\":\"rate_limited\"}".to_string(),
+                )
             })
             .await;
             mgr.set_claude_usage_url(&url);
@@ -5252,11 +5503,19 @@ mod tests {
             // Sin Retry-After válido usa el fallback de 300 s.
             mgr.poll_claude_quotas_at(t0 + Duration::from_secs(299))
                 .await;
-            assert_eq!(seen.lock().unwrap().len(), 1, "debe esperar 300s para {header}");
+            assert_eq!(
+                seen.lock().unwrap().len(),
+                1,
+                "debe esperar 300s para {header}"
+            );
 
             mgr.poll_claude_quotas_at(t0 + Duration::from_secs(300))
                 .await;
-            assert_eq!(seen.lock().unwrap().len(), 2, "debe reintentar a los 300s para {header}");
+            assert_eq!(
+                seen.lock().unwrap().len(),
+                2,
+                "debe reintentar a los 300s para {header}"
+            );
         }
     }
 
@@ -5306,13 +5565,20 @@ mod tests {
 
         let t0 = Instant::now();
         mgr.poll_claude_quotas_at(t0).await;
-        mgr.poll_claude_quotas_at(t0 + Duration::from_secs(10)).await;
+        mgr.poll_claude_quotas_at(t0 + Duration::from_secs(10))
+            .await;
 
         let reqs = seen.lock().unwrap().clone();
         let count_a = reqs.iter().filter(|r| r.contains("token-cuenta-a")).count();
         let count_b = reqs.iter().filter(|r| r.contains("token-cuenta-b")).count();
-        assert_eq!(count_a, 1, "cuenta A en backoff no debe reintentar antes de 60s");
-        assert_eq!(count_b, 2, "cuenta B no debe frenarse por backoff de cuenta A");
+        assert_eq!(
+            count_a, 1,
+            "cuenta A en backoff no debe reintentar antes de 60s"
+        );
+        assert_eq!(
+            count_b, 2,
+            "cuenta B no debe frenarse por backoff de cuenta A"
+        );
         assert!(mgr.quotas.get(&acc_a.id).is_none());
         assert!(mgr.quotas.get(&acc_b.id).is_some());
     }
@@ -5345,9 +5611,15 @@ mod tests {
         let t0 = Instant::now();
         mgr.poll_claude_quotas_at(t0).await;
         assert_eq!(seen.lock().unwrap().len(), 1);
-        mgr.poll_claude_quotas_at(t0 + Duration::from_secs(59)).await;
-        assert_eq!(seen.lock().unwrap().len(), 1, "JSON inválido debe activar backoff de 60s");
-        mgr.poll_claude_quotas_at(t0 + Duration::from_secs(60)).await;
+        mgr.poll_claude_quotas_at(t0 + Duration::from_secs(59))
+            .await;
+        assert_eq!(
+            seen.lock().unwrap().len(),
+            1,
+            "JSON inválido debe activar backoff de 60s"
+        );
+        mgr.poll_claude_quotas_at(t0 + Duration::from_secs(60))
+            .await;
         assert_eq!(seen.lock().unwrap().len(), 2);
 
         // Error de red (puerto cerrado): escala a 120s tras el fallo previo.
@@ -5357,22 +5629,40 @@ mod tests {
         mgr.set_claude_usage_url(&closed_url);
 
         let t1 = t0 + Duration::from_secs(60);
-        mgr.poll_claude_quotas_at(t1 + Duration::from_secs(120)).await;
+        mgr.poll_claude_quotas_at(t1 + Duration::from_secs(120))
+            .await;
         mgr.set_claude_usage_url(&url);
-        mgr.poll_claude_quotas_at(t1 + Duration::from_secs(120 + 239)).await;
-        assert_eq!(seen.lock().unwrap().len(), 2, "error de red debe mantener/escalar backoff");
-        mgr.poll_claude_quotas_at(t1 + Duration::from_secs(120 + 240)).await;
+        mgr.poll_claude_quotas_at(t1 + Duration::from_secs(120 + 239))
+            .await;
+        assert_eq!(
+            seen.lock().unwrap().len(),
+            2,
+            "error de red debe mantener/escalar backoff"
+        );
+        mgr.poll_claude_quotas_at(t1 + Duration::from_secs(120 + 240))
+            .await;
         assert_eq!(seen.lock().unwrap().len(), 3);
     }
 
     #[test]
     fn parse_retry_after_handles_seconds_and_http_dates() {
         let now = 1_796_600_000i64;
-        assert_eq!(parse_retry_after(Some("45"), now), Some(Duration::from_secs(45)));
+        assert_eq!(
+            parse_retry_after(Some("45"), now),
+            Some(Duration::from_secs(45))
+        );
         assert_eq!(parse_retry_after(Some("0"), now), None);
         assert_eq!(parse_retry_after(Some("-5"), now), None);
-        assert_eq!(parse_retry_after(Some("Wed, 21 Oct 2015 07:28:00 GMT"), now), None);
-        let future = chrono::DateTime::from_timestamp(now + 90, 0).unwrap().to_rfc2822();
-        assert_eq!(parse_retry_after(Some(&future), now), Some(Duration::from_secs(90)));
+        assert_eq!(
+            parse_retry_after(Some("Wed, 21 Oct 2015 07:28:00 GMT"), now),
+            None
+        );
+        let future = chrono::DateTime::from_timestamp(now + 90, 0)
+            .unwrap()
+            .to_rfc2822();
+        assert_eq!(
+            parse_retry_after(Some(&future), now),
+            Some(Duration::from_secs(90))
+        );
     }
 }

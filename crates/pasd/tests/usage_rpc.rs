@@ -97,9 +97,8 @@ async fn query_under_200ms_400_days_while_scanning() {
     .await;
 
     let mgr_scan = Arc::clone(&mgr);
-    let scan_task = tokio::spawn(async move {
-        dispatch(&mgr_scan, req(METHOD_USAGE_RESCAN, json!({}))).await
-    });
+    let scan_task =
+        tokio::spawn(async move { dispatch(&mgr_scan, req(METHOD_USAGE_RESCAN, json!({}))).await });
     tokio::task::yield_now().await;
 
     let started = Instant::now();
@@ -165,7 +164,10 @@ async fn scan_not_reentrant() {
 
     let q = dispatch(
         &mgr,
-        req(METHOD_USAGE_QUERY, json!({"from": 0, "to": 4_102_444_800i64})),
+        req(
+            METHOD_USAGE_QUERY,
+            json!({"from": 0, "to": 4_102_444_800i64}),
+        ),
     )
     .await;
     assert_eq!(q.result.unwrap()["totals"]["output"].as_u64().unwrap(), 42);
@@ -228,7 +230,9 @@ async fn spawn_usage_scanner_runs_initial_and_periodic_in_background() {
         open_env,
     );
 
-    let gdir = root.path().join(".gemini/antigravity-cli/brain/c1/.system_generated/logs");
+    let gdir = root
+        .path()
+        .join(".gemini/antigravity-cli/brain/c1/.system_generated/logs");
     fs::create_dir_all(&gdir).unwrap();
     fs::write(
         gdir.join("transcript.jsonl"),
@@ -241,7 +245,10 @@ async fn spawn_usage_scanner_runs_initial_and_periodic_in_background() {
     tokio::time::sleep(Duration::from_millis(120)).await;
     let q = dispatch(
         &mgr,
-        req(METHOD_USAGE_QUERY, json!({"from": 0, "to": 4_102_444_800i64})),
+        req(
+            METHOD_USAGE_QUERY,
+            json!({"from": 0, "to": 4_102_444_800i64}),
+        ),
     )
     .await;
     assert_eq!(q.result.unwrap()["totals"]["output"].as_u64().unwrap(), 7);

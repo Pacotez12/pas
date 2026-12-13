@@ -67,7 +67,9 @@ pub fn resolve_adapter_command(command: &[String], agent_kind: Option<AgentKind>
 }
 
 enum ChatCommand {
-    Prompt { text: String },
+    Prompt {
+        text: String,
+    },
     SetMode {
         mode_id: String,
         reply: oneshot::Sender<Result<ChatOptions, RpcError>>,
@@ -846,7 +848,11 @@ impl ChatSession {
             });
         }
         let (tx, rx) = oneshot::channel();
-        if self.cmd_tx.send(ChatCommand::SetMode { mode_id, reply: tx }).is_err() {
+        if self
+            .cmd_tx
+            .send(ChatCommand::SetMode { mode_id, reply: tx })
+            .is_err()
+        {
             return Err(RpcError {
                 code: ERR_SESSION_EXITED,
                 message: format!(
@@ -875,7 +881,11 @@ impl ChatSession {
             });
         }
         let (tx, rx) = oneshot::channel();
-        if self.cmd_tx.send(ChatCommand::SetModel { value, reply: tx }).is_err() {
+        if self
+            .cmd_tx
+            .send(ChatCommand::SetModel { value, reply: tx })
+            .is_err()
+        {
             return Err(RpcError {
                 code: ERR_SESSION_EXITED,
                 message: format!(
@@ -1507,27 +1517,60 @@ mod tests {
 
     #[test]
     fn format_unified_diff_reports_real_line_changes_and_context() {
-        let diff = format_unified_diff(
-            Path::new("src/example.txt"),
-            Some("a\nb\n"),
-            "a\nc\nd\n",
-        );
+        let diff = format_unified_diff(Path::new("src/example.txt"), Some("a\nb\n"), "a\nc\nd\n");
 
-        assert_eq!(diff.lines().filter(|line| line.starts_with('+') && !line.starts_with("+++")) .count(), 2);
-        assert_eq!(diff.lines().filter(|line| line.starts_with('-') && !line.starts_with("---")) .count(), 1);
+        assert_eq!(
+            diff.lines()
+                .filter(|line| line.starts_with('+') && !line.starts_with("+++"))
+                .count(),
+            2
+        );
+        assert_eq!(
+            diff.lines()
+                .filter(|line| line.starts_with('-') && !line.starts_with("---"))
+                .count(),
+            1
+        );
         assert!(diff.lines().any(|line| line == " a"));
-        assert!(diff.lines().any(|line| line.starts_with("@@ -") && line.contains(" +")));
+        assert!(
+            diff.lines()
+                .any(|line| line.starts_with("@@ -") && line.contains(" +"))
+        );
     }
 
     #[test]
     fn format_unified_diff_handles_new_unchanged_and_distant_changes() {
         let new_file = format_unified_diff(Path::new("new.txt"), None, "a\nb\n");
-        assert_eq!(new_file.lines().filter(|line| line.starts_with('+') && !line.starts_with("+++")) .count(), 2);
-        assert_eq!(new_file.lines().filter(|line| line.starts_with('-') && !line.starts_with("---")) .count(), 0);
+        assert_eq!(
+            new_file
+                .lines()
+                .filter(|line| line.starts_with('+') && !line.starts_with("+++"))
+                .count(),
+            2
+        );
+        assert_eq!(
+            new_file
+                .lines()
+                .filter(|line| line.starts_with('-') && !line.starts_with("---"))
+                .count(),
+            0
+        );
 
         let unchanged = format_unified_diff(Path::new("same.txt"), Some("a\nb\n"), "a\nb\n");
-        assert_eq!(unchanged.lines().filter(|line| line.starts_with('+') && !line.starts_with("+++")) .count(), 0);
-        assert_eq!(unchanged.lines().filter(|line| line.starts_with('-') && !line.starts_with("---")) .count(), 0);
+        assert_eq!(
+            unchanged
+                .lines()
+                .filter(|line| line.starts_with('+') && !line.starts_with("+++"))
+                .count(),
+            0
+        );
+        assert_eq!(
+            unchanged
+                .lines()
+                .filter(|line| line.starts_with('-') && !line.starts_with("---"))
+                .count(),
+            0
+        );
 
         let old = (1..=200)
             .map(|line| format!("line-{line}"))
@@ -1536,8 +1579,18 @@ mod tests {
             + "\n";
         let new = old.replace("line-100", "line-changed");
         let diff = format_unified_diff(Path::new("large.txt"), Some(&old), &new);
-        assert_eq!(diff.lines().filter(|line| line.starts_with('+') && !line.starts_with("+++")) .count(), 1);
-        assert_eq!(diff.lines().filter(|line| line.starts_with('-') && !line.starts_with("---")) .count(), 1);
+        assert_eq!(
+            diff.lines()
+                .filter(|line| line.starts_with('+') && !line.starts_with("+++"))
+                .count(),
+            1
+        );
+        assert_eq!(
+            diff.lines()
+                .filter(|line| line.starts_with('-') && !line.starts_with("---"))
+                .count(),
+            1
+        );
         assert_eq!(diff.lines().filter(|line| line.starts_with(" ")).count(), 6);
     }
 
@@ -1658,7 +1711,14 @@ mod tests {
             Some(&state_tx),
         );
         assert_eq!(
-            opts.lock().unwrap().as_ref().unwrap().modes.as_ref().unwrap().current,
+            opts.lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .modes
+                .as_ref()
+                .unwrap()
+                .current,
             "plan"
         );
         assert_eq!(rx.try_recv().unwrap().method, EVENT_SESSION_STATE);
@@ -1686,7 +1746,14 @@ mod tests {
             Some(&state_tx),
         );
         assert_eq!(
-            opts.lock().unwrap().as_ref().unwrap().model.as_ref().unwrap().current,
+            opts.lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .model
+                .as_ref()
+                .unwrap()
+                .current,
             "sonnet"
         );
         assert_eq!(rx.try_recv().unwrap().method, EVENT_SESSION_STATE);
@@ -1763,7 +1830,11 @@ mod tests {
         let second = serde_json::to_value(&events[1]).unwrap();
         assert_eq!(second["type"], "tool_call");
         assert_eq!(second["auto_reviewed"], json!(true));
-        assert!(!events.iter().any(|e| matches!(e, ChatEvent::PermissionRequest { .. })));
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, ChatEvent::PermissionRequest { .. }))
+        );
         let _ = ToolCallUpdateFields::new();
     }
 

@@ -30,10 +30,14 @@ pub fn list_accounts(store: &Store) -> Result<Vec<AccountInfo>, StoreError> {
 }
 
 fn decorate_new(store: &Store, account: AccountInfo) -> Result<AccountInfo, StoreError> {
-    Ok(decorate(store.assign_account_color(&account.id, &ACCOUNT_COLORS)?))
+    Ok(decorate(
+        store.assign_account_color(&account.id, &ACCOUNT_COLORS)?,
+    ))
 }
 
-const ACCOUNT_COLORS: [&str; 6] = ["#6f9bff", "#62d6a0", "#e7b04a", "#f28bb3", "#c9a3ff", "#7dd3fc"];
+const ACCOUNT_COLORS: [&str; 6] = [
+    "#6f9bff", "#62d6a0", "#e7b04a", "#f28bb3", "#c9a3ff", "#7dd3fc",
+];
 
 fn decorate(mut account: AccountInfo) -> AccountInfo {
     account.identity = match account.agent {
@@ -77,13 +81,17 @@ fn claude_identity(config_dir: &Path) -> Option<AccountIdentity> {
     let json: Value = serde_json::from_str(&raw).ok()?;
     let oauth = json.get("oauthAccount")?.as_object()?;
     let email = oauth.get("emailAddress")?.as_str()?.to_string();
-    let plan = oauth.get("organizationType").and_then(Value::as_str).and_then(|kind| match kind {
-        "claude_pro" => Some("Pro"),
-        "claude_max" => Some("Max"),
-        "claude_team" => Some("Team"),
-        "claude_enterprise" => Some("Enterprise"),
-        _ => None,
-    }).map(str::to_string);
+    let plan = oauth
+        .get("organizationType")
+        .and_then(Value::as_str)
+        .and_then(|kind| match kind {
+            "claude_pro" => Some("Pro"),
+            "claude_max" => Some("Max"),
+            "claude_team" => Some("Team"),
+            "claude_enterprise" => Some("Enterprise"),
+            _ => None,
+        })
+        .map(str::to_string);
     Some(AccountIdentity { email, plan })
 }
 

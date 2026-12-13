@@ -18,7 +18,8 @@ fn png_bytes(w: u32, h: u32) -> Vec<u8> {
         enc.set_color(png::ColorType::Rgba);
         enc.set_depth(png::BitDepth::Eight);
         let mut wr = enc.write_header().unwrap();
-        wr.write_image_data(&vec![200u8; (w * h * 4) as usize]).unwrap();
+        wr.write_image_data(&vec![200u8; (w * h * 4) as usize])
+            .unwrap();
     }
     out
 }
@@ -29,7 +30,14 @@ fn files_under(root: &Path) -> Vec<String> {
         let apps = d.unwrap().path().join("apps");
         if let Ok(rd) = fs::read_dir(&apps) {
             for f in rd {
-                v.push(f.unwrap().path().strip_prefix(root).unwrap().display().to_string());
+                v.push(
+                    f.unwrap()
+                        .path()
+                        .strip_prefix(root)
+                        .unwrap()
+                        .display()
+                        .to_string(),
+                );
             }
         }
     }
@@ -63,7 +71,14 @@ fn instala_en_cada_tamano_y_en_512() {
     let png = png_bytes(256, 256);
     let written = install_icon(&png, td.path()).unwrap();
     assert_eq!(written.len(), 3);
-    assert_eq!(files_under(td.path()), vec!["128x128/apps/pas.png", "32x32/apps/pas.png", "512x512/apps/pas.png"]);
+    assert_eq!(
+        files_under(td.path()),
+        vec![
+            "128x128/apps/pas.png",
+            "32x32/apps/pas.png",
+            "512x512/apps/pas.png"
+        ]
+    );
     for p in written {
         assert_eq!(fs::read(p).unwrap(), png);
     }

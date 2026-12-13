@@ -232,7 +232,10 @@ impl RecurringTryParams {
 
 pub fn local_midnight(ts: i64) -> i64 {
     let dt = local_at(ts);
-    let naive = dt.date_naive().and_hms_opt(0, 0, 0).expect("valid midnight");
+    let naive = dt
+        .date_naive()
+        .and_hms_opt(0, 0, 0)
+        .expect("valid midnight");
     match Local.from_local_datetime(&naive) {
         LocalResult::Single(d) => d.timestamp(),
         LocalResult::Ambiguous(earliest, _) => earliest.timestamp(),
@@ -249,8 +252,7 @@ pub fn build_week(
 ) -> RecurringWeekResult {
     use std::collections::{HashMap, HashSet};
 
-    let by_id: HashMap<&str, &RecurringTask> =
-        tasks.iter().map(|t| (t.id.as_str(), t)).collect();
+    let by_id: HashMap<&str, &RecurringTask> = tasks.iter().map(|t| (t.id.as_str(), t)).collect();
     let mut items = Vec::new();
     let mut seen: HashSet<(String, i64)> = HashSet::new();
 
@@ -303,12 +305,12 @@ pub fn build_week(
         }
     }
 
-    items.sort_by(|a, b| a.due_at.cmp(&b.due_at).then_with(|| a.task_id.cmp(&b.task_id)));
-    RecurringWeekResult {
-        from,
-        to,
-        items,
-    }
+    items.sort_by(|a, b| {
+        a.due_at
+            .cmp(&b.due_at)
+            .then_with(|| a.task_id.cmp(&b.task_id))
+    });
+    RecurringWeekResult { from, to, items }
 }
 
 pub fn preview_schedule(
@@ -330,15 +332,15 @@ pub fn preview_schedule(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicI64, Ordering};
-    use chrono::Timelike;
-    use pas_core::protocol::{METHOD_PROJECT_ADD, Request};
     use crate::manager::Manager;
     use crate::rpc::dispatch;
     use crate::store::Store;
+    use chrono::Timelike;
+    use pas_core::protocol::{METHOD_PROJECT_ADD, Request};
     use serde_json::{Value, json};
+    use std::fs;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicI64, Ordering};
     use tempfile::tempdir;
 
     struct FakeClock(AtomicI64);
@@ -375,7 +377,9 @@ mod tests {
         }
     }
 
-    async fn setup_with_clock(ts: i64) -> (tempfile::TempDir, Arc<Manager>, String, Arc<FakeClock>) {
+    async fn setup_with_clock(
+        ts: i64,
+    ) -> (tempfile::TempDir, Arc<Manager>, String, Arc<FakeClock>) {
         let root = tempdir().unwrap();
         let clock = Arc::new(FakeClock::new(ts));
         let mgr = Manager::with_clock(
@@ -408,34 +412,69 @@ mod tests {
 
     #[tokio::test]
     async fn create_validates_and_caps_20() {
-        let now = Local.with_ymd_and_hms(2026, 12, 7, 8, 0, 0).single().unwrap().timestamp();
+        let now = Local
+            .with_ymd_and_hms(2026, 12, 7, 8, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp();
         let (_root, mgr, pid, _clock) = setup_with_clock(now).await;
 
         let mut bad_days = draft(&pid, "x");
         bad_days["schedule"]["days"] = json!(0);
-        assert!(call(&mgr, "recurring.create", bad_days).await.unwrap_err().to_lowercase().contains("día"));
+        assert!(
+            call(&mgr, "recurring.create", bad_days)
+                .await
+                .unwrap_err()
+                .to_lowercase()
+                .contains("día")
+        );
 
         let mut bad_prompt = draft(&pid, "x");
         bad_prompt["prompt"] = json!("  ");
-        assert!(call(&mgr, "recurring.create", bad_prompt).await.unwrap_err().to_lowercase().contains("pedido"));
+        assert!(
+            call(&mgr, "recurring.create", bad_prompt)
+                .await
+                .unwrap_err()
+                .to_lowercase()
+                .contains("pedido")
+        );
 
         let mut bad_n = draft(&pid, "x");
         bad_n["schedule"] = json!({"kind": "every_hours", "n": 5, "from": "08:00", "to": "20:00"});
-        assert!(call(&mgr, "recurring.create", bad_n).await.unwrap_err().to_lowercase().contains("horas"));
+        assert!(
+            call(&mgr, "recurring.create", bad_n)
+                .await
+                .unwrap_err()
+                .to_lowercase()
+                .contains("horas")
+        );
 
         for i in 0..20 {
-            call(&mgr, "recurring.create", draft(&pid, &format!("t{i}"))).await.unwrap();
+            call(&mgr, "recurring.create", draft(&pid, &format!("t{i}")))
+                .await
+                .unwrap();
         }
-        let err = call(&mgr, "recurring.create", draft(&pid, "t21")).await.unwrap_err();
-        assert_eq!(err, "Llegaste a 20 tareas recurrentes. Borrá o pausá alguna para crear otra.");
+        let err = call(&mgr, "recurring.create", draft(&pid, "t21"))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err,
+            "Llegaste a 20 tareas recurrentes. Borrá o pausá alguna para crear otra."
+        );
     }
 
     #[tokio::test]
     async fn list_has_next_at_and_last_14() {
-        let now = Local.with_ymd_and_hms(2026, 12, 7, 8, 0, 0).single().unwrap().timestamp();
+        let now = Local
+            .with_ymd_and_hms(2026, 12, 7, 8, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp();
         let (_root, mgr, pid, _clock) = setup_with_clock(now).await;
 
-        let created = call(&mgr, "recurring.create", draft(&pid, "PRs")).await.unwrap();
+        let created = call(&mgr, "recurring.create", draft(&pid, "PRs"))
+            .await
+            .unwrap();
         let tid = created["id"].as_str().unwrap();
 
         for i in 0..18 {
@@ -466,7 +505,11 @@ mod tests {
 
     #[tokio::test]
     async fn preview_returns_5() {
-        let now = Local.with_ymd_and_hms(2026, 12, 7, 9, 0, 0).single().unwrap().timestamp();
+        let now = Local
+            .with_ymd_and_hms(2026, 12, 7, 9, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp();
         let (_root, mgr, _pid, _clock) = setup_with_clock(now).await;
 
         let res = call(
@@ -487,14 +530,26 @@ mod tests {
 
     #[tokio::test]
     async fn week_merges_due_and_runs() {
-        let from_dt = Local.with_ymd_and_hms(2026, 12, 7, 0, 0, 0).single().unwrap();
-        let now_dt = Local.with_ymd_and_hms(2026, 12, 7, 10, 0, 0).single().unwrap();
+        let from_dt = Local
+            .with_ymd_and_hms(2026, 12, 7, 0, 0, 0)
+            .single()
+            .unwrap();
+        let now_dt = Local
+            .with_ymd_and_hms(2026, 12, 7, 10, 0, 0)
+            .single()
+            .unwrap();
         let (_root, mgr, pid, _clock) = setup_with_clock(now_dt.timestamp()).await;
 
-        let created = call(&mgr, "recurring.create", draft(&pid, "PRs")).await.unwrap();
+        let created = call(&mgr, "recurring.create", draft(&pid, "PRs"))
+            .await
+            .unwrap();
         let tid = created["id"].as_str().unwrap();
 
-        let morning_due = Local.with_ymd_and_hms(2026, 12, 7, 8, 30, 0).single().unwrap().timestamp();
+        let morning_due = Local
+            .with_ymd_and_hms(2026, 12, 7, 8, 30, 0)
+            .single()
+            .unwrap()
+            .timestamp();
         mgr.store()
             .recurring_insert_run(
                 "r-morning",
@@ -510,68 +565,140 @@ mod tests {
             )
             .unwrap();
 
-        let week = call(&mgr, "recurring.week", json!({ "from": from_dt.timestamp() }))
-            .await
-            .unwrap();
+        let week = call(
+            &mgr,
+            "recurring.week",
+            json!({ "from": from_dt.timestamp() }),
+        )
+        .await
+        .unwrap();
         let items = week["items"].as_array().unwrap();
-        assert!(items.iter().any(|i| i["due_at"] == morning_due && i["status"] == "done"));
-        let tue_due = Local.with_ymd_and_hms(2026, 12, 8, 8, 30, 0).single().unwrap().timestamp();
-        assert!(items.iter().any(|i| i["due_at"] == tue_due && i["status"] == "scheduled"));
+        assert!(
+            items
+                .iter()
+                .any(|i| i["due_at"] == morning_due && i["status"] == "done")
+        );
+        let tue_due = Local
+            .with_ymd_and_hms(2026, 12, 8, 8, 30, 0)
+            .single()
+            .unwrap()
+            .timestamp();
+        assert!(
+            items
+                .iter()
+                .any(|i| i["due_at"] == tue_due && i["status"] == "scheduled")
+        );
     }
 
     #[tokio::test]
     async fn set_enabled_and_skip_next() {
-        let now = Local.with_ymd_and_hms(2026, 12, 7, 8, 0, 0).single().unwrap().timestamp();
+        let now = Local
+            .with_ymd_and_hms(2026, 12, 7, 8, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp();
         let (_root, mgr, pid, _clock) = setup_with_clock(now).await;
 
-        let created = call(&mgr, "recurring.create", draft(&pid, "PRs")).await.unwrap();
+        let created = call(&mgr, "recurring.create", draft(&pid, "PRs"))
+            .await
+            .unwrap();
         let id = created["id"].as_str().unwrap();
         let next = created["next_at"].as_i64().unwrap();
 
-        let skipped = call(&mgr, "recurring.skip_next", json!({ "id": id })).await.unwrap();
-        assert_eq!(skipped["skip_next_at"].as_i64(), Some(next));
-
-        let paused = call(&mgr, "recurring.set_enabled", json!({ "id": id, "enabled": false }))
+        let skipped = call(&mgr, "recurring.skip_next", json!({ "id": id }))
             .await
             .unwrap();
+        assert_eq!(skipped["skip_next_at"].as_i64(), Some(next));
+
+        let paused = call(
+            &mgr,
+            "recurring.set_enabled",
+            json!({ "id": id, "enabled": false }),
+        )
+        .await
+        .unwrap();
         assert_eq!(paused["enabled"], false);
         assert!(paused["next_at"].is_null());
 
-        let resumed = call(&mgr, "recurring.set_enabled", json!({ "id": id, "enabled": true }))
-            .await
-            .unwrap();
+        let resumed = call(
+            &mgr,
+            "recurring.set_enabled",
+            json!({ "id": id, "enabled": true }),
+        )
+        .await
+        .unwrap();
         assert_eq!(resumed["enabled"], true);
         assert!(resumed["next_at"].as_i64().is_some());
     }
 
     #[tokio::test]
     async fn delete_keeps_no_orphan_runs() {
-        let now = Local.with_ymd_and_hms(2026, 12, 7, 8, 0, 0).single().unwrap().timestamp();
+        let now = Local
+            .with_ymd_and_hms(2026, 12, 7, 8, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp();
         let (_root, mgr, pid, _clock) = setup_with_clock(now).await;
 
-        let created = call(&mgr, "recurring.create", draft(&pid, "PRs")).await.unwrap();
+        let created = call(&mgr, "recurring.create", draft(&pid, "PRs"))
+            .await
+            .unwrap();
         let id = created["id"].as_str().unwrap();
         mgr.store()
-            .recurring_insert_run("r1", id, now, RunState::Done, None, None, Some("ok"), Some(now), Some(now + 1), false)
+            .recurring_insert_run(
+                "r1",
+                id,
+                now,
+                RunState::Done,
+                None,
+                None,
+                Some("ok"),
+                Some(now),
+                Some(now + 1),
+                false,
+            )
             .unwrap();
 
-        call(&mgr, "recurring.delete", json!({ "id": id })).await.unwrap();
+        call(&mgr, "recurring.delete", json!({ "id": id }))
+            .await
+            .unwrap();
         assert!(mgr.store().recurring_list_runs(id, 100).unwrap().is_empty());
         assert_eq!(mgr.store().recurring_count_all_runs().unwrap(), 0);
     }
 
     #[tokio::test]
     async fn edit_while_running_keeps_run() {
-        let now = Local.with_ymd_and_hms(2026, 12, 7, 8, 30, 0).single().unwrap().timestamp();
+        let now = Local
+            .with_ymd_and_hms(2026, 12, 7, 8, 30, 0)
+            .single()
+            .unwrap()
+            .timestamp();
         let (_root, mgr, pid, clock) = setup_with_clock(now).await;
 
-        let created = call(&mgr, "recurring.create", draft(&pid, "PRs")).await.unwrap();
+        let created = call(&mgr, "recurring.create", draft(&pid, "PRs"))
+            .await
+            .unwrap();
         let id = created["id"].as_str().unwrap();
         mgr.store()
-            .recurring_insert_run("r-run", id, now, RunState::Running, None, Some("s1"), None, Some(now), None, false)
+            .recurring_insert_run(
+                "r-run",
+                id,
+                now,
+                RunState::Running,
+                None,
+                Some("s1"),
+                None,
+                Some(now),
+                None,
+                false,
+            )
             .unwrap();
 
-        let later = Local.with_ymd_and_hms(2026, 12, 7, 8, 35, 0).single().unwrap().timestamp();
+        let later = Local
+            .with_ymd_and_hms(2026, 12, 7, 8, 35, 0)
+            .single()
+            .unwrap()
+            .timestamp();
         clock.set(later);
 
         let updated = call(
@@ -590,7 +717,11 @@ mod tests {
         assert_eq!(runs[0]["id"], "r-run");
         assert_eq!(runs[0]["state"], "running");
 
-        let expected_next = Local.with_ymd_and_hms(2026, 12, 7, 10, 0, 0).single().unwrap().timestamp();
+        let expected_next = Local
+            .with_ymd_and_hms(2026, 12, 7, 10, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp();
         assert_eq!(updated["next_at"].as_i64(), Some(expected_next));
     }
 }

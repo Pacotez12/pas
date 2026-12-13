@@ -166,7 +166,10 @@ mod tests {
         std::os::unix::fs::symlink(&real, &link).unwrap();
         let mut attr = Attributor::new(&[("app".into(), real, vec![])]);
         assert_eq!(attr.attribute(&link), (Some("app".into()), None));
-        assert_eq!(attr.attribute(&link.join("crates")), (Some("app".into()), None));
+        assert_eq!(
+            attr.attribute(&link.join("crates")),
+            (Some("app".into()), None)
+        );
     }
 
     #[test]
@@ -210,10 +213,16 @@ mod tests {
             }),
         );
         let before_first = calls.load(Ordering::SeqCst);
-        assert_eq!(attr.attribute(Path::new("/proj/a")), (Some("p1".into()), None));
+        assert_eq!(
+            attr.attribute(Path::new("/proj/a")),
+            (Some("p1".into()), None)
+        );
         let after_first = calls.load(Ordering::SeqCst);
         assert!(after_first > before_first);
-        assert_eq!(attr.attribute(Path::new("/proj/a")), (Some("p1".into()), None));
+        assert_eq!(
+            attr.attribute(Path::new("/proj/a")),
+            (Some("p1".into()), None)
+        );
         assert_eq!(calls.load(Ordering::SeqCst), after_first);
     }
 }

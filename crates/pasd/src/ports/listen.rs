@@ -239,7 +239,9 @@ pub fn attribute(
 
 fn is_agent_listener(listener: &Listener) -> bool {
     let text = format!("{} {}", listener.comm, listener.cmdline).to_ascii_lowercase();
-    ["claude", "codex", "agy", "antigravity"].iter().any(|name| text.contains(name))
+    ["claude", "codex", "agy", "antigravity"]
+        .iter()
+        .any(|name| text.contains(name))
         || (text.contains("node") && text.contains("acp"))
 }
 

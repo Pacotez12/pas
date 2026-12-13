@@ -226,9 +226,7 @@ impl Store {
             });
 
         let remote_key = read_origin_remote_key(&canonical);
-        let remote_owner = remote_key
-            .as_deref()
-            .and_then(github_owner_from_remote_key);
+        let remote_owner = remote_key.as_deref().and_then(github_owner_from_remote_key);
         let path_str = canonical.to_string_lossy().into_owned();
         let created_at = now_unix_secs();
 
@@ -425,9 +423,7 @@ impl Store {
         };
 
         let remote_key = read_origin_remote_key(&project_path);
-        let remote_owner = remote_key
-            .as_deref()
-            .and_then(github_owner_from_remote_key);
+        let remote_owner = remote_key.as_deref().and_then(github_owner_from_remote_key);
 
         let mut updated = {
             let mut conn = self.conn.lock().expect("store lock poisoned");
@@ -655,13 +651,16 @@ impl Store {
         Ok(accounts)
     }
 
-    pub fn assign_account_color(&self, id: &str, palette: &[&str]) -> Result<AccountInfo, StoreError> {
+    pub fn assign_account_color(
+        &self,
+        id: &str,
+        palette: &[&str],
+    ) -> Result<AccountInfo, StoreError> {
         let mut conn = self.conn.lock().expect("store lock poisoned");
         let tx = conn.transaction()?;
         let used: Vec<(String, i64)> = {
-            let mut stmt = tx.prepare(
-                "SELECT color, COUNT(*) FROM accounts WHERE color <> '' GROUP BY color",
-            )?;
+            let mut stmt = tx
+                .prepare("SELECT color, COUNT(*) FROM accounts WHERE color <> '' GROUP BY color")?;
             let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
         };
@@ -678,7 +677,9 @@ impl Store {
                 )
             })
             .map(|(_, color)| *color)
-            .ok_or_else(|| rusqlite::Error::InvalidParameterName("empty account color palette".into()))?;
+            .ok_or_else(|| {
+                rusqlite::Error::InvalidParameterName("empty account color palette".into())
+            })?;
         tx.execute(
             "UPDATE accounts SET color = ?1 WHERE id = ?2 AND color = ''",
             params![color, id],
@@ -762,7 +763,11 @@ impl Store {
         };
         if changed == 0 {
             let exists: Option<String> = tx
-                .query_row("SELECT id FROM accounts WHERE id = ?1", params![id], |row| row.get(0))
+                .query_row(
+                    "SELECT id FROM accounts WHERE id = ?1",
+                    params![id],
+                    |row| row.get(0),
+                )
                 .optional()?;
             if exists.is_none() {
                 return Err(StoreError::AccountNotFound);
@@ -1493,7 +1498,9 @@ fn map_account_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AccountInfo> {
         owned: owned != 0,
         created_at: created_at.max(0) as u64,
         hooks_installed: false,
-        identity: row.get::<_, Option<String>>(7)?.map(|email| pas_core::protocol::AccountIdentity { email, plan: None }),
+        identity: row
+            .get::<_, Option<String>>(7)?
+            .map(|email| pas_core::protocol::AccountIdentity { email, plan: None }),
         color: row.get(6)?,
     })
 }
@@ -2371,7 +2378,10 @@ impl Store {
     pub fn usage_reset_file(&self, file_id: i64) -> Result<(), StoreError> {
         let mut conn = self.conn.lock().expect("store lock poisoned");
         let tx = conn.transaction()?;
-        tx.execute("DELETE FROM usage_hourly WHERE file_id = ?1", params![file_id])?;
+        tx.execute(
+            "DELETE FROM usage_hourly WHERE file_id = ?1",
+            params![file_id],
+        )?;
         tx.execute(
             "UPDATE usage_files SET offset = 0, last_ids = '[]', last_cwd = NULL, unreadable = 0 WHERE file_id = ?1",
             params![file_id],
@@ -2477,7 +2487,10 @@ impl Store {
             .collect();
         for (fid, path) in existing {
             if !seen_set.contains(&path) {
-                tx.execute("UPDATE usage_files SET unreadable = 0 WHERE file_id = ?1", params![fid])?;
+                tx.execute(
+                    "UPDATE usage_files SET unreadable = 0 WHERE file_id = ?1",
+                    params![fid],
+                )?;
             }
         }
         tx.commit()?;
@@ -2497,12 +2510,16 @@ impl Store {
     pub fn usage_scanned_at(&self) -> Result<i64, StoreError> {
         let conn = self.conn.lock().expect("store lock poisoned");
         let ts: Option<i64> = conn
-            .query_row("SELECT scanned_at FROM usage_meta WHERE id = 1", [], |r| r.get(0))
+            .query_row("SELECT scanned_at FROM usage_meta WHERE id = 1", [], |r| {
+                r.get(0)
+            })
             .optional()?;
         Ok(ts.unwrap_or(0))
     }
 
-    pub fn usage_unreadable_counts(&self) -> Result<std::collections::BTreeMap<String, u32>, StoreError> {
+    pub fn usage_unreadable_counts(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, u32>, StoreError> {
         let conn = self.conn.lock().expect("store lock poisoned");
         let mut stmt = conn.prepare(
             "SELECT agent, COUNT(*) FROM usage_files WHERE unreadable = 1 GROUP BY agent",
@@ -2573,7 +2590,9 @@ impl Store {
     }
 }
 
-fn map_recurring_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<crate::recurring::RecurringTask> {
+fn map_recurring_task_row(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<crate::recurring::RecurringTask> {
     let sched_json: String = row.get(3)?;
     let schedule = serde_json::from_str(&sched_json).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(
@@ -2623,7 +2642,9 @@ fn map_recurring_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<crate::re
     })
 }
 
-fn map_recurring_run_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<crate::recurring::RecurringRun> {
+fn map_recurring_run_row(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<crate::recurring::RecurringRun> {
     let state_str: String = row.get(3)?;
     let state = crate::recurring::RunState::parse(&state_str).ok_or_else(|| {
         rusqlite::Error::FromSqlConversionFailure(
@@ -2936,7 +2957,10 @@ impl Store {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    pub fn recurring_latest_scheduled_due_at(&self, task_id: &str) -> Result<Option<i64>, StoreError> {
+    pub fn recurring_latest_scheduled_due_at(
+        &self,
+        task_id: &str,
+    ) -> Result<Option<i64>, StoreError> {
         let conn = self.conn.lock().expect("store lock poisoned");
         Ok(conn.query_row(
             "SELECT MAX(due_at) FROM recurring_runs WHERE task_id = ?1 AND is_manual = 0",
@@ -3032,7 +3056,11 @@ impl Store {
         Ok(inserted > 0)
     }
 
-    pub fn recurring_update_run_session(&self, run_id: &str, session_id: &str) -> Result<(), StoreError> {
+    pub fn recurring_update_run_session(
+        &self,
+        run_id: &str,
+        session_id: &str,
+    ) -> Result<(), StoreError> {
         let conn = self.conn.lock().expect("store lock poisoned");
         conn.execute(
             "UPDATE recurring_runs SET session_id = ?2 WHERE id = ?1",
@@ -3087,7 +3115,8 @@ impl Store {
              ORDER BY CASE source WHEN 'config' THEN 0 ELSE 1 END, created_at ASC, name ASC",
         )?;
         let rows = stmt.query_map([], map_ssh_host_row)?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
     }
 
     pub fn ssh_host_get(&self, id: &str) -> Result<StoredSshHost, StoreError> {
@@ -3182,7 +3211,8 @@ impl Store {
             name = trimmed.to_string();
         }
 
-        let (hostname, user, port) = if existing.source == pas_core::protocol::SshHostSource::Manual {
+        let (hostname, user, port) = if existing.source == pas_core::protocol::SshHostSource::Manual
+        {
             let next_host = params
                 .hostname
                 .as_deref()
@@ -3205,7 +3235,11 @@ impl Store {
         let pre_connect = match &params.pre_connect {
             Some(Some(cmd)) => {
                 let t = cmd.trim();
-                if t.is_empty() { None } else { Some(t.to_string()) }
+                if t.is_empty() {
+                    None
+                } else {
+                    Some(t.to_string())
+                }
             }
             Some(None) => None,
             None => existing.pre_connect,
@@ -3216,7 +3250,15 @@ impl Store {
             "UPDATE ssh_hosts
              SET name = ?2, hostname = ?3, user = ?4, port = ?5, pre_connect = ?6, updated_at = ?7
              WHERE id = ?1",
-            params![&params.id, &name, &hostname, &user, i64::from(port), &pre_connect, now],
+            params![
+                &params.id,
+                &name,
+                &hostname,
+                &user,
+                i64::from(port),
+                &pre_connect,
+                now
+            ],
         )?;
         let row = tx.query_row(
             "SELECT id, name, source, alias, hostname, user, port, pre_connect, config_error, tunnels_json, created_at, updated_at
@@ -3267,9 +3309,12 @@ impl Store {
         let mut existing_by_alias: std::collections::HashMap<String, String> =
             std::collections::HashMap::new();
         {
-            let mut stmt =
-                tx.prepare("SELECT id, alias FROM ssh_hosts WHERE source = 'config' AND alias IS NOT NULL")?;
-            let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+            let mut stmt = tx.prepare(
+                "SELECT id, alias FROM ssh_hosts WHERE source = 'config' AND alias IS NOT NULL",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
             for r in rows {
                 let (id, alias) = r?;
                 existing_by_alias.insert(alias, id);
@@ -3352,7 +3397,11 @@ pub struct ConfigHostSyncEntry {
 }
 
 fn validate_ssh_host_fields(hostname: &str, user: &str, port: u16) -> Result<(), StoreError> {
-    if hostname.is_empty() || hostname.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if hostname.is_empty()
+        || hostname
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
+    {
         return Err(StoreError::InvalidSshHost(
             "El hostname no puede estar vacío ni tener espacios.".into(),
         ));

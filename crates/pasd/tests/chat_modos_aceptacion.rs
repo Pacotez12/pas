@@ -23,8 +23,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pas_core::protocol::{
-    ChatEvent, METHOD_CHAT_HISTORY, METHOD_CHAT_PROMPT, METHOD_SESSION_CREATE,
-    METHOD_SESSION_LIST, Request,
+    ChatEvent, METHOD_CHAT_HISTORY, METHOD_CHAT_PROMPT, METHOD_SESSION_CREATE, METHOD_SESSION_LIST,
+    Request,
 };
 use pasd::manager::Manager;
 use pasd::rpc::dispatch;
@@ -111,11 +111,21 @@ async fn wait_idle(m: &Manager, id: &str) {
 
 async fn session_of(m: &Manager, id: &str) -> Value {
     let list = call(m, METHOD_SESSION_LIST, json!({})).await;
-    list.as_array().unwrap().iter().find(|s| s["id"] == id).cloned().expect("falta la sesión")
+    list.as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == id)
+        .cloned()
+        .expect("falta la sesión")
 }
 
 async fn create_chat(m: &Manager, cwd: &Path) -> String {
-    let created = call(m, METHOD_SESSION_CREATE, json!({ "command": ["claude"], "cwd": cwd, "mode": "chat", "title": "Chat modos" })).await;
+    let created = call(
+        m,
+        METHOD_SESSION_CREATE,
+        json!({ "command": ["claude"], "cwd": cwd, "mode": "chat", "title": "Chat modos" }),
+    )
+    .await;
     let id = created["id"].as_str().unwrap().to_string();
     wait_idle(m, &id).await;
     id
@@ -132,7 +142,14 @@ async fn chips_del_compositor_modos_y_modelo() {
     let log = td.path().join("acp.log");
     // SAFETY: único test en este binario; nadie más muta el entorno en paralelo.
     unsafe {
-        std::env::set_var("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()));
+        std::env::set_var(
+            "PATH",
+            format!(
+                "{}:{}",
+                bin.display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        );
         std::env::set_var("FAKE_ACP_LOG", &log);
         std::env::remove_var("FAKE_ACP_NO_MODES");
     }
@@ -142,7 +159,12 @@ async fn chips_del_compositor_modos_y_modelo() {
     let s = session_of(&m, &id).await;
     let opts = &s["chat_options"];
     assert_eq!(opts["modes"]["current"], "default", "{s}");
-    let ids: Vec<&str> = opts["modes"]["available"].as_array().unwrap().iter().map(|x| x["id"].as_str().unwrap()).collect();
+    let ids: Vec<&str> = opts["modes"]["available"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["id"].as_str().unwrap())
+        .collect();
     assert_eq!(ids, ["default", "acceptEdits", "plan", "bypassPermissions"]);
     assert_eq!(opts["modes"]["available"][0]["name"], "Manual");
     assert_eq!(opts["model"]["config_id"], "model");
@@ -157,14 +179,27 @@ async fn chips_del_compositor_modos_y_modelo() {
     assert_eq!(s["chat_options"]["modes"]["current"], "plan");
     assert_eq!(s["chat_options"]["model"]["current"], "sonnet");
     let txt = fs::read_to_string(&log).unwrap();
-    assert!(txt.contains(&format!("session/set_mode {conv} plan")), "{txt}");
-    assert!(txt.contains(&format!("session/set_config_option {conv} model sonnet")), "{txt}");
+    assert!(
+        txt.contains(&format!("session/set_mode {conv} plan")),
+        "{txt}"
+    );
+    assert!(
+        txt.contains(&format!("session/set_config_option {conv} model sonnet")),
+        "{txt}"
+    );
 
     // Modo que el agente no ofrece: error claro y sin llamar al agente.
-    let bad = dispatch(&m, req("chat.set_mode", json!({ "id": id, "mode_id": "volar" }))).await;
+    let bad = dispatch(
+        &m,
+        req("chat.set_mode", json!({ "id": id, "mode_id": "volar" })),
+    )
+    .await;
     let msg = bad.error.expect("debió fallar").message;
     assert!(msg.contains("volar") && !msg.is_empty(), "{msg}");
-    assert!(!fs::read_to_string(&log).unwrap().contains("volar"), "no debió llamar al agente con un modo inválido");
+    assert!(
+        !fs::read_to_string(&log).unwrap().contains("volar"),
+        "no debió llamar al agente con un modo inválido"
+    );
 
     // El chat sigue andando.
     call(&m, METHOD_CHAT_PROMPT, json!({ "id": id, "text": "hola" })).await;
@@ -177,21 +212,35 @@ async fn chips_del_compositor_modos_y_modelo() {
     let new_id = resumed["id"].as_str().unwrap().to_string();
     wait_idle(&m2, &new_id).await;
     let txt = fs::read_to_string(&log).unwrap();
-    let load_at = txt.find(&format!("session/load {conv}")).expect("no hubo session/load");
+    let load_at = txt
+        .find(&format!("session/load {conv}"))
+        .expect("no hubo session/load");
     let after = &txt[load_at..];
-    assert!(after.contains(&format!("session/set_mode {conv} plan")), "no se reaplicó el modo: {txt}");
-    assert!(after.contains(&format!("session/set_config_option {conv} model sonnet")), "no se reaplicó el modelo: {txt}");
+    assert!(
+        after.contains(&format!("session/set_mode {conv} plan")),
+        "no se reaplicó el modo: {txt}"
+    );
+    assert!(
+        after.contains(&format!("session/set_config_option {conv} model sonnet")),
+        "no se reaplicó el modelo: {txt}"
+    );
     let s2 = session_of(&m2, &new_id).await;
     assert_eq!(s2["chat_options"]["modes"]["current"], "plan");
     assert_eq!(s2["chat_options"]["model"]["current"], "sonnet");
     let _ = dispatch(&m2, req("session.kill", json!({ "id": new_id }))).await;
 
     // Agente sin modos ni modelo: chat_options null y set_mode da error claro.
-    unsafe { std::env::set_var("FAKE_ACP_NO_MODES", "1"); }
+    unsafe {
+        std::env::set_var("FAKE_ACP_NO_MODES", "1");
+    }
     let plain = create_chat(&m2, &cwd).await;
     let s3 = session_of(&m2, &plain).await;
     assert!(s3["chat_options"].is_null(), "{s3}");
-    let bad = dispatch(&m2, req("chat.set_mode", json!({ "id": plain, "mode_id": "plan" }))).await;
+    let bad = dispatch(
+        &m2,
+        req("chat.set_mode", json!({ "id": plain, "mode_id": "plan" })),
+    )
+    .await;
     assert!(!bad.error.expect("debió fallar").message.is_empty());
     let _ = dispatch(&m2, req("session.kill", json!({ "id": plain }))).await;
     let _ = ChatEvent::AgentMessageEnd;

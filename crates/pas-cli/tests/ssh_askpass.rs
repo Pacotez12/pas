@@ -9,7 +9,10 @@ fn ssh_askpass_is_hidden_from_help() {
         .unwrap();
     assert!(out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(!stdout.contains("ssh-askpass"), "should be hidden: {stdout}");
+    assert!(
+        !stdout.contains("ssh-askpass"),
+        "should be hidden: {stdout}"
+    );
 }
 
 #[test]

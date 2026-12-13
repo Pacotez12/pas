@@ -56,16 +56,38 @@ fn req(method: &str, params: Value) -> Request {
 // Spec docs/superpowers/specs/2026-12-05-pas-p12-puertos.md §1, §2, §5 y criterios 4 y 6. No se cambian para que pasen.
 
 async fn project(mgr: &Manager, dir: &Path) -> String {
-    Command::new("git").args(["init", "-q"]).current_dir(dir).status().unwrap();
-    let r = dispatch(mgr, req(METHOD_PROJECT_ADD, json!({ "path": dir, "name": "p12" }))).await;
+    Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(dir)
+        .status()
+        .unwrap();
+    let r = dispatch(
+        mgr,
+        req(METHOD_PROJECT_ADD, json!({ "path": dir, "name": "p12" })),
+    )
+    .await;
     let p: ProjectInfo = serde_json::from_value(r.result.expect("project.add")).unwrap();
     p.id
 }
 
 async fn create_in(mgr: &Manager, project_id: &str, cwd: &Path) -> String {
-    let r = dispatch(mgr, req(METHOD_SESSION_CREATE, json!({ "command": ["/bin/sh"], "cwd": cwd, "title": "p12", "project_id": project_id }))).await;
+    let r = dispatch(
+        mgr,
+        req(
+            METHOD_SESSION_CREATE,
+            json!({ "command": ["/bin/sh"], "cwd": cwd, "title": "p12", "project_id": project_id }),
+        ),
+    )
+    .await;
     let created: CreateResult = serde_json::from_value(r.result.expect("session.create")).unwrap();
-    dispatch(mgr, req(METHOD_SESSION_WAIT, json!({ "id": created.id, "until": "idle", "timeout_ms": 5000 }))).await;
+    dispatch(
+        mgr,
+        req(
+            METHOD_SESSION_WAIT,
+            json!({ "id": created.id, "until": "idle", "timeout_ms": 5000 }),
+        ),
+    )
+    .await;
     created.id
 }
 
@@ -76,9 +98,15 @@ async fn screen(mgr: &Manager, id: &str) -> String {
 }
 
 async fn ask(mgr: &Manager, id: &str, cmd: &str, needle: &str) -> bool {
-    dispatch(mgr, req(METHOD_SESSION_SEND, json!({ "id": id, "text": cmd }))).await;
+    dispatch(
+        mgr,
+        req(METHOD_SESSION_SEND, json!({ "id": id, "text": cmd })),
+    )
+    .await;
     for _ in 0..40 {
-        if screen(mgr, id).await.contains(needle) { return true; }
+        if screen(mgr, id).await.contains(needle) {
+            return true;
+        }
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
     false
@@ -90,7 +118,17 @@ async fn p12_main_folder_gets_block_8000() {
     let mgr = Manager::new(200);
     let pid = project(&mgr, dir.path()).await;
     let id = create_in(&mgr, &pid, dir.path()).await;
-    assert!(ask(&mgr, &id, "echo puerto=$PAS_PORT segundo=$PAS_PORT_2 rango=$PAS_PORT_RANGE", "puerto=8000 segundo=8001 rango=8000-8009").await, "{}", screen(&mgr, &id).await);
+    assert!(
+        ask(
+            &mgr,
+            &id,
+            "echo puerto=$PAS_PORT segundo=$PAS_PORT_2 rango=$PAS_PORT_RANGE",
+            "puerto=8000 segundo=8001 rango=8000-8009"
+        )
+        .await,
+        "{}",
+        screen(&mgr, &id).await
+    );
 }
 
 #[tokio::test]
@@ -98,12 +136,32 @@ async fn p12_changing_base_applies_to_next_session() {
     let dir = tempdir().unwrap();
     let mgr = Manager::new(200);
     let pid = project(&mgr, dir.path()).await;
-    let r = dispatch(&mgr, req("ports.set", json!({ "project_id": pid, "base": 41000, "size": 10 }))).await;
+    let r = dispatch(
+        &mgr,
+        req(
+            "ports.set",
+            json!({ "project_id": pid, "base": 41000, "size": 10 }),
+        ),
+    )
+    .await;
     assert!(r.error.is_none(), "ports.set: {:?}", r.error);
-    let got = dispatch(&mgr, req("ports.get", json!({ "project_id": pid }))).await.result.expect("ports.get");
+    let got = dispatch(&mgr, req("ports.get", json!({ "project_id": pid })))
+        .await
+        .result
+        .expect("ports.get");
     assert_eq!(got["base"], 41000);
     let id = create_in(&mgr, &pid, dir.path()).await;
-    assert!(ask(&mgr, &id, "echo puerto=$PAS_PORT rango=$PAS_PORT_RANGE", "puerto=41000 rango=41000-41009").await, "{}", screen(&mgr, &id).await);
+    assert!(
+        ask(
+            &mgr,
+            &id,
+            "echo puerto=$PAS_PORT rango=$PAS_PORT_RANGE",
+            "puerto=41000 rango=41000-41009"
+        )
+        .await,
+        "{}",
+        screen(&mgr, &id).await
+    );
 }
 
 #[tokio::test]
@@ -111,10 +169,28 @@ async fn p12_busy_port_of_someone_else_is_not_exported() {
     let dir = tempdir().unwrap();
     let mgr = Manager::new(200);
     let pid = project(&mgr, dir.path()).await;
-    dispatch(&mgr, req("ports.set", json!({ "project_id": pid, "base": 42000, "size": 10 }))).await;
-    let _ajeno = std::net::TcpListener::bind(("127.0.0.1", 42003)).expect("puerto de prueba ocupado de antemano");
+    dispatch(
+        &mgr,
+        req(
+            "ports.set",
+            json!({ "project_id": pid, "base": 42000, "size": 10 }),
+        ),
+    )
+    .await;
+    let _ajeno = std::net::TcpListener::bind(("127.0.0.1", 42003))
+        .expect("puerto de prueba ocupado de antemano");
     let id = create_in(&mgr, &pid, dir.path()).await;
-    assert!(ask(&mgr, &id, "echo tres=[$PAS_PORT_3] cuatro=[$PAS_PORT_4] cinco=[$PAS_PORT_5]", "tres=[42002] cuatro=[] cinco=[42004]").await, "{}", screen(&mgr, &id).await);
+    assert!(
+        ask(
+            &mgr,
+            &id,
+            "echo tres=[$PAS_PORT_3] cuatro=[$PAS_PORT_4] cinco=[$PAS_PORT_5]",
+            "tres=[42002] cuatro=[] cinco=[42004]"
+        )
+        .await,
+        "{}",
+        screen(&mgr, &id).await
+    );
 }
 
 #[tokio::test]
@@ -122,9 +198,19 @@ async fn p12_invalid_base_is_rejected_with_spanish_message() {
     let dir = tempdir().unwrap();
     let mgr = Manager::new(200);
     let pid = project(&mgr, dir.path()).await;
-    let r = dispatch(&mgr, req("ports.set", json!({ "project_id": pid, "base": 80, "size": 10 }))).await;
+    let r = dispatch(
+        &mgr,
+        req(
+            "ports.set",
+            json!({ "project_id": pid, "base": 80, "size": 10 }),
+        ),
+    )
+    .await;
     let msg = r.error.expect("base 80 tiene que fallar").message;
     assert!(msg.contains("entre 1024 y 60000"), "{msg}");
-    let got = dispatch(&mgr, req("ports.get", json!({ "project_id": pid }))).await.result.expect("ports.get");
+    let got = dispatch(&mgr, req("ports.get", json!({ "project_id": pid })))
+        .await
+        .result
+        .expect("ports.get");
     assert_eq!(got["base"], 8000);
 }

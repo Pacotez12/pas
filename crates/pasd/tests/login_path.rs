@@ -6,7 +6,10 @@ use pasd::login_path::{extract_marked_path, merge_path};
 #[test]
 fn agrega_lo_que_falta_al_final_sin_reordenar() {
     assert_eq!(
-        merge_path("/usr/local/bin:/usr/bin", "/home/u/.local/bin:/usr/bin:/home/u/.cargo/bin"),
+        merge_path(
+            "/usr/local/bin:/usr/bin",
+            "/home/u/.local/bin:/usr/bin:/home/u/.cargo/bin"
+        ),
         "/usr/local/bin:/usr/bin:/home/u/.local/bin:/home/u/.cargo/bin"
     );
 }

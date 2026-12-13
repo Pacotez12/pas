@@ -138,27 +138,63 @@ fn busy_same_place_keeps_var() {
 
 #[test]
 fn ignores_ephemeral_and_agent_listeners() {
-    let place = PlaceKey { project_id: "p".into(), worktree_id: None, index: 0 };
+    let place = PlaceKey {
+        project_id: "p".into(),
+        worktree_id: None,
+        index: 0,
+    };
     let root = tempdir().unwrap();
     fs::create_dir_all(root.path().join("123/cwd")).unwrap();
-    symlink(root.path().join("123/cwd"), root.path().join("123/cwd-link")).ok();
-    let places = [PlaceDef { place: place.clone(), path: root.path().join("123/cwd") }];
+    symlink(
+        root.path().join("123/cwd"),
+        root.path().join("123/cwd-link"),
+    )
+    .ok();
+    let places = [PlaceDef {
+        place: place.clone(),
+        path: root.path().join("123/cwd"),
+    }];
     let listeners = vec![
-        pasd::ports::listen::Listener { port: 38161, pid: 123, comm: "claude".into(), cmdline: "claude --acp".into() },
-        pasd::ports::listen::Listener { port: 5000, pid: 123, comm: "python".into(), cmdline: "python -m http.server 5000".into() },
+        pasd::ports::listen::Listener {
+            port: 38161,
+            pid: 123,
+            comm: "claude".into(),
+            cmdline: "claude --acp".into(),
+        },
+        pasd::ports::listen::Listener {
+            port: 5000,
+            pid: 123,
+            comm: "python".into(),
+            cmdline: "python -m http.server 5000".into(),
+        },
     ];
-    let mut pids = HashMap::new(); pids.insert(123, place.clone());
-    let result = attribute(&ProcRoot(root.path().into()), &listeners, &places, PortCfg::default(), &pids, &HashMap::new());
+    let mut pids = HashMap::new();
+    pids.insert(123, place.clone());
+    let result = attribute(
+        &ProcRoot(root.path().into()),
+        &listeners,
+        &places,
+        PortCfg::default(),
+        &pids,
+        &HashMap::new(),
+    );
     assert_eq!(result[&place].len(), 1);
     assert_eq!(result[&place][0].port, 5000);
 }
 
 #[test]
 fn keeps_high_port_inside_assigned_block() {
-    let place = PlaceKey { project_id: "p".into(), worktree_id: None, index: 0 };
+    let place = PlaceKey {
+        project_id: "p".into(),
+        worktree_id: None,
+        index: 0,
+    };
     let root = tempdir().unwrap();
     fs::create_dir_all(root.path().join("123/cwd")).unwrap();
-    let places = [PlaceDef { place: place.clone(), path: root.path().join("123/cwd") }];
+    let places = [PlaceDef {
+        place: place.clone(),
+        path: root.path().join("123/cwd"),
+    }];
     let listeners = vec![pasd::ports::listen::Listener {
         port: 38161,
         pid: 123,
@@ -171,11 +207,17 @@ fn keeps_high_port_inside_assigned_block() {
         &ProcRoot(root.path().into()),
         &listeners,
         &places,
-        PortCfg { base: 38160, size: 2 },
+        PortCfg {
+            base: 38160,
+            size: 2,
+        },
         &pids,
         &HashMap::new(),
     );
-    assert_eq!(result[&place].iter().map(|p| p.port).collect::<Vec<_>>(), vec![38161]);
+    assert_eq!(
+        result[&place].iter().map(|p| p.port).collect::<Vec<_>>(),
+        vec![38161]
+    );
 }
 
 #[test]

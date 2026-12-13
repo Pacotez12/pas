@@ -23,7 +23,12 @@ pub fn extract_marked_path(output: &str) -> Option<String> {
 pub fn login_shell_path() -> Option<String> {
     let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty())?;
     let out = std::process::Command::new("timeout")
-        .args(["3", &shell, "-lic", &format!("printf '{MARK}%s{MARK}' \"$PATH\"")])
+        .args([
+            "3",
+            &shell,
+            "-lic",
+            &format!("printf '{MARK}%s{MARK}' \"$PATH\""),
+        ])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .output()

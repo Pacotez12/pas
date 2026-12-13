@@ -428,7 +428,10 @@ async fn chat_sessions_have_no_last_line() {
 async fn terminal_gets_color_env_even_if_pasd_has_no_term() {
     if std::env::var_os("PAS_TERM_TEST_CHILD").is_none() {
         let status = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "terminal_gets_color_env_even_if_pasd_has_no_term"])
+            .args([
+                "--exact",
+                "terminal_gets_color_env_even_if_pasd_has_no_term",
+            ])
             .env("PAS_TERM_TEST_CHILD", "1")
             .env_remove("TERM")
             .env_remove("COLORTERM")
@@ -468,7 +471,10 @@ async fn terminal_gets_color_env_even_if_pasd_has_no_term() {
         .await
         .unwrap();
     let out = s.read(Some(3));
-    assert!(out.contains("screen-256color"), "TERM explícito pisado: {out:?}");
+    assert!(
+        out.contains("screen-256color"),
+        "TERM explícito pisado: {out:?}"
+    );
     s.kill();
 }
 
@@ -483,13 +489,25 @@ fn render_history_turns_tui_stream_into_plain_lines() {
     let out = pasd::session::render_terminal_history(raw, 130, 40);
     let text = String::from_utf8_lossy(&out);
     let plain = String::from_utf8(strip_ansi(&out)).unwrap();
-    assert!(plain.contains("  Ese era el bug"), "líneas mal armadas: {plain:?}");
-    assert!(plain.contains("  Causa: mouse"), "segunda línea mal armada: {plain:?}");
+    assert!(
+        plain.contains("  Ese era el bug"),
+        "líneas mal armadas: {plain:?}"
+    );
+    assert!(
+        plain.contains("  Causa: mouse"),
+        "segunda línea mal armada: {plain:?}"
+    );
     for modo in ["\x1b[?1049h", "\x1b[?1000h", "\x1b[?1003h", "\x1b[?2004h"] {
         assert!(!text.contains(modo), "quedó un modo de terminal {modo:?}");
     }
-    assert!(text.contains("\x1b[31m") || text.contains(";31m"), "perdió el color: {text:?}");
-    assert!(!plain.ends_with("\r\n\r\n"), "no debe dejar filas vacías al final");
+    assert!(
+        text.contains("\x1b[31m") || text.contains(";31m"),
+        "perdió el color: {text:?}"
+    );
+    assert!(
+        !plain.ends_with("\r\n\r\n"),
+        "no debe dejar filas vacías al final"
+    );
     // Volver a dibujar lo ya dibujado no lo cambia (se guarda de nuevo al cerrar).
     assert_eq!(pasd::session::render_terminal_history(&out, 130, 40), out);
 }

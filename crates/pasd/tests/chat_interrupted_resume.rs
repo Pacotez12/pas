@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pas_core::protocol::{
-    ChatEvent, METHOD_CHAT_HISTORY, METHOD_CHAT_PROMPT, METHOD_SESSION_CREATE,
-    METHOD_SESSION_LIST, Request,
+    ChatEvent, METHOD_CHAT_HISTORY, METHOD_CHAT_PROMPT, METHOD_SESSION_CREATE, METHOD_SESSION_LIST,
+    Request,
 };
 use pasd::manager::Manager;
 use pasd::rpc::dispatch;
@@ -104,7 +104,11 @@ async fn chat_interrumpido_conserva_historial_y_se_retoma_con_load_session() {
     unsafe {
         std::env::set_var(
             "PATH",
-            format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()),
+            format!(
+                "{}:{}",
+                bin.display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
         );
         std::env::set_var("FAKE_ACP_LOG", &log);
     }
@@ -170,9 +174,9 @@ async fn chat_interrumpido_conserva_historial_y_se_retoma_con_load_session() {
         "falta mensaje del usuario en historial restaurado: {history:?}"
     );
     assert!(
-        history
-            .iter()
-            .any(|e| matches!(e, ChatEvent::AgentChunk { text } if text.contains("primer mensaje"))),
+        history.iter().any(
+            |e| matches!(e, ChatEvent::AgentChunk { text } if text.contains("primer mensaje"))
+        ),
         "falta respuesta del agente en historial restaurado: {history:?}"
     );
 

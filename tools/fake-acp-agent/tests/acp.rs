@@ -9,8 +9,8 @@ use agent_client_protocol::v1::schema::{
     PermissionOptionKind, PromptRequest, RequestPermissionOutcome, RequestPermissionRequest,
     RequestPermissionResponse, SelectedPermissionOutcome, SessionConfigKind,
     SessionConfigOptionValue, SessionConfigValueId, SessionNotification, SessionUpdate,
-    SetSessionConfigOptionRequest, SetSessionModeRequest, StopReason, TextContent,
-    ToolCallContent, ToolCallStatus,
+    SetSessionConfigOptionRequest, SetSessionModeRequest, StopReason, TextContent, ToolCallContent,
+    ToolCallStatus,
 };
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client};
 
@@ -374,8 +374,15 @@ async fn advertises_modes_and_model_and_logs_changes() {
 
             let modes = session.modes.expect("expected default modes");
             assert_eq!(modes.current_mode_id.0.as_ref(), "default");
-            let mode_ids: Vec<&str> = modes.available_modes.iter().map(|m| m.id.0.as_ref()).collect();
-            assert_eq!(mode_ids, ["default", "acceptEdits", "plan", "bypassPermissions"]);
+            let mode_ids: Vec<&str> = modes
+                .available_modes
+                .iter()
+                .map(|m| m.id.0.as_ref())
+                .collect();
+            assert_eq!(
+                mode_ids,
+                ["default", "acceptEdits", "plan", "bypassPermissions"]
+            );
 
             let config_options = session
                 .config_options
@@ -419,7 +426,10 @@ async fn advertises_modes_and_model_and_logs_changes() {
         .expect("modes and model handshake should succeed");
 
     let log_txt = std::fs::read_to_string(&log_path).unwrap();
-    assert!(log_txt.contains("session/set_mode fake-session-1 plan"), "{log_txt}");
+    assert!(
+        log_txt.contains("session/set_mode fake-session-1 plan"),
+        "{log_txt}"
+    );
     assert!(
         log_txt.contains("session/set_config_option fake-session-1 model sonnet"),
         "{log_txt}"

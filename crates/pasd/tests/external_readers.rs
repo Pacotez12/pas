@@ -54,25 +54,56 @@ fn lista_externa_deduplica_cuentas_y_no_deja_que_una_cuenta_llene_el_limite() {
     let td = tempdir().unwrap();
     let claude = td.path().join("claude");
     let agy = td.path().join("agy");
-    fs::create_dir_all(claude.join("projects/p")) .unwrap();
-    fs::create_dir_all(agy.join("antigravity-cli")) .unwrap();
-    fs::write(claude.join("projects/p/shared.jsonl"), r#"{"cwd":"/tmp/repo","customTitle":"Compartida"}
-"#).unwrap();
+    fs::create_dir_all(claude.join("projects/p")).unwrap();
+    fs::create_dir_all(agy.join("antigravity-cli")).unwrap();
+    fs::write(
+        claude.join("projects/p/shared.jsonl"),
+        r#"{"cwd":"/tmp/repo","customTitle":"Compartida"}
+"#,
+    )
+    .unwrap();
     let history = agy.join("antigravity-cli/history.jsonl");
     let mut agy_lines = String::new();
-    for i in 0..3 { agy_lines.push_str(&format!(r#"{{"id":"agy-{i}","updatedAt":{},"cwd":"/tmp/repo"}}
-"#, 2_000 + i)); }
+    for i in 0..3 {
+        agy_lines.push_str(&format!(
+            r#"{{"id":"agy-{i}","updatedAt":{},"cwd":"/tmp/repo"}}
+"#,
+            2_000 + i
+        ));
+    }
     fs::write(history, agy_lines).unwrap();
-    let account = |id: &str, agent: AgentKind, config_dir: &std::path::Path, owned: bool| AccountInfo {
-        id: id.into(), agent, name: id.into(), config_dir: config_dir.into(), owned,
-        created_at: 0, hooks_installed: false, identity: None, color: String::new(),
-    };
-    let items = list_all(&[
-        account("claude-owner", AgentKind::Claude, &claude, true),
-        account("claude-copy", AgentKind::Claude, &claude, false),
-        account("agy", AgentKind::Agy, &agy, true),
-    ], &[]);
+    let account =
+        |id: &str, agent: AgentKind, config_dir: &std::path::Path, owned: bool| AccountInfo {
+            id: id.into(),
+            agent,
+            name: id.into(),
+            config_dir: config_dir.into(),
+            owned,
+            created_at: 0,
+            hooks_installed: false,
+            identity: None,
+            color: String::new(),
+        };
+    let items = list_all(
+        &[
+            account("claude-owner", AgentKind::Claude, &claude, true),
+            account("claude-copy", AgentKind::Claude, &claude, false),
+            account("agy", AgentKind::Agy, &agy, true),
+        ],
+        &[],
+    );
     assert_eq!(items.iter().filter(|i| i.id == "shared").count(), 1);
-    assert_eq!(items.iter().find(|i| i.id == "shared").unwrap().account_id.as_deref(), Some("claude-owner"));
-    assert_eq!(items.iter().filter(|i| i.agent == AgentKind::Agy).count(), 3);
+    assert_eq!(
+        items
+            .iter()
+            .find(|i| i.id == "shared")
+            .unwrap()
+            .account_id
+            .as_deref(),
+        Some("claude-owner")
+    );
+    assert_eq!(
+        items.iter().filter(|i| i.agent == AgentKind::Agy).count(),
+        3
+    );
 }

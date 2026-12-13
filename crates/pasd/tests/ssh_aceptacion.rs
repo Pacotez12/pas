@@ -12,7 +12,7 @@
 use std::fs;
 use std::time::Instant;
 
-use pasd::ssh::askpass::{classify, PromptKind};
+use pasd::ssh::askpass::{PromptKind, classify};
 use pasd::ssh::hosts::{parse_config_hosts, resolve};
 use pasd::ssh::master::reconnect_delays;
 use tempfile::tempdir;
@@ -26,7 +26,11 @@ fn hosts_siguen_include_y_saltean_comodines() {
         "Include conf.d/*.conf\nInclude no-existe.conf\n\nHost srv-alfa\n  HostName 192.0.2.10\n  User root\n\nHost *.interno !bastion web-? \n  User x\n\nHost srv-prod demo\n  HostName 10.0.0.5\n\nHost *\n  ServerAliveInterval 30\nMatch host foo\n  User y\n",
     )
     .unwrap();
-    fs::write(d.path().join("conf.d/a.conf"), "Host srv-delta\n  HostName 192.0.2.20\nHost srv-alfa\n").unwrap();
+    fs::write(
+        d.path().join("conf.d/a.conf"),
+        "Host srv-delta\n  HostName 192.0.2.20\nHost srv-alfa\n",
+    )
+    .unwrap();
     let hosts = parse_config_hosts(&d.path().join("config"));
     assert_eq!(hosts, vec!["srv-delta", "srv-alfa", "srv-prod", "demo"]);
 }
@@ -35,10 +39,17 @@ fn hosts_siguen_include_y_saltean_comodines() {
 fn resolve_usa_ssh_g_sin_conectar() {
     let d = tempdir().unwrap();
     let cfg = d.path().join("config");
-    fs::write(&cfg, "Host srv-alfa\n  HostName 192.0.2.10\n  User root\n  Port 2222\n").unwrap();
+    fs::write(
+        &cfg,
+        "Host srv-alfa\n  HostName 192.0.2.10\n  User root\n  Port 2222\n",
+    )
+    .unwrap();
     let t = Instant::now();
     let r = resolve(Some(&cfg), "srv-alfa").expect("resolve");
-    assert_eq!((r.hostname.as_str(), r.user.as_str(), r.port), ("192.0.2.10", "root", 2222));
+    assert_eq!(
+        (r.hostname.as_str(), r.user.as_str(), r.port),
+        ("192.0.2.10", "root", 2222)
+    );
     assert!(t.elapsed().as_secs() < 5);
 }
 
@@ -48,7 +59,10 @@ fn alias_que_empieza_con_guion_no_es_un_flag() {
     let cfg = d.path().join("config");
     fs::write(&cfg, "Host -oProxyCommand=touch\n  HostName 10.9.9.9\n").unwrap();
     let marca = d.path().join("pwned");
-    let _ = resolve(Some(&cfg), &format!("-oProxyCommand=touch {}", marca.display()));
+    let _ = resolve(
+        Some(&cfg),
+        &format!("-oProxyCommand=touch {}", marca.display()),
+    );
     assert!(!marca.exists(), "el alias se interpretó como opción de ssh");
 }
 
@@ -58,7 +72,10 @@ fn error_de_configuracion_claro() {
     let cfg = d.path().join("config");
     fs::write(&cfg, "Host roto\n  Port no-es-numero\n").unwrap();
     let e = resolve(Some(&cfg), "roto").unwrap_err().to_string();
-    assert!(e.starts_with("No pude leer la configuración SSH de roto: "), "{e}");
+    assert!(
+        e.starts_with("No pude leer la configuración SSH de roto: "),
+        "{e}"
+    );
 }
 
 #[test]
@@ -68,14 +85,24 @@ fn escalera_de_reconexion() {
 
 #[test]
 fn clasifica_los_pedidos_de_ssh() {
-    assert_eq!(classify("root@192.0.2.10's password: "), PromptKind::Password);
-    assert_eq!(classify("Enter passphrase for key '/home/u/.ssh/id_ed25519': "), PromptKind::Passphrase);
     assert_eq!(
-        classify("The authenticity of host 'gt (10.0.0.5)' can't be established.\nED25519 key fingerprint is SHA256:abc.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? "),
+        classify("root@192.0.2.10's password: "),
+        PromptKind::Password
+    );
+    assert_eq!(
+        classify("Enter passphrase for key '/home/u/.ssh/id_ed25519': "),
+        PromptKind::Passphrase
+    );
+    assert_eq!(
+        classify(
+            "The authenticity of host 'gt (10.0.0.5)' can't be established.\nED25519 key fingerprint is SHA256:abc.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? "
+        ),
         PromptKind::HostKeyNew
     );
     assert_eq!(
-        classify("@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n"),
+        classify(
+            "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n"
+        ),
         PromptKind::HostKeyChanged
     );
     assert_eq!(classify("Verification code: "), PromptKind::Otp);

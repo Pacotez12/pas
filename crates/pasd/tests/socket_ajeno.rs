@@ -5,14 +5,22 @@ use std::time::{Duration, Instant};
 
 fn start(dir: &Path, sock: &Path, data: &str) -> Child {
     let child = Command::new(env!("CARGO_BIN_EXE_pasd"))
-        .arg("--socket").arg(sock)
-        .arg("--data-dir").arg(dir.join(data))
-        .env("HOME", dir).env("XDG_CONFIG_HOME", dir.join("cfg")).env("XDG_DATA_HOME", dir.join("data"))
+        .arg("--socket")
+        .arg(sock)
+        .arg("--data-dir")
+        .arg(dir.join(data))
+        .env("HOME", dir)
+        .env("XDG_CONFIG_HOME", dir.join("cfg"))
+        .env("XDG_DATA_HOME", dir.join("data"))
         .env("XDG_RUNTIME_DIR", dir)
-        .spawn().expect("no arrancó pasd");
+        .spawn()
+        .expect("no arrancó pasd");
     let t0 = Instant::now();
     while !sock.exists() {
-        assert!(t0.elapsed() < Duration::from_secs(10), "pasd no creó el socket");
+        assert!(
+            t0.elapsed() < Duration::from_secs(10),
+            "pasd no creó el socket"
+        );
         std::thread::sleep(Duration::from_millis(50));
     }
     child
