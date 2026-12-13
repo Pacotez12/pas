@@ -154,3 +154,25 @@ describe("UsageView: carpetas fuera de proyectos", () => {
     expect(html).not.toContain("chico-dos");
   });
 });
+
+describe("gráfico por día con 30 días", () => {
+  it("no fuerza un ancho mínimo por día que desborde la vista", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("./usage.css", import.meta.url), "utf8");
+    const day = css.match(/\.usage-day\{[^}]*\}/)?.[0] ?? "";
+    expect(day).toContain("min-width:0");
+    expect(css).toContain(".usage-chart{");
+    expect(css.match(/\.usage-chart\{[^}]*\}/)?.[0]).toContain("min-width:0");
+    // El mapa de horas tampoco puede forzar 24 columnas de ancho fijo.
+    expect(css).toContain("repeat(24,minmax(0,1fr))");
+  });
+
+  it("con más de 14 días rotula solo cada 5 días con el número del día, contando desde el último", async () => {
+    const { dayAxisLabel } = await import("./UsageView");
+    const ts = Date.UTC(2026, 11, 13, 12) / 1000;
+    expect(dayAxisLabel(29, 30, ts)).toBe("13");
+    expect(dayAxisLabel(24, 30, ts)).toBe("13");
+    expect(dayAxisLabel(28, 30, ts)).toBe("");
+    expect(dayAxisLabel(3, 7, ts)).toBe("dom");
+  });
+});

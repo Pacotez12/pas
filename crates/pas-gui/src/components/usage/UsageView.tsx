@@ -93,7 +93,7 @@ function DailyChart({ days, previousDays, projects }: { days: UsageDay[]; previo
                   <i style={{ height: `${Math.max(4, (day.output / max) * 100)}%` }} />
                   <i className="is-previous" style={{ height: `${Math.max(3, ((previousDays[index]?.output ?? 0) / max) * 100)}%` }} />
                 </div>
-                <small>{new Date(day.ts * 1000).toLocaleDateString("es-PY", { weekday: "short" }).replace(".", "")}</small>
+                <small>{dayAxisLabel(index, days.length, day.ts)}</small>
               </div>
             );
           })
@@ -101,6 +101,13 @@ function DailyChart({ days, previousDays, projects }: { days: UsageDay[]; previo
       </div>
     </section>
   );
+}
+
+/** Rótulo del eje: día de la semana si entran; con muchos días, el número cada 5 desde el último. */
+export function dayAxisLabel(index: number, count: number, ts: number): string {
+  const date = new Date(ts * 1000);
+  if (count <= 14) return date.toLocaleDateString("es-PY", { weekday: "short" }).replace(".", "");
+  return (count - 1 - index) % 5 === 0 ? String(date.getDate()) : "";
 }
 
 function ProjectDonut({ items }: { items: UsageDisplayItem[] }) {
