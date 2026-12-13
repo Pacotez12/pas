@@ -3129,7 +3129,7 @@ dependencies = [
 
 [[package]]
 name = "pas-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -3141,7 +3141,7 @@ dependencies = [
 
 [[package]]
 name = "pas-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "serde",
@@ -3153,7 +3153,7 @@ dependencies = [
 
 [[package]]
 name = "pas-gui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "pas-core",
@@ -3173,7 +3173,7 @@ dependencies = [
 
 [[package]]
 name = "pasd"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "agent-client-protocol",
  "base64 0.22.1",
