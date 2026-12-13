@@ -28,6 +28,7 @@ use pas_core::protocol::{
 use pas_core::socket::socket_path as default_socket_path;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 
@@ -71,6 +72,7 @@ pub(crate) fn expand_fake_arithmetic(text: &str) -> String {
 
 const EVENTS_BROADCAST_CAPACITY: usize = 1024;
 use crate::session::SESSION_HISTORY_LIMIT;
+const SNAPSHOT_VERSION: u32 = 1;
 
 const CLAUDE_USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 const CLAUDE_POLL_INTERVAL: Duration = Duration::from_secs(300);
@@ -129,6 +131,14 @@ struct SessionMeta {
     exit_code: Option<i32>,
     #[serde(default)]
     history_truncated: bool,
+    #[serde(default)]
+    snapshot_version: Option<u32>,
+    #[serde(default)]
+    snapshot_sha256: Option<String>,
+}
+
+fn snapshot_sha256(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
 }
 
 pub struct Manager {
@@ -566,7 +576,7 @@ impl Manager {
             let Ok(meta_text) = fs::read_to_string(dir.join("meta.json")) else {
                 continue;
             };
-            let Ok(meta) = serde_json::from_str::<SessionMeta>(&meta_text) else {
+            let Ok(mut meta) = serde_json::from_str::<SessionMeta>(&meta_text) else {
                 continue;
             };
             if let Some(ended_at) = meta.ended_at
@@ -584,15 +594,40 @@ impl Manager {
             } else {
                 match fs::read(dir.join("pantalla.txt")) {
                     Ok(raw) if !raw.contains(&0) && std::str::from_utf8(&raw).is_ok() => {
-                        // Copias viejas guardaban el flujo crudo; dibujarlo lo deja legible en cualquier ancho.
-                        let history = crate::session::render_terminal_history(
-                            &raw,
-                            crate::session::guess_history_cols(&raw),
-                            50,
-                        );
-                        let truncated =
-                            meta.history_truncated || history.len() > SESSION_HISTORY_LIMIT;
-                        (history, truncated, Vec::new())
+                        let checksum = snapshot_sha256(&raw);
+                        let valid = match (&meta.snapshot_version, &meta.snapshot_sha256) {
+                            (_, None) => {
+                                meta.snapshot_version = Some(SNAPSHOT_VERSION);
+                                meta.snapshot_sha256 = Some(checksum.clone());
+                                if let Ok(bytes) = serde_json::to_vec_pretty(&meta) {
+                                    let _ = write_file_atomic(&dir.join("meta.json"), &bytes);
+                                }
+                                true
+                            }
+                            (Some(version), Some(expected))
+                                if *version == SNAPSHOT_VERSION && expected == &checksum =>
+                            {
+                                true
+                            }
+                            _ => false,
+                        };
+                        if !valid {
+                            (
+                                UNREADABLE_HISTORY_NOTICE.as_bytes().to_vec(),
+                                meta.history_truncated,
+                                Vec::new(),
+                            )
+                        } else {
+                            // Copias viejas guardaban el flujo crudo; dibujarlo lo deja legible en cualquier ancho.
+                            let history = crate::session::render_terminal_history(
+                                &raw,
+                                crate::session::guess_history_cols(&raw),
+                                50,
+                            );
+                            let truncated =
+                                meta.history_truncated || history.len() > SESSION_HISTORY_LIMIT;
+                            (history, truncated, Vec::new())
+                        }
                     }
                     Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                         (Vec::new(), meta.history_truncated, Vec::new())
@@ -645,6 +680,18 @@ impl Manager {
             SessionState::Exited { code } => (Some(crate::quota::now_unix_secs() as u64), code),
             _ => (None, None),
         };
+        let history = session.history_for_persistence();
+        let (history, truncated) = if history.len() > SESSION_HISTORY_LIMIT {
+            let start = history.len() - SESSION_HISTORY_LIMIT;
+            let start = history[start..]
+                .iter()
+                .position(|b| *b == b'\n')
+                .map(|p| start + p + 1)
+                .unwrap_or(start);
+            (history[start..].to_vec(), true)
+        } else {
+            (history, session.scrollback_full())
+        };
         let meta = SessionMeta {
             id: info.id.clone(),
             title: info.title,
@@ -659,6 +706,8 @@ impl Manager {
             ended_at,
             exit_code,
             history_truncated: info.history_truncated,
+            snapshot_version: Some(SNAPSHOT_VERSION),
+            snapshot_sha256: Some(snapshot_sha256(&history)),
         };
         if let Some(opts) = session.chat_options() {
             if let Some(ref modes) = opts.modes {
@@ -673,18 +722,6 @@ impl Manager {
         if let Ok(bytes) = serde_json::to_vec_pretty(&meta) {
             let _ = write_file_atomic(&dir.join("meta.json"), &bytes);
         }
-        let history = session.history_for_persistence();
-        let (history, truncated) = if history.len() > SESSION_HISTORY_LIMIT {
-            let start = history.len() - SESSION_HISTORY_LIMIT;
-            let start = history[start..]
-                .iter()
-                .position(|b| *b == b'\n')
-                .map(|p| start + p + 1)
-                .unwrap_or(start);
-            (history[start..].to_vec(), true)
-        } else {
-            (history, session.scrollback_full())
-        };
         if truncated {
             if let Ok(bytes) = fs::read(dir.join("meta.json"))
                 && let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&bytes)
@@ -5350,6 +5387,8 @@ mod tests {
             ended_at: None,
             exit_code: None,
             history_truncated: false,
+            snapshot_version: None,
+            snapshot_sha256: None,
         };
         fs::write(
             dir.join("meta.json"),
@@ -5403,6 +5442,105 @@ mod tests {
             !dir.join("pantalla.txt.tmp").exists(),
             "no debe quedar pantalla.txt.tmp después de persistir"
         );
+    }
+
+    #[tokio::test]
+    async fn snapshot_meta_records_version_and_checksum() {
+        let td = tempdir().unwrap();
+        let cwd = td.path().join("repo");
+        fs::create_dir_all(&cwd).unwrap();
+        let dir = td.path().join("sessions").join("ses-checksum");
+        write_test_meta(&dir, "ses-checksum", &cwd);
+
+        let mgr = Manager::with_paths(
+            200,
+            Store::open_in_memory().unwrap(),
+            Some(td.path().join("accounts")),
+            None,
+        );
+        let session = Session::restore(
+            "ses-checksum".to_string(),
+            "test-ses-checksum".to_string(),
+            cwd,
+            vec!["/bin/sh".to_string()],
+            1_700_000_000,
+            SessionState::Interrupted,
+            None,
+            None,
+            Mode::Terminal,
+            None,
+            b"historial-con-checksum".to_vec(),
+            false,
+            Vec::new(),
+        );
+
+        mgr.persist_session(&session);
+
+        let meta: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("meta.json")).unwrap()).unwrap();
+        assert_eq!(meta["snapshot_version"], 1);
+        assert_eq!(
+            meta["snapshot_sha256"],
+            "b9e3ff280105c95e37f0ca057d5a2f2fe38f15485cee31c216e8e1a965467656"
+        );
+    }
+
+    #[tokio::test]
+    async fn legacy_snapshot_without_checksum_is_migrated() {
+        let td = tempdir().unwrap();
+        let cwd = td.path().join("repo");
+        fs::create_dir_all(&cwd).unwrap();
+        let dir = td.path().join("sessions").join("ses-legacy");
+        write_test_meta(&dir, "ses-legacy", &cwd);
+        fs::write(dir.join("pantalla.txt"), b"historial-viejo").unwrap();
+
+        let mgr = Manager::with_paths(
+            200,
+            Store::open_in_memory().unwrap(),
+            Some(td.path().join("accounts")),
+            None,
+        );
+
+        let restored = mgr.get("ses-legacy").expect("sesión restaurada");
+        assert_eq!(restored.read(None), "historial-viejo");
+        let meta: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("meta.json")).unwrap()).unwrap();
+        assert_eq!(meta["snapshot_version"], 1);
+        assert_eq!(
+            meta["snapshot_sha256"],
+            "cb98c6e9f25b4a4e55255c427f9910f2dc43362c158749038131adc75deb0a35"
+        );
+    }
+
+    #[tokio::test]
+    async fn changed_snapshot_byte_restores_with_notice() {
+        let td = tempdir().unwrap();
+        let cwd = td.path().join("repo");
+        fs::create_dir_all(&cwd).unwrap();
+        let dir = td.path().join("sessions").join("ses-damaged");
+        write_test_meta(&dir, "ses-damaged", &cwd);
+        fs::write(dir.join("pantalla.txt"), b"historial-original").unwrap();
+
+        let mut meta: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("meta.json")).unwrap()).unwrap();
+        meta["snapshot_version"] = serde_json::json!(1);
+        meta["snapshot_sha256"] =
+            serde_json::json!("f1c7a6c6f72f1e0f2c1b4cb0a4f7d7ce4f8b4d1e0c4d4e9f6e8a2e2f0d1c3b5a");
+        fs::write(
+            dir.join("meta.json"),
+            serde_json::to_vec_pretty(&meta).unwrap(),
+        )
+        .unwrap();
+        fs::write(dir.join("pantalla.txt"), b"historial-cambiado").unwrap();
+
+        let mgr = Manager::with_paths(
+            200,
+            Store::open_in_memory().unwrap(),
+            Some(td.path().join("accounts")),
+            None,
+        );
+        let restored = mgr.get("ses-damaged").expect("sesión restaurada");
+        assert_eq!(restored.read(None), UNREADABLE_HISTORY_NOTICE);
     }
 
     #[tokio::test]
