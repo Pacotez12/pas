@@ -197,15 +197,6 @@ impl SshManager {
         true
     }
 
-    fn set_state(&self, host_id: &str, state: SshHostState) {
-        {
-            let mut map = self.runtimes.lock().expect("runtimes lock poisoned");
-            let rt = map.entry(host_id.to_string()).or_default();
-            rt.state = state.clone();
-        }
-        self.emit_state(host_id, &state);
-    }
-
     pub fn master_pid(&self, host_id: &str) -> Option<u32> {
         self.runtimes
             .lock()

@@ -473,7 +473,6 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
             #[derive(serde::Deserialize)]
             struct Params {
                 session_id: String,
-                context: String,
                 text: String,
             }
             let p: Params = parse_params(req.params)?;
@@ -494,7 +493,6 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
             struct Params {
                 session_id: String,
                 target: Value,
-                context: String,
                 text: String,
                 deliver: String,
             }
