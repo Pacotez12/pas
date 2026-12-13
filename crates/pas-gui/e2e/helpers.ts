@@ -265,6 +265,36 @@ export class E2EContext {
     return binDir;
   }
 
+  /**
+   * Siembra 30 días de uso de agy en el HOME de prueba (una conversación con un turno
+   * y una respuesta por día, en `cwd`), para que la vista Uso tenga gráfico y mapa de horas.
+   */
+  seedUsageData(cwd: string): void {
+    const base = path.join(this.homeDir, ".gemini", "antigravity-cli");
+    const convId = "e2e-uso";
+    const logs = path.join(base, "brain", convId, ".system_generated", "logs");
+    fs.mkdirSync(logs, { recursive: true });
+    fs.writeFileSync(path.join(base, "history.jsonl"), JSON.stringify({ conversationId: convId, workspace: cwd }) + "\n");
+    const lines: string[] = [];
+    const now = Date.now();
+    for (let day = 0; day < 30; day++) {
+      // Horas y tamaños variados para que el mapa de horas y las barras no queden uniformes.
+      const ts = new Date(now - day * 86_400_000 - ((day * 5) % 14) * 3_600_000);
+      lines.push(JSON.stringify({ type: "USER_INPUT", created_at: ts.toISOString() }));
+      const answer = new Date(ts.getTime() + 60_000).toISOString();
+      lines.push(
+        JSON.stringify({
+          type: "PLANNER_RESPONSE",
+          created_at: answer,
+          input_tokens: 40_000 + day * 1_500,
+          cache_read_tokens: 30_000,
+          output_tokens: 2_000 + ((day * 7_919) % 90_000),
+        }),
+      );
+    }
+    fs.writeFileSync(path.join(logs, "transcript.jsonl"), lines.join("\n") + "\n");
+  }
+
   private baseEnv(): NodeJS.ProcessEnv {
     const currentPath = process.env.PATH ?? "";
     const env: NodeJS.ProcessEnv = {

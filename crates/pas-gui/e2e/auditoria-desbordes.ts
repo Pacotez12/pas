@@ -5,7 +5,7 @@ type B = WebdriverIO.Browser;
 export interface OverflowIssue {
   selector: string;
   text: string;
-  kind: "sale-del-padre" | "cortado" | "pisado";
+  kind: "sale-del-padre" | "cortado" | "pisado" | "scroll-lateral";
   px: number;
 }
 
@@ -77,6 +77,17 @@ export async function auditOverflow(browser: B, rootSelector = "body"): Promise<
           out.push({ selector: describe(el), text, kind: "cortado", px: h.scrollWidth - h.clientWidth });
         }
       }
+    }
+
+    // scroll-lateral: un contenedor con scroll que quedó más ancho que su caja (la vista se corre
+    // de costado). Los scrollers horizontales a propósito llevan data-scroll-x.
+    for (const el of root.querySelectorAll("*")) {
+      if (el.closest("svg, .xterm, textarea, input, pre, code, .pas-md, [data-scroll-x]")) continue;
+      const h = el as HTMLElement;
+      if (h.scrollWidth <= h.clientWidth + 1 || !visible(el)) continue;
+      const cs = getComputedStyle(h);
+      if (!/(auto|scroll)/.test(cs.overflowX)) continue;
+      out.push({ selector: describe(el) + (h.className ? ` .${String(h.className).split(" ")[0]}` : ""), text: "", kind: "scroll-lateral", px: h.scrollWidth - h.clientWidth });
     }
 
     // pisado: botones/chips hermanos que se intersectan.

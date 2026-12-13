@@ -47,6 +47,8 @@ describe("Sin desbordes", () => {
     try {
       const repo = repoConRamaLarga(ctx);
       ctx.createFakeAcpAdapterAlias("claude-agent-acp", []);
+      // Con datos de uso de 30 días: sin datos, Uso no dibuja el gráfico ni el mapa de horas.
+      ctx.seedUsageData(repo);
       await ctx.startPasd();
       const b = await ctx.openApp();
       await b.setWindowSize(1600, 1000);
@@ -106,6 +108,12 @@ describe("Sin desbordes", () => {
           for (const [tid, name] of [["sidebar-usage-nav", "uso"], ["sidebar-recurring-nav", "recurrentes"]] as const) {
             await b.$(`[data-testid="${tid}"]`).click();
             await b.pause(400);
+            if (name === "uso") {
+              await clickByText(b, ".usage-segment button", "30d");
+              await b.$(".usage-day").waitForDisplayed({ timeout: 15_000, timeoutMsg: "Uso no mostró el gráfico por día con los datos sembrados" });
+              const dias = (await b.$$(".usage-day")).length;
+              expect(dias, "días en el gráfico de 30d").toBeGreaterThanOrEqual(28);
+            }
             await check(name, w, collapsed);
           }
           // Cada sección de Ajustes.
