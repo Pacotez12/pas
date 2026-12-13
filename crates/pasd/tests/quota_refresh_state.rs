@@ -280,3 +280,160 @@ async fn quota_refresh_state_tracks_oauth_statusline_and_agy_failure_backoff() {
     assert_eq!(after_report[0].source.as_deref(), Some("statusline"));
     assert!(!after_report[0].waiting);
 }
+
+async fn mock_claude_sequence(
+    responses: Vec<(u16, String, Value)>,
+) -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/api/oauth/usage", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen2 = Arc::clone(&seen);
+    let queue = Arc::new(Mutex::new(std::collections::VecDeque::from(responses)));
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            let mut buf = vec![0u8; 8 * 1024];
+            let n = sock.read(&mut buf).await.unwrap_or(0);
+            seen2
+                .lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&buf[..n]).to_string());
+            let (status, extra, body) = {
+                let mut q = queue.lock().unwrap();
+                if q.len() > 1 {
+                    q.pop_front().unwrap()
+                } else {
+                    q.front().cloned().unwrap()
+                }
+            };
+            let b = body.to_string();
+            let reason = if status == 200 {
+                "OK"
+            } else {
+                "Too Many Requests"
+            };
+            let resp = format!(
+                "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n{extra}connection: close\r\n\r\n{b}",
+                b.len()
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+            let _ = sock.shutdown().await;
+        }
+    });
+    (url, seen)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn retry_after_ya_vencido_en_429_usa_cooldown_y_retry_after_corto_se_recupera_al_vencer() {
+    // Parte 1: Retry-After ya vencido en el header HTTP ("Wed, 21 Oct 2015..." y "0")
+    // cae al cooldown por defecto (300 s) en vez de reintentar en bucle cada 15 s.
+    let tmp_past = tempdir().unwrap();
+    let data_past = tmp_past.path().join("data");
+    let now_unix = 1_797_120_000i64;
+    let mgr_past = Manager::with_clock(
+        200,
+        Store::open(&data_past.join("pas.db")).unwrap(),
+        Some(data_past.join("accounts")),
+        Arc::new(FixedClock(now_unix)),
+    );
+    let claude_past_dir = tmp_past.path().join("claude-past");
+    fs::create_dir_all(&claude_past_dir).unwrap();
+    fs::write(
+        claude_past_dir.join(".credentials.json"),
+        json!({ "claudeAiOauth": { "accessToken": "tok-test-past" } }).to_string(),
+    )
+    .unwrap();
+    let past_acc = add_account(&mgr_past, "claude", "Past", &claude_past_dir).await;
+    let (past_url, past_seen) = mock_claude_server(
+        429,
+        "retry-after: Wed, 21 Oct 2015 07:28:00 GMT\r\n",
+        json!({ "error": "rate_limited" }),
+    )
+    .await;
+    mgr_past.set_claude_usage_url(&past_url);
+
+    // Parte 2: Retry-After: 1 vence antes del próximo refresco y permite recuperarse con 200 OK.
+    let tmp_exp = tempdir().unwrap();
+    let data_exp = tmp_exp.path().join("data");
+    let mgr_exp = Manager::with_clock(
+        200,
+        Store::open(&data_exp.join("pas.db")).unwrap(),
+        Some(data_exp.join("accounts")),
+        Arc::new(FixedClock(now_unix)),
+    );
+    let claude_exp_dir = tmp_exp.path().join("claude-exp");
+    fs::create_dir_all(&claude_exp_dir).unwrap();
+    fs::write(
+        claude_exp_dir.join(".credentials.json"),
+        json!({ "claudeAiOauth": { "accessToken": "tok-test-exp" } }).to_string(),
+    )
+    .unwrap();
+    let exp_acc = add_account(&mgr_exp, "claude", "Recover", &claude_exp_dir).await;
+    let (exp_url, exp_seen) = mock_claude_sequence(vec![
+        (
+            429,
+            "retry-after: 1\r\n".to_string(),
+            json!({ "error": "rate_limited" }),
+        ),
+        (
+            200,
+            String::new(),
+            json!({
+                "five_hour": { "utilization": 33.0, "resets_at": 1_797_125_000 },
+                "seven_day": { "utilization": 12.0, "resets_at": 1_797_500_000 }
+            }),
+        ),
+    ])
+    .await;
+    mgr_exp.set_claude_usage_url(&exp_url);
+
+    let (_, _) = tokio::join!(
+        dispatch(&mgr_past, req(METHOD_QUOTA_REFRESH_NOW, json!({}))),
+        dispatch(&mgr_exp, req(METHOD_QUOTA_REFRESH_NOW, json!({}))),
+    );
+    assert_eq!(past_seen.lock().unwrap().len(), 1);
+    assert_eq!(exp_seen.lock().unwrap().len(), 1);
+
+    let past_state = get_refresh_states(&mgr_past, json!({ "account_id": past_acc.id })).await;
+    assert!(past_state[0].waiting);
+    assert_eq!(past_state[0].next_refresh_at, Some(now_unix + 300));
+    assert!(past_state[0].last_error.is_some());
+
+    let exp_state_initial = get_refresh_states(&mgr_exp, json!({ "account_id": exp_acc.id })).await;
+    assert!(exp_state_initial[0].waiting);
+    assert_eq!(exp_state_initial[0].next_refresh_at, Some(now_unix + 1));
+
+    // Dejar vencer el cooldown mínimo (15 s) y el Retry-After: 1 s.
+    tokio::time::sleep(std::time::Duration::from_millis(15_200)).await;
+
+    let exp_state_before_retry =
+        get_refresh_states(&mgr_exp, json!({ "account_id": exp_acc.id })).await;
+    assert!(
+        !exp_state_before_retry[0].waiting,
+        "una vez vencido el Retry-After de 1 s, waiting debe pasar a false"
+    );
+    assert_eq!(exp_state_before_retry[0].next_refresh_at, None);
+
+    let (_, _) = tokio::join!(
+        dispatch(&mgr_past, req(METHOD_QUOTA_REFRESH_NOW, json!({}))),
+        dispatch(&mgr_exp, req(METHOD_QUOTA_REFRESH_NOW, json!({}))),
+    );
+    assert_eq!(
+        past_seen.lock().unwrap().len(),
+        1,
+        "con Retry-After ya vencido en el header debe respetar el cooldown de 300 s"
+    );
+    assert_eq!(
+        exp_seen.lock().unwrap().len(),
+        2,
+        "al vencer Retry-After: 1 s debe volver a consultar y recuperarse"
+    );
+
+    let exp_state_recovered =
+        get_refresh_states(&mgr_exp, json!({ "account_id": exp_acc.id })).await;
+    assert!(!exp_state_recovered[0].waiting);
+    assert_eq!(exp_state_recovered[0].last_error, None);
+    assert_eq!(exp_state_recovered[0].source.as_deref(), Some("oauth"));
+}

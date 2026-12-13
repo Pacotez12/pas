@@ -71,3 +71,36 @@ async fn llamadas_concurrentes_se_coalescen_sin_bloquear_otra_cuenta() {
     let _ = tokio::join!(a, b);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn retry_after_ya_vencido_habilita_refresco_y_deja_waiting_en_false() {
+    let service = QuotaService::new();
+    let t0 = tokio::time::Instant::now();
+    let t0_unix = 1_797_120_000i64;
+
+    service.record_retry_after_at(
+        "cuenta-a",
+        t0,
+        t0_unix,
+        Duration::from_secs(30),
+        "retry-after",
+        Some("Límite alcanzado".into()),
+    );
+    let while_waiting =
+        service.account_state("cuenta-a", t0 + Duration::from_secs(10), t0_unix + 10);
+    assert!(while_waiting.waiting);
+    assert_eq!(while_waiting.next_refresh_at, Some(t0_unix + 30));
+
+    let after_expiry_instant = t0 + Duration::from_secs(30);
+    let after_expiry_unix = t0_unix + 30;
+    assert!(service.refresh_account_allowed("cuenta-a", after_expiry_instant));
+    let expired = service.account_state("cuenta-a", after_expiry_instant, after_expiry_unix);
+    assert!(!expired.waiting);
+    assert_eq!(expired.next_refresh_at, None);
+
+    service.record_retry_after_at("cuenta-b", t0, t0_unix, Duration::ZERO, "retry-after", None);
+    assert!(service.refresh_account_allowed("cuenta-b", t0));
+    let zero_delay = service.account_state("cuenta-b", t0, t0_unix);
+    assert!(!zero_delay.waiting);
+    assert_eq!(zero_delay.next_refresh_at, None);
+}

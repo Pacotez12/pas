@@ -308,3 +308,91 @@ async fn interrumpida_se_muestra_recortada_y_sin_cursor() {
     assert!(txt.contains("\x1b[?25l"), "la copia debe ocultar el cursor");
     assert!(txt.contains("LISTO-ANCHO"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn snapshots_version_incompatible_danado_y_ausente_por_rpc() {
+    let td = tempdir().unwrap();
+    let sessions_dir = td.path().join("sessions");
+    let cwd = td.path().join("repo");
+    fs::create_dir_all(&cwd).unwrap();
+
+    let sha256_hex = |bytes: &[u8]| -> String {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(bytes))
+    };
+
+    let write_meta = |id: &str, version: Option<u32>, sha: Option<&str>| {
+        let dir = sessions_dir.join(id);
+        fs::create_dir_all(&dir).unwrap();
+        let meta = json!({
+            "id": id,
+            "title": format!("ses-{id}"),
+            "command": ["/bin/sh"],
+            "cwd": cwd,
+            "mode": "terminal",
+            "project_id": null,
+            "account_id": null,
+            "conversation_id": null,
+            "agent": null,
+            "created_at": 1_700_000_000u64,
+            "ended_at": null,
+            "exit_code": null,
+            "history_truncated": false,
+            "snapshot_version": version,
+            "snapshot_sha256": sha,
+        });
+        fs::write(
+            dir.join("meta.json"),
+            serde_json::to_vec_pretty(&meta).unwrap(),
+        )
+        .unwrap();
+        dir
+    };
+
+    // 1. Versión desconocida (v99) y versión ausente con checksum presente -> aviso sin pantalla rota.
+    let bytes_v99 = b"contenido-v99";
+    let dir_v99 = write_meta("ses-v99", Some(99), Some(&sha256_hex(bytes_v99)));
+    fs::write(dir_v99.join("pantalla.txt"), bytes_v99).unwrap();
+
+    let bytes_nover = b"contenido-sin-version";
+    let dir_nover = write_meta("ses-nover", None, Some(&sha256_hex(bytes_nover)));
+    fs::write(dir_nover.join("pantalla.txt"), bytes_nover).unwrap();
+
+    // 2. Snapshot v1 con checksum dañado en disco.
+    let dir_bad_sha = write_meta("ses-bad-sha", Some(1), Some(&sha256_hex(b"original")));
+    fs::write(dir_bad_sha.join("pantalla.txt"), b"alterado").unwrap();
+
+    // 3. Snapshot ausente (pantalla.txt no existe).
+    let _dir_absent = write_meta("ses-absent", Some(1), Some(&sha256_hex(b"")));
+
+    // 4. meta.json dañado en una sesión hermana no impide restaurar las demás.
+    let dir_bad_meta = sessions_dir.join("ses-bad-meta");
+    fs::create_dir_all(&dir_bad_meta).unwrap();
+    fs::write(dir_bad_meta.join("meta.json"), b"{ json roto").unwrap();
+    fs::write(dir_bad_meta.join("pantalla.txt"), b"huerfano").unwrap();
+
+    let m = mgr(td.path());
+    let listed = list(&m).await;
+    assert!(listed.iter().all(|s| s["id"] != "ses-bad-meta"));
+
+    let notice = "No pude leer el historial guardado de esta sesión.";
+    for id in ["ses-v99", "ses-nover", "ses-bad-sha"] {
+        let entry = listed.iter().find(|s| s["id"] == id).unwrap_or_else(|| {
+            panic!("falta {id} en session.list");
+        });
+        assert_eq!(entry["restored"], true);
+        let snap = snapshot_text(&m, id).await;
+        assert!(
+            snap.contains(notice),
+            "snapshot {id} debía mostrar aviso y no contenido sin validar: {snap:?}"
+        );
+    }
+
+    let absent_entry = listed
+        .iter()
+        .find(|s| s["id"] == "ses-absent")
+        .expect("ses-absent debe restaurarse");
+    assert_eq!(absent_entry["restored"], true);
+    let absent_snap = snapshot_text(&m, "ses-absent").await;
+    assert_eq!(absent_snap, "\x1b[?7l\x1b[?25l");
+}

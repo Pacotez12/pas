@@ -158,6 +158,31 @@ describe("filterPaletteItems", () => {
     expect(convs).toHaveLength(2);
     expect(convs[0].id).toBe("conversation:s-2:0");
   });
+
+  it("conserva hits AND+prefijo no contiguos en conversaciones y respeta el límite agrupado de 30 resultados", () => {
+    const rawHits = Array.from({ length: 30 }, (_, i) => ({
+      session_id: i < 20 ? `s-${i}` : `s-${i - 20}`,
+      item_id: i,
+      who: "agent",
+      snippet: `despliegue preparado para producir lote ${i}`,
+      count: 1,
+    }));
+    const grouped = groupConversationHits(rawHits);
+    expect(grouped).toHaveLength(20);
+    expect(grouped[0].count).toBe(2);
+    expect(grouped[10].count).toBe(1);
+
+    const items = buildPaletteItems({
+      sessions: sampleSessions,
+      projects: sampleProjects,
+      actions: sampleActions,
+      conversations: grouped,
+    });
+    const convs = filterPaletteItems(items, "despliegue prod").filter(
+      (i) => i.section === "conversations",
+    );
+    expect(convs).toHaveLength(20);
+  });
 });
 
 describe("palette display helpers", () => {

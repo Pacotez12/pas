@@ -61,6 +61,38 @@ describe("collectChatMatches", () => {
     expect(findHitIndexForEventId(items, occurrences, 3)).toBe(1);
     expect(findHitIndexForEventId(items, occurrences, 99)).toBe(0);
   });
+
+  it("encuentra coincidencias en 2000 mensajes manteniendo orden e hitIndex secuencial", () => {
+    const bulk: ChatItem[] = Array.from({ length: 2000 }, (_, i) =>
+      i % 2 === 0
+        ? {
+            kind: "user",
+            key: `u-${i}`,
+            text: i === 0 || i === 1998 ? `mensaje ${i} con marca unica` : `mensaje ${i} comun`,
+            eventIds: [i],
+          }
+        : {
+            kind: "agent",
+            key: `a-${i}`,
+            text: i === 1001 ? `respuesta ${i} con Marca Única` : `respuesta ${i}`,
+            streaming: false,
+            eventIds: [i],
+          },
+    );
+
+    const { occurrences, byItemKey } = collectChatMatches(bulk, "marca unica", "any");
+    expect(occurrences).toHaveLength(3);
+    expect(occurrences.map((o) => [o.itemKey, o.hitIndex])).toEqual([
+      ["u-0", 0],
+      ["a-1001", 1],
+      ["u-1998", 2],
+    ]);
+    expect(occurrences[0].railPct).toBe(2);
+    expect(occurrences[1].railPct).toBeGreaterThan(occurrences[0].railPct);
+    expect(occurrences[2].railPct).toBe(98);
+    expect(byItemKey.get("u-0")).toHaveLength(1);
+    expect(byItemKey.get("a-1001")).toHaveLength(1);
+  });
 });
 
 describe("splitTextWithHighlights", () => {
@@ -98,5 +130,14 @@ describe("buildSnippetAroundQuery", () => {
   it("devuelve el texto completo si ya es corto", () => {
     const full = "acordate de la Zona Horaria de Asunción";
     expect(buildSnippetAroundQuery(full, "zona horar")).toBe(full);
+  });
+
+  it("ancla el recorte al primer término cuando AND + prefijo no son contiguos", () => {
+    const pad = "x".repeat(90);
+    const full = `${pad} despliegue en ambiente ${pad} hacia produccion ${pad}`;
+    const snippet = buildSnippetAroundQuery(full, "despliegue prod");
+    expect(snippet).toContain("despliegue en ambiente");
+    expect(snippet.startsWith("…")).toBe(true);
+    expect(snippet.endsWith("…")).toBe(true);
   });
 });

@@ -360,3 +360,58 @@ async fn new_chat_event_searchable_without_rebuild() {
         "no debió correr rebuild para encontrar evento_vivo_sin_rebuild"
     );
 }
+
+#[tokio::test]
+async fn global_search_rpc_handles_2000_messages_and_enforces_limit() {
+    let dir = tempdir().unwrap();
+    let chats = dir.path().join("chats");
+    std::fs::create_dir_all(&chats).unwrap();
+
+    let mut lines = String::new();
+    for i in 0..2000 {
+        let text = if i % 20 == 0 {
+            format!("reporte numero {i} con token_volumen_extremo en produccion")
+        } else {
+            format!("mensaje de relleno numero {i}")
+        };
+        lines.push_str(&format!(
+            "{}\n",
+            json!({ "type": "user_message", "text": text })
+        ));
+    }
+    std::fs::write(chats.join("s-2000.jsonl"), lines).unwrap();
+
+    let mgr = isolated_manager(dir.path());
+    let hits = wait_for_search_hits(&mgr, "token_volumen_extremo prod").await;
+    assert_eq!(
+        hits.len(),
+        20,
+        "con limit=20 debe devolver 20 de los 100 eventos que matchean"
+    );
+
+    let limited = dispatch(
+        &mgr,
+        req(
+            "search.global",
+            json!({ "q": "token_volumen_extremo prod", "limit": 7 }),
+        ),
+    )
+    .await;
+    assert!(limited.error.is_none());
+    assert_eq!(limited.result.unwrap().as_array().unwrap().len(), 7);
+
+    let default_limit = dispatch(
+        &mgr,
+        req(
+            "search.global",
+            json!({ "q": "token_volumen_extremo prod" }),
+        ),
+    )
+    .await;
+    assert!(default_limit.error.is_none());
+    assert_eq!(
+        default_limit.result.unwrap().as_array().unwrap().len(),
+        50,
+        "el límite por defecto de search.global es 50"
+    );
+}

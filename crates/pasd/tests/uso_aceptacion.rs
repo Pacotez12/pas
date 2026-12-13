@@ -273,7 +273,11 @@ async fn totales_atribucion_y_filtros() {
         .filter(|r| r["project_id"].is_null())
         .map(|r| n(r, "output"))
         .sum();
-    assert_eq!(fuera, 3 + 4 + 1, "fuera de proyectos: codex en bc + agy sin history");
+    assert_eq!(
+        fuera,
+        3 + 4 + 1,
+        "fuera de proyectos: codex en bc + agy sin history"
+    );
 
     let heat = q["heat"].as_array().unwrap();
     assert_eq!(heat.len(), 7);
