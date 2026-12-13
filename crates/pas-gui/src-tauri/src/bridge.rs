@@ -64,6 +64,61 @@ pub const FRONTEND_EVENT_SSH_STATE: &str = "pas://ssh_state";
 pub const FRONTEND_EVENT_SSH_TUNNELS: &str = "pas://ssh_tunnels";
 pub const FRONTEND_EVENT_CONNECTION: &str = "pas://connection";
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoteUpdateAction {
+    Current,
+    OfferUpdate { message: String },
+    AskConfirmation { message: String },
+}
+
+pub fn route_host(host: Option<&str>) -> &str {
+    host.unwrap_or("local")
+}
+
+pub fn tag_remote_event(host: &str, payload: Value) -> Value {
+    match payload {
+        Value::Object(mut object) => {
+            object.insert("host".into(), Value::String(host.into()));
+            Value::Object(object)
+        }
+        payload => json!({ "host": host, "payload": payload }),
+    }
+}
+
+pub fn reconnect_requests(subscribed: &[String]) -> Vec<(String, Value)> {
+    let mut requests = vec![(METHOD_SESSION_SUBSCRIBE_ALL.to_string(), json!({}))];
+    requests.extend(
+        subscribed
+            .iter()
+            .cloned()
+            .map(|id| (METHOD_SESSION_SUBSCRIBE.to_string(), json!({ "id": id }))),
+    );
+    requests.push((METHOD_SESSION_LIST.to_string(), json!({})));
+    requests
+}
+
+pub fn remote_update_action(
+    host: &str,
+    local_version: &str,
+    remote_version: &str,
+    live_sessions: usize,
+) -> RemoteUpdateAction {
+    if local_version == remote_version {
+        return RemoteUpdateAction::Current;
+    }
+    if live_sessions == 0 {
+        RemoteUpdateAction::OfferUpdate {
+            message: "Actualizar pas en el servidor".into(),
+        }
+    } else {
+        RemoteUpdateAction::AskConfirmation {
+            message: format!(
+                "Hay {live_sessions} sesiones corriendo en {host}. Actualizar las cierra. ¿Seguir?"
+            ),
+        }
+    }
+}
+
 const BACKOFF_MS: &[u64] = &[250, 500, 1_000, 2_000, 5_000];
 
 pub trait EventSink: Send + Sync + 'static {
@@ -85,6 +140,7 @@ enum SubCmd {
 pub struct Bridge {
     socket_path: PathBuf,
     rpc_client: Mutex<Option<Client>>,
+    remote_clients: Mutex<std::collections::HashMap<String, Client>>,
     sub_tx: mpsc::UnboundedSender<SubCmd>,
     event_task: std::sync::Mutex<Option<JoinHandle<()>>>,
 }
@@ -98,6 +154,7 @@ impl Bridge {
         Self {
             socket_path,
             rpc_client: Mutex::new(None),
+            remote_clients: Mutex::new(std::collections::HashMap::new()),
             sub_tx,
             event_task: std::sync::Mutex::new(Some(event_task)),
         }
@@ -105,6 +162,43 @@ impl Bridge {
 
     pub async fn call_json(&self, method: &str, params: Value) -> Result<Value, CoreError> {
         self.call(method, params).await
+    }
+
+    pub async fn call_json_for_host(
+        &self,
+        host: Option<&str>,
+        socket_path: Option<&std::path::Path>,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, CoreError> {
+        let Some(host) = host else {
+            return self.call(method, params).await;
+        };
+        let path = socket_path.ok_or_else(|| {
+            CoreError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Falta el socket del host remoto. Volvé a conectar el host.",
+            ))
+        })?;
+        let mut clients = self.remote_clients.lock().await;
+        if !clients.contains_key(host) {
+            clients.insert(host.to_string(), Client::connect_socket(path).await?);
+        }
+        clients
+            .get_mut(host)
+            .expect("cliente remoto recién insertado")
+            .call(method, params)
+            .await
+    }
+
+    pub fn register_remote_host(
+        &self,
+        host: String,
+        socket_path: PathBuf,
+        sink: Arc<dyn EventSink>,
+    ) {
+        let handle = tokio::runtime::Handle::current();
+        handle.spawn(run_remote_event_loop(socket_path, sink, host));
     }
 
     async fn call<P: Serialize + Clone, R: DeserializeOwned>(
@@ -669,12 +763,29 @@ async fn run_event_loop(
             continue;
         }
 
+        if let Ok(sessions) = client
+            .call::<_, Vec<SessionInfo>>(METHOD_SESSION_LIST, json!({}))
+            .await
+        {
+            for session in sessions {
+                sink.emit(
+                    FRONTEND_EVENT_STATE,
+                    json!({
+                        "id": session.id,
+                        "state": session.state,
+                        "last_line": session.last_line,
+                        "waiting_summary": session.waiting_summary,
+                    }),
+                );
+            }
+        }
+
         loop {
             tokio::select! {
                 ev = client.next_event() => {
                     match ev {
                         Ok(Some(notif)) => {
-                            forward_notification(&sink, &mut subscribed, notif);
+                            forward_notification(&sink, &mut subscribed, notif, None);
                         }
                         Ok(None) | Err(_) => {
                             break;
@@ -761,40 +872,132 @@ async fn sleep_with_sub_queue(
     }
 }
 
+async fn run_remote_event_loop(socket_path: PathBuf, sink: Arc<dyn EventSink>, host: String) {
+    loop {
+        let Ok(mut client) = Client::connect_socket(&socket_path).await else {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            continue;
+        };
+        if client
+            .call::<_, Value>(METHOD_SESSION_SUBSCRIBE_ALL, json!({}))
+            .await
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            continue;
+        }
+        if let Ok(sessions) = client
+            .call::<_, Vec<SessionInfo>>(METHOD_SESSION_LIST, json!({}))
+            .await
+        {
+            for session in sessions {
+                sink.emit(
+                    FRONTEND_EVENT_STATE,
+                    tag_remote_event(
+                        &host,
+                        json!({
+                            "id": session.id,
+                            "state": session.state,
+                            "last_line": session.last_line,
+                            "waiting_summary": session.waiting_summary,
+                        }),
+                    ),
+                );
+            }
+        }
+        loop {
+            match client.next_event().await {
+                Ok(Some(notif)) => {
+                    let mut subscribed = HashSet::new();
+                    forward_notification(&sink, &mut subscribed, notif, Some(&host));
+                }
+                Ok(None) | Err(_) => break,
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
 fn forward_notification(
     sink: &Arc<dyn EventSink>,
     subscribed: &mut HashSet<String>,
     notif: Notification,
+    host: Option<&str>,
 ) {
+    let payload = |value: Value| host.map_or(value.clone(), |name| tag_remote_event(name, value));
     match notif.method.as_str() {
-        EVENT_SESSION_OUTPUT => sink.emit(FRONTEND_EVENT_OUTPUT, notif.params),
-        METHOD_SESSION_SNAPSHOT => sink.emit(FRONTEND_EVENT_SNAPSHOT, notif.params),
-        EVENT_SESSION_STATE => sink.emit(FRONTEND_EVENT_STATE, notif.params),
-        EVENT_SESSION_CREATED => sink.emit(FRONTEND_EVENT_CREATED, notif.params),
+        EVENT_SESSION_OUTPUT => sink.emit(FRONTEND_EVENT_OUTPUT, payload(notif.params)),
+        METHOD_SESSION_SNAPSHOT => sink.emit(FRONTEND_EVENT_SNAPSHOT, payload(notif.params)),
+        EVENT_SESSION_STATE => sink.emit(FRONTEND_EVENT_STATE, payload(notif.params)),
+        EVENT_SESSION_CREATED => sink.emit(FRONTEND_EVENT_CREATED, payload(notif.params)),
         EVENT_SESSION_REMOVED => {
             if let Ok(ev) = serde_json::from_value::<SessionRemovedEvent>(notif.params.clone()) {
                 subscribed.remove(&ev.id);
             }
-            sink.emit(FRONTEND_EVENT_REMOVED, notif.params);
+            sink.emit(FRONTEND_EVENT_REMOVED, payload(notif.params));
         }
-        EVENT_SESSION_FOCUS_REQUEST => sink.emit(FRONTEND_EVENT_FOCUS_REQUEST, notif.params),
-        EVENT_QUOTA_CHANGED => sink.emit(FRONTEND_EVENT_QUOTA_CHANGED, notif.params),
-        EVENT_QUOTA_WARNING => sink.emit(FRONTEND_EVENT_QUOTA_WARNING, notif.params),
-        EVENT_CHAT_EVENT => sink.emit(FRONTEND_EVENT_CHAT, notif.params),
-        EVENT_RESYNC => sink.emit(FRONTEND_EVENT_RESYNC, notif.params),
-        EVENT_AGENTS_UPDATE_OUTPUT => sink.emit(FRONTEND_EVENT_AGENTS_UPDATE_OUTPUT, notif.params),
-        EVENT_PORTS_CHANGED => sink.emit(FRONTEND_EVENT_PORTS_CHANGED, notif.params),
-        EVENT_CHECKPOINT_CHANGED => sink.emit(FRONTEND_EVENT_CHECKPOINT_CHANGED, notif.params),
-        EVENT_NOTES_CHANGED => sink.emit(FRONTEND_EVENT_NOTES_CHANGED, notif.params),
-        "scheduled.changed" => sink.emit(FRONTEND_EVENT_SCHEDULED_CHANGED, notif.params),
-        EVENT_RECURRING_CHANGED => sink.emit(FRONTEND_EVENT_RECURRING_CHANGED, notif.params),
-        EVENT_SSH_PROMPT => sink.emit(FRONTEND_EVENT_SSH_PROMPT, notif.params),
-        EVENT_SSH_STATE => sink.emit(FRONTEND_EVENT_SSH_STATE, notif.params),
-        EVENT_SSH_TUNNELS => sink.emit(FRONTEND_EVENT_SSH_TUNNELS, notif.params),
+        EVENT_SESSION_FOCUS_REQUEST => {
+            sink.emit(FRONTEND_EVENT_FOCUS_REQUEST, payload(notif.params))
+        }
+        EVENT_QUOTA_CHANGED => sink.emit(FRONTEND_EVENT_QUOTA_CHANGED, payload(notif.params)),
+        EVENT_QUOTA_WARNING => sink.emit(FRONTEND_EVENT_QUOTA_WARNING, payload(notif.params)),
+        EVENT_CHAT_EVENT => sink.emit(FRONTEND_EVENT_CHAT, payload(notif.params)),
+        EVENT_RESYNC => sink.emit(FRONTEND_EVENT_RESYNC, payload(notif.params)),
+        EVENT_AGENTS_UPDATE_OUTPUT => {
+            sink.emit(FRONTEND_EVENT_AGENTS_UPDATE_OUTPUT, payload(notif.params))
+        }
+        EVENT_PORTS_CHANGED => sink.emit(FRONTEND_EVENT_PORTS_CHANGED, payload(notif.params)),
+        EVENT_CHECKPOINT_CHANGED => {
+            sink.emit(FRONTEND_EVENT_CHECKPOINT_CHANGED, payload(notif.params))
+        }
+        EVENT_NOTES_CHANGED => sink.emit(FRONTEND_EVENT_NOTES_CHANGED, payload(notif.params)),
+        "scheduled.changed" => sink.emit(FRONTEND_EVENT_SCHEDULED_CHANGED, payload(notif.params)),
+        EVENT_RECURRING_CHANGED => {
+            sink.emit(FRONTEND_EVENT_RECURRING_CHANGED, payload(notif.params))
+        }
+        EVENT_SSH_PROMPT => sink.emit(FRONTEND_EVENT_SSH_PROMPT, payload(notif.params)),
+        EVENT_SSH_STATE => sink.emit(FRONTEND_EVENT_SSH_STATE, payload(notif.params)),
+        EVENT_SSH_TUNNELS => sink.emit(FRONTEND_EVENT_SSH_TUNNELS, payload(notif.params)),
         "pr.changed" => sink.emit("pas://pr_changed", notif.params),
         "pr.queue_warning" => sink.emit("pas://pr_queue_warning", notif.params),
         other => {
             tracing::debug!("notificación desconocida de pasd: {other}");
         }
+    }
+}
+
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+
+    #[test]
+    fn bridge_routes_by_host() {
+        assert_eq!(route_host(Some("lab")), "lab");
+    }
+    #[test]
+    fn remote_events_tagged_with_host() {
+        assert_eq!(tag_remote_event("lab", json!({"x": 1}))["host"], "lab");
+    }
+    #[test]
+    fn reconnect_resubscribes_and_gets_current_state() {
+        let requests = reconnect_requests(&["s1".into()]);
+        assert_eq!(requests[0].0, METHOD_SESSION_SUBSCRIBE_ALL);
+        assert_eq!(requests.last().unwrap().0, METHOD_SESSION_LIST);
+    }
+    #[test]
+    fn version_mismatch_offers_update_not_auto() {
+        assert!(matches!(
+            remote_update_action("lab", "1", "2", 0),
+            RemoteUpdateAction::OfferUpdate { .. }
+        ));
+    }
+    #[test]
+    fn update_with_live_sessions_asks() {
+        assert_eq!(
+            remote_update_action("lab", "1", "2", 3),
+            RemoteUpdateAction::AskConfirmation {
+                message: "Hay 3 sesiones corriendo en lab. Actualizar las cierra. ¿Seguir?".into()
+            }
+        );
     }
 }

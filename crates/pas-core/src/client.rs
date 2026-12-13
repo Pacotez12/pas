@@ -23,6 +23,10 @@ pub struct Client {
 
 impl Client {
     pub async fn connect(path: &Path) -> Result<Self, CoreError> {
+        Self::connect_socket(path).await
+    }
+
+    pub async fn connect_socket(path: &Path) -> Result<Self, CoreError> {
         validate_socket_path(path)?;
         let stream = UnixStream::connect(path)
             .await
@@ -115,4 +119,23 @@ impl Client {
 
 fn has_id(msg: &Value) -> bool {
     msg.get("id").is_some_and(|v| !v.is_null())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Client;
+    use tempfile::tempdir;
+
+    #[tokio::test]
+    async fn connects_to_an_arbitrary_unix_socket() {
+        let dir = tempdir().unwrap();
+        let socket = dir.path().join("arbitrary.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let server = tokio::spawn(async move {
+            let (_stream, _) = listener.accept().await.unwrap();
+        });
+
+        let _client = Client::connect_socket(&socket).await.unwrap();
+        server.await.unwrap();
+    }
 }

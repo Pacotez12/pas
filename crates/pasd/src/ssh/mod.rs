@@ -2,6 +2,7 @@ pub mod askpass;
 pub mod hosts;
 pub mod master;
 pub mod remote_install;
+pub mod remote_link;
 pub mod terminal;
 pub mod tunnels;
 pub mod upload;
