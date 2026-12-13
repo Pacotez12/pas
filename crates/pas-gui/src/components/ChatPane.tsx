@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   Columns,
   Rows,
@@ -9,8 +9,12 @@ import {
   Clock,
   FileText,
   Hand,
+  MagnifyingGlass,
+  PencilSimple,
   Plus,
+  Terminal,
   WarningCircle,
+  Wrench,
   X,
 } from "@phosphor-icons/react";
 import { SetupProgress } from "./SetupProgress";
@@ -203,6 +207,25 @@ export function canUndoTurnCheckpoint(
   );
 }
 
+export function resolveFeedScrollAction(params: {
+  wasPinned: boolean;
+  timelineChanged: boolean;
+  handoffsChanged: boolean;
+  becameVisible: boolean;
+  newPendingPermissionId: string | null;
+}): { shouldScroll: boolean; nextPinned: boolean } {
+  if (params.newPendingPermissionId !== null) {
+    return { shouldScroll: true, nextPinned: true };
+  }
+  if (
+    params.wasPinned &&
+    (params.timelineChanged || params.handoffsChanged || params.becameVisible)
+  ) {
+    return { shouldScroll: true, nextPinned: true };
+  }
+  return { shouldScroll: false, nextPinned: params.wasPinned };
+}
+
 function toolStatusText(status: string): string {
   switch (status) {
     case "pending":
@@ -218,7 +241,27 @@ function toolStatusText(status: string): string {
   }
 }
 
-function ToolRow({
+function renderToolIcon(item: Extract<ChatItem, { kind: "tool" }>) {
+  if (item.status === "failed") {
+    return <WarningCircle className="pas-chat-tool-error" size={14} weight="fill" aria-hidden="true" />;
+  }
+  const title = (item.title || "").trim();
+  if (/^(Leer|Leyó|Leyeron|Read|Reading)\b/i.test(title)) {
+    return <FileText className="pas-chat-tool-icon" size={14} aria-hidden="true" />;
+  }
+  if (/^(Buscar|Buscó|Buscado|Buscando|Search|Searched|Searching|Grep|Glob|Find)\b/i.test(title)) {
+    return <MagnifyingGlass className="pas-chat-tool-icon" size={14} aria-hidden="true" />;
+  }
+  if (/^(Editó|Editando|Escribió|Escribiendo|Creó|Creando|Modificó|Modificando|Actualizó|Actualizando|Borró|Borrando|Eliminó|Eliminando|Edit|Editing|Write|Writing|Create|Creating|Modify|Modifying|Update|Updating|Patch|Patching|Delete|Deleting)\b/i.test(title)) {
+    return <PencilSimple className="pas-chat-tool-icon" size={14} aria-hidden="true" />;
+  }
+  if (/^(Corrió|Ejecutó|Ejecutar|Corriendo|Ejecutando|Ran|Running|Run|flutter|cargo|npm|bash)\b/i.test(title)) {
+    return <Terminal className="pas-chat-tool-icon" size={14} aria-hidden="true" />;
+  }
+  return <Wrench className="pas-chat-tool-icon" size={14} aria-hidden="true" />;
+}
+
+export function ToolRow({
   item,
   diffStats,
   onOpenFile,
@@ -256,7 +299,7 @@ function ToolRow({
           }
         }}
       >
-        {item.status === "failed" && <WarningCircle className="pas-chat-tool-error" size={14} weight="fill" aria-hidden="true" />}
+        {renderToolIcon(item)}
         <span className="pas-chat-tool-title">
           {cmdParts ? (
             <>
@@ -302,19 +345,20 @@ function ToolRow({
             />
           )}
         </span>
-        {isRunningTool && <span className="pas-chat-spin" aria-hidden="true" />}
-        {expanded && <CaretDown className="pas-chat-tool-chev" size={13} aria-hidden="true" />}
+        {item.autoReviewed && (
+          <span className="pas-chat-tool-reviewed">{es.chat.toolAutoReviewed}</span>
+        )}
         {diffStats && (
           <>
             <span className="pas-plus">+{diffStats.additions}</span>
             <span className="pas-minus">−{diffStats.deletions}</span>
           </>
         )}
-        {item.status === "failed" && (
-          <span className="pas-chat-tool-status is-err">
-            {toolStatusText(item.status)}
-          </span>
-        )}
+        {isRunningTool && <span className="pas-chat-spin" aria-hidden="true" />}
+        <span className={`pas-chat-tool-status${item.status === "failed" ? " is-err" : item.status === "completed" ? " is-ok" : ""}`}>
+          {toolStatusText(item.status)}
+        </span>
+        {expanded && <CaretDown className="pas-chat-tool-chev" size={13} aria-hidden="true" />}
       </div>
       {expanded && <div className="pas-chat-tool-body-wrap">
         <div className="pas-chat-tool-body">
@@ -484,7 +528,7 @@ function PermissionCard({
   );
 }
 
-function TaskCard({
+export function TaskCard({
   turn,
   isTurnRunning,
   turnClock,
@@ -526,50 +570,86 @@ function TaskCard({
   const renderedFiles = new Set<string>();
   let renderedPlan = false;
 
+  const renderedBlocks: import("react").ReactNode[] = [];
+  let toolBuffer: import("react").ReactNode[] = [];
+  let toolGroupKey = "";
+
+  const flushTools = () => {
+    if (toolBuffer.length === 0) return;
+    renderedBlocks.push(
+      <div key={`tools-${toolGroupKey}`} className="pas-chat-tools-group">
+        {toolBuffer}
+      </div>,
+    );
+    toolBuffer = [];
+    toolGroupKey = "";
+  };
+
+  for (const item of turn.items) {
+    if (item.kind === "plan") {
+      flushTools();
+      if (renderedPlan || !plan) continue;
+      renderedPlan = true;
+      renderedBlocks.push(
+        <div key={item.key} className="pas-todo-card">
+          <div className="pas-todo-head"><span>{es.chat.todosTitle}</span><span>{es.chat.todosProgress(doneCount, totalCount)}</span></div>
+          {plan.map((entry, idx) => <div key={idx} className={`pas-todo-row${entry.status === "completed" ? " is-done" : ""}`}>
+            {entry.status === "completed" ? <Check size={14} weight="bold" className="pas-todo-ck" aria-hidden="true" /> : entry.status === "in_progress" ? <span className="pas-chat-spin" aria-hidden="true" /> : <span className="pas-todo-em" aria-hidden="true" />}
+            <span className="pas-todo-text">{entry.content}</span>
+          </div>)}
+        </div>,
+      );
+      continue;
+    }
+    if (item.kind === "agent") {
+      flushTools();
+      renderedBlocks.push(
+        <div key={item.key} className={`pas-chat-ai${item.streaming ? " is-streaming" : ""}`}>
+          <ChatMarkdown text={item.text} onOpenFile={onOpenFile} onOpenUrl={onOpenUrl} highlights={findHighlightsByKey?.get(item.key)} currentHitIndex={findCurrent} />
+        </div>,
+      );
+      continue;
+    }
+    if (item.kind === "tool") {
+      const isHidden = hiddenTools.includes(item);
+      if (isHidden) {
+        flushTools();
+        if (renderedActivitySummary) continue;
+        renderedActivitySummary = true;
+        renderedBlocks.push(
+          <ActivitySummary key={`summary-${item.key}`} tools={hiddenTools} diffs={[]} onOpenFile={onOpenFile} onOpenUrl={onOpenUrl} highlightsByKey={findHighlightsByKey} currentHitIndex={findCurrent} />,
+        );
+        continue;
+      }
+      if (matchToolDiffStats(item.title || "", turn.diffs)) continue;
+      if (!toolGroupKey) toolGroupKey = item.key;
+      toolBuffer.push(
+        <ToolRow key={item.key} item={item} onOpenFile={onOpenFile} onOpenUrl={onOpenUrl} highlights={findHighlightsByKey?.get(item.key)} currentHitIndex={findCurrent} />,
+      );
+      continue;
+    }
+    if (item.kind === "diff") {
+      flushTools();
+      if (renderedFiles.has(item.path)) continue;
+      renderedFiles.add(item.path);
+      const stats = fileStats.get(item.path)!;
+      renderedBlocks.push(
+        <div key={item.key} className="pas-chat-file-row"><FileText size={14} aria-hidden="true" /><button type="button" className="pas-chat-diff-path pas-lnkp" onClick={() => onOpenFile(item.path, extractFirstDiffLine(stats.diff.unified))}>{item.path}</button><span className="pas-spacer" /><span className="pas-plus">+{stats.additions}</span><span className="pas-minus">−{stats.deletions}</span></div>,
+      );
+    }
+  }
+  flushTools();
+
   return (
     <div className="pas-chat-thread-work" data-turn-index={turn.index}>
-      {turn.items.map((item) => {
-        if (item.kind === "plan") {
-          if (renderedPlan || !plan) return null;
-          renderedPlan = true;
-          return <div key={item.key} className="pas-todo-card">
-            <div className="pas-todo-head"><span>{es.chat.todosTitle}</span><span>{es.chat.todosProgress(doneCount, totalCount)}</span></div>
-            {plan.map((entry, idx) => <div key={idx} className={`pas-todo-row${entry.status === "completed" ? " is-done" : ""}`}>
-              {entry.status === "completed" ? <Check size={14} weight="bold" className="pas-todo-ck" aria-hidden="true" /> : entry.status === "in_progress" ? <span className="pas-chat-spin" aria-hidden="true" /> : <span className="pas-todo-em" aria-hidden="true" />}
-              <span className="pas-todo-text">{entry.content}</span>
-            </div>)}
-          </div>;
-        }
-        if (item.kind === "agent") {
-          return <div key={item.key} className={`pas-chat-ai${item.streaming ? " is-streaming" : ""}`}>
-            <ChatMarkdown text={item.text} onOpenFile={onOpenFile} onOpenUrl={onOpenUrl} highlights={findHighlightsByKey?.get(item.key)} currentHitIndex={findCurrent} />
-          </div>;
-        }
-        if (item.kind === "tool") {
-          const isHidden = hiddenTools.includes(item);
-          if (isHidden) {
-            if (renderedActivitySummary) return null;
-            renderedActivitySummary = true;
-            return <ActivitySummary key={`summary-${item.key}`} tools={hiddenTools} diffs={[]} onOpenFile={onOpenFile} onOpenUrl={onOpenUrl} highlightsByKey={findHighlightsByKey} currentHitIndex={findCurrent} />;
-          }
-          if (matchToolDiffStats(item.title || "", turn.diffs)) return null;
-          return <ToolRow key={item.key} item={item} onOpenFile={onOpenFile} onOpenUrl={onOpenUrl} highlights={findHighlightsByKey?.get(item.key)} currentHitIndex={findCurrent} />;
-        }
-        if (item.kind === "diff") {
-          if (renderedFiles.has(item.path)) return null;
-          renderedFiles.add(item.path);
-          const stats = fileStats.get(item.path)!;
-          return <div key={item.key} className="pas-chat-file-row"><FileText size={14} aria-hidden="true" /><button type="button" className="pas-chat-diff-path pas-lnkp" onClick={() => onOpenFile(item.path, extractFirstDiffLine(stats.diff.unified))}>{item.path}</button><span className="pas-spacer" /><span className="pas-plus">+{stats.additions}</span><span className="pas-minus">−{stats.deletions}</span></div>;
-        }
-        return null;
-      })}
+      {renderedBlocks}
       {(turn.tools.length > 0 || hasDiffs || plan) && <div className="pas-chat-turn-end">
         <Check size={14} weight="bold" className="pas-turn-check" aria-hidden="true" />
-        <span>Terminó en {turnClock}</span>
-        {totals && <><span>·</span><span>{totals.files} {totals.files === 1 ? "archivo" : "archivos"} <b className="pas-plus">+{totals.added}</b> <b className="pas-minus">−{totals.removed}</b></span></>}
+        <span>{es.chat.turnFinished(turnClock)}</span>
+        {totals && <><span>·</span><span>{es.chat.turnFilesCount(totals.files)} <b className="pas-plus">+{totals.added}</b> <b className="pas-minus">−{totals.removed}</b></span></>}
         <span className="pas-spacer" />
-        {checkpoint && canUndoTurnCheckpoint(checkpoint, isTurnRunning) && onUndoCheckpoint && <button type="button" className="pas-chat-undo-turn" onClick={() => onUndoCheckpoint(checkpoint)}>Deshacer turno</button>}
-        {hasDiffs && <button type="button" className="pas-chat-view-changes" aria-expanded={showDiff} onClick={() => setShowDiff((value) => !value)}>{showDiff ? "Ocultar cambios" : "Ver cambios"}</button>}
+        {checkpoint && canUndoTurnCheckpoint(checkpoint, isTurnRunning) && onUndoCheckpoint && <button type="button" className="pas-chat-undo-turn" onClick={() => onUndoCheckpoint(checkpoint)}>{es.chat.undoTurn}</button>}
+        {hasDiffs && <button type="button" className="pas-chat-view-changes" aria-expanded={showDiff} onClick={() => setShowDiff((value) => !value)}>{showDiff ? es.chat.hideChanges : es.chat.viewChanges}</button>}
       </div>}
       {showDiff && <div className="pas-task-diffs">{Array.from(fileStats.values()).map(({ diff }) => <DiffCard key={diff.key} item={diff} onOpenFile={onOpenFile} />)}</div>}
     </div>
@@ -742,8 +822,15 @@ export function ChatPane({
   const effectiveChatOptions = optimisticChatOptions ?? session?.chat_options ?? null;
 
   const feedRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const pinnedToBottomRef = useRef(true);
+  const programmaticScrollRef = useRef(false);
+  const lastScrolledPermIdRef = useRef<string | null>(null);
+  const prevTimelineSeqRef = useRef(0);
+  const prevTimelineLenRef = useRef(0);
+  const prevHandoffsLenRef = useRef(0);
+  const prevVisibleRef = useRef(isVisible && !changesOpen);
   const pendingTargetItemIdRef = useRef<number | null>(null);
   const lastPendingFindSeqRef = useRef<number>(0);
 
@@ -862,7 +949,7 @@ export function ChatPane({
         ? "Codex"
         : agentLogoKind === "antigravity"
           ? "Antigravity"
-          : session?.title || "Comando";
+          : session?.title || es.chat.commandFallback;
   const agentLabel = formatAgentLabel(session, account);
   const resolvedProject =
     projectName || (session?.cwd ? pathBaseName(session.cwd) : "");
@@ -1003,6 +1090,8 @@ export function ChatPane({
 
     setTimeline(createInitialChatState());
     setLocalError(null);
+    pinnedToBottomRef.current = true;
+    lastScrolledPermIdRef.current = null;
 
     let unlistenChat: (() => void) | null = null;
     let unlistenConn: (() => void) | null = null;
@@ -1075,11 +1164,137 @@ export function ChatPane({
     };
   }, [sessionId, stateKind]);
 
-  useEffect(() => {
+  const latestPendingPermissionId = useMemo(() => {
+    for (let i = timeline.items.length - 1; i >= 0; i -= 1) {
+      const item = timeline.items[i];
+      if (item.kind === "permission" && item.resolution === null) {
+        return item.requestId;
+      }
+    }
+    return null;
+  }, [timeline.items]);
+
+  const scrollFeedToBottom = useCallback((ensurePermissionVisible: boolean) => {
     const el = feedRef.current;
-    if (!el || !pinnedToBottomRef.current) return;
+    if (!el) return;
+    programmaticScrollRef.current = true;
     el.scrollTop = el.scrollHeight;
-  }, [timeline, childHandoffs.length]);
+    if (ensurePermissionVisible) {
+      const pendingCards = el.querySelectorAll<HTMLElement>(
+        ".pas-chat-perm:not(.is-resolved)",
+      );
+      const lastPerm = pendingCards[pendingCards.length - 1];
+      if (lastPerm) {
+        const elRect = el.getBoundingClientRect();
+        const permRect = lastPerm.getBoundingClientRect();
+        if (permRect.bottom > elRect.bottom) {
+          lastPerm.scrollIntoView({ block: "end" });
+        }
+      }
+    }
+    window.requestAnimationFrame(() => {
+      const cur = feedRef.current;
+      if (!cur) {
+        programmaticScrollRef.current = false;
+        return;
+      }
+      if (pinnedToBottomRef.current) {
+        cur.scrollTop = cur.scrollHeight;
+        if (ensurePermissionVisible) {
+          const pendingCards = cur.querySelectorAll<HTMLElement>(
+            ".pas-chat-perm:not(.is-resolved)",
+          );
+          const lastPerm = pendingCards[pendingCards.length - 1];
+          if (lastPerm) {
+            const elRect = cur.getBoundingClientRect();
+            const permRect = lastPerm.getBoundingClientRect();
+            if (permRect.bottom > elRect.bottom) {
+              lastPerm.scrollIntoView({ block: "end" });
+            }
+          }
+        }
+      }
+      programmaticScrollRef.current = false;
+    });
+  }, []);
+
+  useLayoutEffect(() => {
+    const isCurrentlyVisible = isVisible && !changesOpen;
+    const timelineChanged =
+      timeline.seq !== prevTimelineSeqRef.current ||
+      timeline.items.length !== prevTimelineLenRef.current;
+    const handoffsChanged = childHandoffs.length !== prevHandoffsLenRef.current;
+    const becameVisible = isCurrentlyVisible && !prevVisibleRef.current;
+    const newPendingPermissionId =
+      latestPendingPermissionId &&
+      latestPendingPermissionId !== lastScrolledPermIdRef.current
+        ? latestPendingPermissionId
+        : null;
+
+    prevTimelineSeqRef.current = timeline.seq;
+    prevTimelineLenRef.current = timeline.items.length;
+    prevHandoffsLenRef.current = childHandoffs.length;
+    prevVisibleRef.current = isCurrentlyVisible;
+
+    const action = resolveFeedScrollAction({
+      wasPinned: pinnedToBottomRef.current,
+      timelineChanged,
+      handoffsChanged,
+      becameVisible,
+      newPendingPermissionId,
+    });
+
+    if (newPendingPermissionId !== null) {
+      lastScrolledPermIdRef.current = newPendingPermissionId;
+    } else if (!latestPendingPermissionId) {
+      lastScrolledPermIdRef.current = null;
+    }
+    pinnedToBottomRef.current = action.nextPinned;
+
+    if (action.shouldScroll && isCurrentlyVisible) {
+      scrollFeedToBottom(newPendingPermissionId !== null);
+    }
+  }, [
+    timeline,
+    childHandoffs.length,
+    isVisible,
+    changesOpen,
+    latestPendingPermissionId,
+    scrollFeedToBottom,
+  ]);
+
+  useEffect(() => {
+    if (typeof ResizeObserver === "undefined") return;
+    const feed = feedRef.current;
+    if (!feed) return;
+    const observer = new ResizeObserver(() => {
+      if (!pinnedToBottomRef.current || feed.clientHeight === 0) return;
+      programmaticScrollRef.current = true;
+      feed.scrollTop = feed.scrollHeight;
+      window.requestAnimationFrame(() => {
+        programmaticScrollRef.current = false;
+      });
+    });
+    observer.observe(feed);
+    if (composerRef.current) {
+      observer.observe(composerRef.current);
+    }
+    // El contenido crece después del primer render (markdown, resaltado, tarjetas): el tamaño del feed no cambia,
+    // así que también se observa el contenido para seguir pegado abajo.
+    const content = new MutationObserver(() => {
+      if (!pinnedToBottomRef.current || feed.clientHeight === 0) return;
+      programmaticScrollRef.current = true;
+      feed.scrollTop = feed.scrollHeight;
+      window.requestAnimationFrame(() => {
+        programmaticScrollRef.current = false;
+      });
+    });
+    content.observe(feed, { childList: true, subtree: true, characterData: true });
+    return () => {
+      observer.disconnect();
+      content.disconnect();
+    };
+  }, [changesOpen, isExited]);
 
   useEffect(() => {
     if (!isVisible || !isFocused || isExited || findOpen) return;
@@ -1226,11 +1441,9 @@ export function ChatPane({
         decision.reason === "error"
           ? decision.message
           : decision.code !== null
-            ? `el proceso terminó con código ${decision.code}`
-            : "el proceso terminó antes de responder";
-      setLocalError(
-        `No se pudo conectar con ${agentLabel} (${detail}). Tu mensaje sigue en el compositor; revisá que el agente esté instalado y autenticado y probá enviarlo de nuevo.`,
-      );
+            ? es.chat.connectFailedCode(decision.code)
+            : es.chat.connectFailedEarly;
+      setLocalError(es.chat.connectFailed(agentLabel, detail));
     }
   }, [session?.state, queuedPrompt, timeline.items, sending, agentLabel]);
 
@@ -1401,8 +1614,8 @@ export function ChatPane({
       />
       {fromTerminal && (
         <div className="pas-terminal-origin-note" role="status">
-          <span>Esta conversación venía de la terminal. Seguís donde quedaste.</span>
-          <button type="button" onClick={() => { void api.chatTerminalCommand(sessionId).then((command) => { if (command) onOpenInTerminal(session!, command); }); }}>Volver a terminal</button>
+          <span>{es.chat.fromTerminalNotice}</span>
+          <button type="button" onClick={() => { void api.chatTerminalCommand(sessionId).then((command) => { if (command) onOpenInTerminal(session!, command); }); }}>{es.chat.backToTerminal}</button>
         </div>
       )}
 
@@ -1465,7 +1678,7 @@ export function ChatPane({
           )}
           {scheduledItems.length > 0 && (
             <>
-              <button type="button" className="pas-btn pas-btn-sm" onClick={() => setScheduledOpen((value) => !value)}>Programados</button>
+              <button type="button" className="pas-btn pas-btn-sm" onClick={() => setScheduledOpen((value) => !value)}>{es.chat.scheduled}</button>
               {scheduledOpen && <ScheduledPanel items={scheduledItems} onCancel={(id) => { void api.scheduledCancel(id).then(refreshScheduled); }} onSendNow={(id) => { void api.scheduledSendNow(id).then(refreshScheduled); }} />}
             </>
           )}
@@ -1633,6 +1846,7 @@ export function ChatPane({
         className={`pas-chat-feed${isExited ? " is-exited" : ""}`}
         onScroll={(e) => {
           const el = e.currentTarget;
+          if (programmaticScrollRef.current || el.clientHeight === 0) return;
           pinnedToBottomRef.current =
             el.scrollHeight - el.scrollTop - el.clientHeight < 36;
         }}
@@ -1755,14 +1969,14 @@ export function ChatPane({
         )}
       </div>
       {findOpen && findMatches.occurrences.length > 0 && (
-        <div className="pas-find-rail" aria-label="Coincidencias en la conversación">
+        <div className="pas-find-rail" aria-label={es.chat.findRailLabel}>
           {findMatches.occurrences.map((occ, idx) => (
             <button
               key={occ.id}
               type="button"
               className={`pas-find-rail-mark${idx === findCurrent ? " is-current" : ""}`}
               style={{ top: `${occ.railPct}%` }}
-              aria-label={`Ir a coincidencia ${idx + 1} de ${findMatches.occurrences.length}`}
+              aria-label={es.chat.findRailHitLabel(idx + 1, findMatches.occurrences.length)}
               onClick={() => setFindCurrent(idx)}
             />
           ))}
@@ -1772,13 +1986,13 @@ export function ChatPane({
 
       {redoSeq !== null && (
         <div className="pas-redo-bar">
-          <span>Se deshicieron los cambios de un turno.</span>
+          <span>{es.chat.turnUndoneNotice}</span>
           <button
             type="button"
             className="pas-btn pas-btn-sm"
             onClick={() => void openRestoreDialog(redoSeq, true)}
           >
-            Rehacer
+            {es.chat.redo}
           </button>
         </div>
       )}
@@ -1863,6 +2077,7 @@ export function ChatPane({
       ) : (
         <>
           <div
+            ref={composerRef}
             className="pas-chat-composer"
             onMouseDown={(e) => {
               e.stopPropagation();
@@ -1925,15 +2140,15 @@ export function ChatPane({
                   {resuming
                     ? es.chat.resumingConversation
                     : queuedPrompt
-                      ? `En cola — conectando con ${agentLabel}…`
-                      : `Conectando con ${agentLabel}…`}
+                      ? es.chat.queuedConnecting(agentLabel)
+                      : es.chat.connecting(agentLabel)}
                 </span>
               )}
               {scheduledAt && (
                 <span className="pas-chat-chip is-scheduled">
                   <Clock size={12} aria-hidden="true" />
                   <span>
-                    Programado{" "}
+                    {es.chat.scheduledPrefix}{" "}
                     {new Date(scheduledAt).toLocaleTimeString([], {
                       hour: "2-digit",
                       minute: "2-digit",

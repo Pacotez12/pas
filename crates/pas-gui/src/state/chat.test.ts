@@ -91,6 +91,30 @@ describe("state/chat", () => {
     });
   });
 
+  it("marca autoReviewed cuando llega tool_call con auto_reviewed y lo preserva al actualizar", () => {
+    let state = createInitialChatState();
+    state = reduceChatEvent(state, {
+      type: "tool_call",
+      id: "tc-auto",
+      title: "Corrió cargo test",
+      status: "in_progress",
+      auto_reviewed: true,
+    });
+    state = reduceChatEvent(state, {
+      type: "tool_call",
+      id: "tc-auto",
+      title: "Corrió cargo test",
+      status: "completed",
+    });
+
+    expect(state.items[0]).toMatchObject({
+      kind: "tool",
+      id: "tc-auto",
+      status: "completed",
+      autoReviewed: true,
+    });
+  });
+
   it("cambia la tarjeta de permiso de pendiente a resuelta cuando llega permission_resolved", () => {
     let state = createInitialChatState();
     state = reduceChatEvent(state, {
@@ -138,6 +162,17 @@ describe("state/chat", () => {
       additions: 2,
       deletions: 1,
     });
+  });
+
+  it("cuenta líneas reales aunque su contenido empiece como un encabezado", () => {
+    let state = createInitialChatState();
+    state = reduceChatEvent(state, {
+      type: "diff",
+      path: "src/app.ts",
+      unified: "--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1,1 +1,2 @@\n++++ contenido\n línea sin cambio\n",
+    });
+
+    expect(state.items[0]).toMatchObject({ additions: 1, deletions: 0 });
   });
 
   it("hidrata historial + eventos en vivo solapados sin duplicar ni perder eventos", () => {

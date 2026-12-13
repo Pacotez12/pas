@@ -374,7 +374,7 @@ function CodeBlock({
           type="button"
           className={`pas-md-copy${copied ? " is-copied" : ""}`}
           data-testid="md-copy"
-          aria-label="Copiar código"
+          aria-label={es.md.copyCode}
           onClick={handleCopy}
         >
           {copied ? (

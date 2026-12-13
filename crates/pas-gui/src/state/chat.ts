@@ -3,7 +3,16 @@ import type { ChatEvent, PermissionChoice, PlanEntry, SessionInfo, SessionState 
 export type ChatItem =
   | { kind: "user"; key: string; text: string; eventIds?: number[]; createdAtMs?: number }
   | { kind: "agent"; key: string; text: string; streaming: boolean; eventIds?: number[]; createdAtMs?: number }
-  | { kind: "tool"; key: string; id: string; title: string; status: string; eventIds?: number[]; createdAtMs?: number }
+  | {
+      kind: "tool";
+      key: string;
+      id: string;
+      title: string;
+      status: string;
+      autoReviewed?: boolean;
+      eventIds?: number[];
+      createdAtMs?: number;
+    }
   | {
       kind: "diff";
       key: string;
@@ -52,10 +61,15 @@ function countDiffChanges(unified: string): {
 } {
   let additions = 0;
   let deletions = 0;
-  for (const line of unified.split("\n")) {
-    if (line.startsWith("+") && !line.startsWith("+++")) {
+  const lines = unified.split("\n");
+  const hasFileHeaders = lines[0]?.startsWith("--- ") && lines[1]?.startsWith("+++ ");
+  for (const [index, line] of lines.entries()) {
+    if (hasFileHeaders && index < 2) {
+      continue;
+    }
+    if (line.startsWith("+")) {
       additions += 1;
-    } else if (line.startsWith("-") && !line.startsWith("---")) {
+    } else if (line.startsWith("-")) {
       deletions += 1;
     }
   }
@@ -132,10 +146,12 @@ export function reduceChatEvent(
       if (existingIdx >= 0) {
         const existing = items[existingIdx];
         if (existing.kind === "tool") {
+          const autoReviewed = event.auto_reviewed || existing.autoReviewed;
           const updated: ChatItem = {
             ...existing,
             title: event.title || existing.title,
             status: event.status,
+            ...(autoReviewed ? { autoReviewed: true } : {}),
             eventIds: [...(existing.eventIds ?? []), eventIndex],
           };
           return {
@@ -158,6 +174,7 @@ export function reduceChatEvent(
             id: event.id,
             title: event.title,
             status: event.status,
+            ...(event.auto_reviewed ? { autoReviewed: true } : {}),
             eventIds: [eventIndex],
             ...ts,
           },
