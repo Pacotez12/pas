@@ -1,5 +1,6 @@
 import { CaretDown, CaretUp, MagnifyingGlass, X } from "@phosphor-icons/react";
 import { useEffect, useRef } from "react";
+import { es } from "../i18n/es";
 import type { ChatFindWho } from "../state/chatFind";
 
 export interface FindBarProps {
@@ -23,7 +24,7 @@ export function FindBar({
   count,
   current,
   who = "any",
-  agentName = "Agente",
+  agentName = es.chat.findBar.fallbackAgent,
   showFilters = true,
   searching = false,
   focusTick = 0,
@@ -45,20 +46,20 @@ export function FindBar({
   const countLabel = !trimmed
     ? ""
     : count > 0
-      ? `${Math.min(current + 1, count)} de ${count}`
+      ? es.chat.findBar.progress(Math.min(current + 1, count), count)
       : !searching
-        ? "0 de 0"
+        ? es.chat.findBar.progress(0, 0)
         : "";
 
   const filters: Array<{ value: ChatFindWho; label: string }> = [
-    { value: "any", label: "Todo" },
-    { value: "user", label: "Vos" },
+    { value: "any", label: es.chat.findBar.all },
+    { value: "user", label: es.chat.findBar.user },
     { value: "agent", label: agentName },
-    { value: "tool", label: "Herramientas" },
+    { value: "tool", label: es.chat.findBar.tools },
   ];
 
   return (
-    <div className="pas-find-bar" role="search" aria-label="Buscar en la conversación">
+    <div className="pas-find-bar" role="search" aria-label={es.chat.findBar.label}>
       <div className="pas-find-row">
         <div className="pas-find-q">
           <MagnifyingGlass size={16} className="pas-find-ico" aria-hidden="true" />
@@ -78,13 +79,13 @@ export function FindBar({
                 onClose();
               }
             }}
-            placeholder="Buscar en la conversación"
-            aria-label="Buscar en la conversación"
+            placeholder={es.chat.findBar.label}
+            aria-label={es.chat.findBar.label}
           />
         </div>
 
         {showFilters && onWho && (
-          <div className="pas-find-chips" role="radiogroup" aria-label="Filtrar por autor">
+          <div className="pas-find-chips" role="radiogroup" aria-label={es.chat.findBar.filterLabel}>
             {filters.map((opt) => (
               <button
                 key={opt.value}
@@ -109,7 +110,7 @@ export function FindBar({
             type="button"
             className="pas-find-btn"
             onClick={onPrevious}
-            aria-label="Resultado anterior"
+            aria-label={es.chat.findBar.previous}
             disabled={count === 0}
           >
             <CaretUp size={16} aria-hidden="true" />
@@ -118,7 +119,7 @@ export function FindBar({
             type="button"
             className="pas-find-btn"
             onClick={onNext}
-            aria-label="Siguiente resultado"
+            aria-label={es.chat.findBar.next}
             disabled={count === 0}
           >
             <CaretDown size={16} aria-hidden="true" />
@@ -127,7 +128,7 @@ export function FindBar({
             type="button"
             className="pas-find-btn"
             onClick={onClose}
-            aria-label="Cerrar búsqueda"
+            aria-label={es.chat.findBar.close}
           >
             <X size={16} aria-hidden="true" />
           </button>
@@ -136,7 +137,7 @@ export function FindBar({
 
       {hasNoResults && (
         <div className="pas-find-empty" role="status">
-          No aparece «{trimmed}» en esta sesión.
+          {es.chat.findBar.empty(trimmed)}
         </div>
       )}
     </div>

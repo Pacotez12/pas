@@ -51,8 +51,8 @@ export function SendMenu({
       <button
         type="button"
         className="pas-chat-send-opts"
-        aria-label="Más opciones de envío"
-        title="Más opciones de envío"
+        aria-label={es.chat.sendOptions}
+        title={es.chat.sendOptions}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
@@ -94,7 +94,7 @@ export function SendMenu({
             }}
           >
             <Share size={16} aria-hidden="true" />
-            <span>Enviar a…</span>
+            <span>{es.chat.sendTo}</span>
           </button>
           <div className="pas-menu-sep" />
           {scheduleOptions(new Date(), morning, quotaOut, {

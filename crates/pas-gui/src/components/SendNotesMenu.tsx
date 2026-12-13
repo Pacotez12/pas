@@ -42,6 +42,8 @@ export function SendNotesMenu({
       ? "No hay notas sin enviar"
       : "Enviar al agente";
 
+  if (totalCount === 0) return null;
+
   return (
     <div className="pas-send-wrap" onMouseDown={(e) => e.stopPropagation()}>
       {menuOpen && (

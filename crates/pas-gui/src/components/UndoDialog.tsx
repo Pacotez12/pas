@@ -5,6 +5,7 @@ import {
   Info,
   WarningCircle,
 } from "@phosphor-icons/react";
+import { es } from "../i18n/es";
 import type { CheckpointRestorePlan } from "../api/pas";
 import {
   describeEffect,
@@ -71,19 +72,19 @@ export function UndoDialog({
       <div className="pas-undo-dlg pas-dialog-card">
         <h3 id="pas-undo-title">
           {isRedo
-            ? `Rehacer el turno "${plan.label}"`
-            : `Deshacer el turno "${plan.label}"`}
+            ? es.chat.undoDialog.redoTitle(plan.label)
+            : es.chat.undoDialog.undoTitle(plan.label)}
         </h3>
         <p>
           {isRedo
-            ? "Estos archivos vuelven al estado en que estaban antes de deshacer:"
-            : `Estos archivos vuelven a como estaban antes de las ${timeText}:`}
+            ? es.chat.undoDialog.redoIntro
+            : es.chat.undoDialog.undoIntro(timeText)}
         </p>
 
         <div className="pas-undo-lst">
           {plan.changes.length === 0 ? (
             <div className="pas-undo-empty">
-              No hay archivos distintos para restaurar.
+              {es.chat.undoDialog.empty}
             </div>
           ) : (
             plan.changes.map((ch) => (
@@ -103,14 +104,13 @@ export function UndoDialog({
             <WarningCircle size={16} aria-hidden="true" />
             <span>
               <b>
-                Cambiaste{" "}
+                {es.chat.undoDialog.manualEditPrefix}{" "}
                 <span className="pas-mono">
                   {plan.manual_edits.join(", ")}
                 </span>{" "}
-                a mano después del turno.
+                {es.chat.undoDialog.manualEditSuffix}
               </b>{" "}
-              Ese cambio también se pierde. Queda en el respaldo por si lo
-              necesitás.
+              {es.chat.undoDialog.manualEditNote}
             </span>
           </div>
         )}
@@ -118,10 +118,11 @@ export function UndoDialog({
         <div className="pas-undo-alert is-info">
           <Info size={16} aria-hidden="true" />
           <span>
-            El agente <b>no se olvida</b> de lo que hizo:{" "}
+            {es.chat.undoDialog.agentMemoryPrefix} <b>{es.chat.undoDialog.agentMemoryBold}</b>{" "}
+            {es.chat.undoDialog.agentMemorySuffix}{" "}
             {isTerminal
-              ? "pas escribe una nota en el prompt (sin Enter) avisándole qué se deshizo. No deshace memoria, base de datos, red ni commits."
-              : "pas agrega una nota al compositor avisándole que se deshizo el turno (no se envía sola). No deshace memoria, base de datos, red ni commits."}
+              ? es.chat.undoDialog.agentNoteTerminal
+              : es.chat.undoDialog.agentNoteChat}
           </span>
         </div>
 
@@ -138,7 +139,7 @@ export function UndoDialog({
             disabled={submitting}
             onClick={onCancel}
           >
-            Cancelar
+            {es.chat.undoDialog.cancel}
           </button>
           <button
             type="button"
@@ -149,7 +150,7 @@ export function UndoDialog({
           >
             <ArrowCounterClockwise size={16} aria-hidden="true" />
             <span>
-              {submitting ? "Restaurando..." : undoButtonLabel(plan, isRedo)}
+              {submitting ? es.chat.undoDialog.restoring : undoButtonLabel(plan, isRedo)}
             </span>
           </button>
         </div>

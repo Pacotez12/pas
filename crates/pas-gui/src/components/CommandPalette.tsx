@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowsClockwise,
   Code,
   Folder,
   FolderPlus,
-  GearSix,
+  Gear,
+  HardDrives,
   MagnifyingGlass,
   Plus,
   SquaresFour,
+  UserCircle,
 } from "@phosphor-icons/react";
 import {
   api,
@@ -166,9 +169,14 @@ function ActionIcon({ id }: { id: string }) {
       return <SquaresFour size={16} className="pas-pal-ico" />;
     case "add-project":
       return <FolderPlus size={16} className="pas-pal-ico" />;
+    case "add-ssh-host":
+      return <HardDrives size={16} className="pas-pal-ico" />;
+    case "refresh-ssh-hosts":
+      return <ArrowsClockwise size={16} className="pas-pal-ico" />;
     case "accounts":
+      return <UserCircle size={16} className="pas-pal-ico" />;
     case "settings":
-      return <GearSix size={16} className="pas-pal-ico" />;
+      return <Gear size={16} className="pas-pal-ico" />;
     case "open-current-editor":
       return <Code size={16} className="pas-pal-ico" />;
     default:
