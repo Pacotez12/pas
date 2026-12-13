@@ -27,6 +27,7 @@ export function AboutSettings() {
       <div className="pas-set-pan pas-about">
         <img src={pasMarkUrl} alt={es.app.name} className="pas-about-mark" />
         <p className="pas-serif pas-about-word">{es.app.name}</p>
+        <p className="pas-about-full">{es.about.fullName}</p>
         {version && <div className="pas-about-ver">v{version}</div>}
         <p className="pas-about-sub">{es.about.tagline}</p>
       </div>

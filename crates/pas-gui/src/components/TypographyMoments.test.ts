@@ -98,5 +98,7 @@ describe("momentos tipográficos y subtítulos", () => {
     expect(aboutHtml).toContain("<img");
     expect(aboutHtml).toMatch(/class="pas-serif[^"]*"[^>]*>pas</);
     expect(aboutHtml).toContain("Tus agentes, en un solo lugar.");
+    // nombre oficial de la sigla (decisión del usuario, 2026-12-13)
+    expect(aboutHtml).toMatch(/class="pas-about-full"[^>]*>Parallel Agent Sessions</);
   });
 });

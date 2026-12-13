@@ -761,6 +761,8 @@ export const es = {
   },
   about: {
     navLabel: "Acerca de pas",
+    // nombre propio: no se traduce
+    fullName: "Parallel Agent Sessions",
     tagline: "Tus agentes, en un solo lugar.",
   },
   md: {
