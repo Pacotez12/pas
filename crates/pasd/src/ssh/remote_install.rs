@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::process::Stdio;
 
-use super::master::{build_control_args, SshRuntimeEnv};
+use super::master::{SshRuntimeEnv, build_control_args};
 use super::upload::upload_file;
 use super::{SshError, StoredSshHost};
 
@@ -304,18 +304,22 @@ mod tests {
         assert!(commands.contains("mv"));
         assert!(commands.contains("chmod 700"));
         assert!(commands.contains(".install-complete"));
-        assert!(server
-            .root
-            .join(".local/share/pas-remote/1.2.3/.install-complete")
-            .exists());
+        assert!(
+            server
+                .root
+                .join(".local/share/pas-remote/1.2.3/.install-complete")
+                .exists()
+        );
         assert_eq!(
             fs::read(server.root.join(".local/share/pas-remote/1.2.3/pasd")).unwrap(),
             b"pasd"
         );
-        assert!(!server
-            .root
-            .join(".local/share/pas-remote/1.2.3/pasd.pas-part")
-            .exists());
+        assert!(
+            !server
+                .root
+                .join(".local/share/pas-remote/1.2.3/pasd.pas-part")
+                .exists()
+        );
     }
 
     #[test]
@@ -329,14 +333,18 @@ mod tests {
 
         let commands = server.commands.join("\n");
         assert!(commands.contains("head -n 2"));
-        assert!(server
-            .root
-            .join(".local/share/pas-remote/1.2.3/.install-complete")
-            .exists());
-        assert!(server
-            .root
-            .join(".local/share/pas-remote/1.2.4/.install-complete")
-            .exists());
+        assert!(
+            server
+                .root
+                .join(".local/share/pas-remote/1.2.3/.install-complete")
+                .exists()
+        );
+        assert!(
+            server
+                .root
+                .join(".local/share/pas-remote/1.2.4/.install-complete")
+                .exists()
+        );
     }
 
     #[test]
