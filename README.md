@@ -18,20 +18,28 @@
 
 ---
 
-`pas` es un multiplexor para trabajar con varios agentes de código a la vez. Cada sesión vive en el daemon `pasd`, así que podés cerrar la ventana y volver sin perder los procesos en curso.
+**pas** (Parallel Agent Sessions) es un multiplexor para trabajar con varios agentes de código a la vez. Cada sesión vive en el daemon `pasd`, así que podés cerrar la ventana y volver sin perder los procesos en curso.
 
 ## Qué hace
 
 - **Sesiones en terminal o chat:** abrí sesiones de Claude Code, Codex y agy en modo terminal (PTY) o chat (vía ACP), organizadas en pestañas y splits.
 - **Varias cuentas por agente:** reutilizá tus directorios de configuración (`~/.claude`, `~/.codex` y perfiles adicionales) sin leer credenciales ni rotar cuentas automáticamente.
-- **Worktrees:** creá un worktree nuevo o abrí uno desde una rama local o remota, con confirmación antes de perder cambios al mergear o borrar.
+- **Worktrees e historial separado:** creá un worktree nuevo o abrí uno desde una rama local o remota, con confirmación antes de perder cambios al mergear o borrar. Cada worktree mantiene su propio historial de comandos en `zsh`, `bash` y `fish` (se puede apagar en **Ajustes > Terminal**).
+- **Asociar carpetas a GitHub:** vinculá un proyecto local a un repositorio de GitHub; si la carpeta está vacía lo clona, y si ya tiene código inicializa git si hace falta y conecta el remoto `origin` sin borrar archivos.
 - **Avisos cuando te necesitan:** estado en vivo por sesión y notificaciones de escritorio con acceso directo cuando un agente espera tu respuesta.
-- **Anillos de cuota por cuenta:** barra flotante y plegable en el borde de la ventana con el uso por cuenta y aviso al superar el umbral configurado.
-- **Uso por proyecto y carpeta:** vista de consumo de tokens de entrada/salida y turnos por período, proyecto, carpeta, agente y cuenta.
+- **Anillos de cuota flotantes:** barra flotante en el borde de la ventana con el uso por cuenta; se puede mover verticalmente arrastrando, plegar en una pestaña y mostrar aviso al superar el umbral configurado.
+- **Uso por período y proyecto:** vista de consumo de tokens de entrada/salida, caché y turnos en períodos **Hoy**, **7d** y **30d**, desglosado por día, proyecto, carpeta, agente y cuenta.
+- **Ajustes de agentes y apariencia:** en **Ajustes > Agentes** consultás las versiones instaladas de Claude, Codex y agy, los actualizás desde la app sin cortar sesiones abiertas y elegís si cada uno se abre en **Chat** o **Terminal**. En **Ajustes > Apariencia** podés elegir el tema de la terminal (**Como la app**, **Clara** u **Oscura**) de forma independiente al tema general.
 - **Tareas recurrentes:** programá prompts periódicos eligiendo proyecto o worktree, agente, cuenta, modo y frecuencia con agenda semanal.
 - **Skills y MCP:** revisá qué skills y servidores MCP tiene cada agente y compartilos entre Claude, Codex y agy sin exponer secretos.
 - **Seguir conversaciones externas:** detectá conversaciones empezadas fuera de `pas` y retomalas dentro de una sesión con su proyecto y cuenta.
-- **SSH:** conectate a hosts de `~/.ssh/config` o manuales con terminal remota, túneles de puertos y subida de archivos.
+
+## SSH y `pas` en el servidor
+
+- **Hosts y herramientas remotas:** importá hosts desde `~/.ssh/config` o cargalos manualmente, abrí terminales SSH, configurá túneles de puertos, subí archivos y abrí carpetas remotas en VS Code.
+- **Despliegue sin `sudo` ni internet:** `pas` puede subir e instalar binarios estáticos de `pasd` y `pas` (`x86_64-unknown-linux-musl`) en `~/.local/share/pas-remote/<versión>` dentro del servidor, sin requerir permisos de administrador ni acceso a internet en el host remoto.
+- **Sesiones, agentes y cuotas del servidor:** una vez conectado el `pasd` remoto por túnel de socket UNIX, la barra lateral agrupa proyectos y sesiones remotas bajo su host, detecta los agentes disponibles en el servidor y muestra sus cuotas.
+- **Reconexión:** ante caídas de red intenta reconectar automáticamente (con esperas progresivas hasta 10 intentos, salvo fallos de autenticación) y retoma el estado del host.
 
 ## Orquestar desde la terminal
 
@@ -74,13 +82,33 @@ Los binarios quedan en `target/release/` (`pasd`, `pas` y `pas-gui`). Copialos a
 
 Para el modo chat, Claude y Codex usan sus adaptadores ACP (`@agentclientprotocol/claude-agent-acp` y `@agentclientprotocol/codex-acp`), que la app ofrece instalar de forma local en `~/.local/share/pas/acp`. `agy` ya incluye su propio adaptador.
 
-Comandos de desarrollo y tests:
+## Desarrollo y tests
+
+Para levantar la app en desarrollo:
+
+```sh
+cd crates/pas-gui && npm run dev       # servidor frontend en localhost:1420
+cd crates/pas-gui && cargo tauri dev   # app de escritorio en desarrollo
+```
+
+Suites de tests:
 
 ```sh
 cargo test --workspace                 # tests de Rust (agentes y HOME aislados)
-cd crates/pas-gui && npm run dev       # servidor frontend en localhost:1420
-cd crates/pas-gui && cargo tauri dev   # app de escritorio en desarrollo
-cd crates/pas-gui && npm test          # tests unitarios del frontend (vitest run)
+cd crates/pas-gui && npm test          # tests unitarios del frontend (vitest)
+cd crates/pas-gui && npm run e2e       # tests E2E de la GUI (tauri-driver + WebKitWebDriver)
+```
+
+> **Advertencia sobre los tests E2E:** no corras pruebas E2E ni binarios de prueba apuntando a tus datos reales (`HOME`, `~/.local/share/pas/`, `~/.config/pas/` o el socket del daemon activo). La suite `npm run e2e` crea su propio directorio temporal aislado con `HOME`, `XDG_DATA_HOME`, `XDG_CONFIG_HOME` y `PAS_SOCKET` propios para evitar modificar sesiones, cuentas, historiales o proyectos reales.
+
+Scripts para despliegue remoto y pruebas SSH:
+
+- `scripts/build-remote.sh`: compila los binarios estáticos de `pasd` y `pas` para `x86_64-unknown-linux-musl` y los deja en `target/remote/` (requiere `rustup target add x86_64-unknown-linux-musl`).
+- `scripts/ssh-testbed.sh`: levanta o elimina un contenedor `openssh-server` local con `podman` (`up` / `down`) para correr el test de integración SSH bajo demanda:
+
+```sh
+./scripts/build-remote.sh
+cargo test -p pasd --test ssh_remote_integration -- --ignored
 ```
 
 ## Configuración
@@ -93,9 +121,10 @@ quota_warn_percent = 80
 editor = "code"
 worktrees_dir = "~/.local/share/pas/worktrees"
 scheduled_morning = "08:30"
+separate_worktree_history = true
 ```
 
-Los datos viven en `~/.local/share/pas/` (base SQLite `pas.db`, cuentas, worktrees y adaptadores ACP).
+Los datos viven en `~/.local/share/pas/` (base SQLite `pas.db`, cuentas, worktrees, historiales por worktree y adaptadores ACP).
 
 ## Cómo está hecho
 
