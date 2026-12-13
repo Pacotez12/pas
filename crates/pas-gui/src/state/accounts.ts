@@ -1,4 +1,5 @@
 import type { AccountInfo, AgentKind, Quota } from "../api/pas";
+import { es } from "../i18n/es";
 import type { AgentPreset } from "./sessionCommand";
 import { formatResetTime } from "./sidebar";
 
@@ -163,12 +164,16 @@ export function accountCardQuotaText(
   agent: AgentKind,
   quota: Quota | null | undefined,
   nowMs = Date.now(),
+  lastError?: string | null,
 ): string {
   const win = quota?.five_h ?? quota?.week ?? null;
   if (!win) {
-    return agent === "agy"
-      ? "uso: abrí agy y escribí /usage"
-      : "sin datos de cuota todavía";
+    if (agent === "agy") {
+      return lastError
+        ? es.quota.agyRefreshFailed(lastError)
+        : es.quota.agyNoDataYet;
+    }
+    return es.quota.noDataYet;
   }
   const label = quota?.five_h ? "5 h" : "7 d";
   const pct = Math.max(0, Math.min(100, Math.round(win.used_percent)));

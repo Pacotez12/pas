@@ -230,7 +230,11 @@ describe("accountCardQuotaText & accountTokenEmailNote", () => {
     expect(accountCardQuotaText("codex", { five_h: null, week: null, updated_at: 1 }, now)).toBe(
       "sin datos de cuota todavía",
     );
-    expect(accountCardQuotaText("agy", null, now)).toBe("uso: abrí agy y escribí /usage");
+    expect(accountCardQuotaText("agy", null, now)).toBe(
+      "Sin datos de cuota todavía. Tocá Actualizar cuotas.",
+    );
+    expect(accountCardQuotaText("agy", null, now, "timeout")).toContain("No se pudo leer la cuota de agy");
+    expect(accountCardQuotaText("agy", null, now, "timeout")).toContain("Actualizar cuotas");
 
     expect(
       accountCardQuotaText(

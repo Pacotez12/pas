@@ -1,12 +1,14 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { Check, DotsThree, Folder, FolderOpen, MagnifyingGlass, Plus, Warning } from "@phosphor-icons/react";
+import { ArrowClockwise, Check, DotsThree, Folder, FolderOpen, MagnifyingGlass, Plus, Warning } from "@phosphor-icons/react";
 import {
   api,
   type AccountInfo,
   type AgentKind,
   type DiscoveredAccount,
   type Quota,
+  type QuotaRefreshNowResult,
+  type QuotaWindow,
 } from "../api/pas";
 import { es } from "../i18n/es";
 import {
@@ -15,12 +17,16 @@ import {
   accountTokenEmailNote,
   countAccountsAndAgents,
   hooksTargetInfo,
-  isQuotaStale,
   missingHooksAccounts,
-  quotaAgeTooltip,
   quotaPillLabel,
 } from "../state/accounts";
-import { quotaRing } from "../state/sidebar";
+import {
+  buildQuotaCutoffNotice,
+  formatUpdatedAgo,
+  formatWindowReset,
+  quotaWindowLevel,
+  usedPercentOf,
+} from "../state/quotaDisplay";
 import { AgentLogo, type AgentLogoKind } from "./AgentLogo";
 import { PageHeader } from "./PageChrome";
 import { TextPromptDialog } from "./ProjectDialogs";
@@ -32,6 +38,10 @@ const ACCOUNT_COLORS = ["#6f9bff", "#62d6a0", "#e7b04a", "#f28bb3", "#c9a3ff", "
 interface AccountsViewProps {
   accounts: AccountInfo[];
   quotasByAccountId?: ReadonlyMap<string, Quota | null>;
+  quotaErrorsByAccountId?: ReadonlyMap<string, string>;
+  quotaWarnPercent?: number;
+  refreshingQuotas?: boolean;
+  onRefreshQuotas?: () => Promise<QuotaRefreshNowResult | void>;
   defaultAgyDir: string;
   onBack: () => void;
   onAddAccount: (params: {
@@ -58,6 +68,16 @@ function shortenPath(path: string): string {
   return match ? `~${match[1]}` : path;
 }
 
+export function formatAccountPath(path: string, maxLength = 48): string {
+  const short = shortenPath(path);
+  if (short.length <= maxLength) return short;
+  const lastSlash = short.lastIndexOf("/");
+  const lastSegmentLen = lastSlash >= 0 ? short.length - lastSlash : 0;
+  const tailLen = Math.min(maxLength - 8, Math.max(Math.floor((maxLength - 1) * 0.5), lastSegmentLen));
+  const headLen = Math.max(4, maxLength - 1 - tailLen);
+  return `${short.slice(0, headLen)}…${short.slice(short.length - tailLen)}`;
+}
+
 function clampMenu(x: number, y: number, width: number, height: number) {
   return {
     left: Math.max(8, Math.min(x, window.innerWidth - width - 8)),
@@ -68,6 +88,10 @@ function clampMenu(x: number, y: number, width: number, height: number) {
 export function AccountsView({
   accounts,
   quotasByAccountId,
+  quotaErrorsByAccountId,
+  quotaWarnPercent = 80,
+  refreshingQuotas,
+  onRefreshQuotas,
   defaultAgyDir,
   onBack,
   onAddAccount,
@@ -90,11 +114,19 @@ export function AccountsView({
   const [notifyAvailable, setNotifyAvailable] = useState(true);
   const [groupByAgent, setGroupByAgent] = useState(true);
   const [agyRefreshedAt, setAgyRefreshedAt] = useState<number | null>(null);
+  const [localRefreshing, setLocalRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [localQuotas, setLocalQuotas] = useState<ReadonlyMap<string, Quota | null> | null>(null);
+  const [localQuotaErrors, setLocalQuotaErrors] = useState<ReadonlyMap<string, string> | null>(null);
   const [accountEdits, setAccountEdits] = useState<Record<string, AccountInfo>>({});
   const [colorPickerAccountId, setColorPickerAccountId] = useState<string | null>(null);
   const [emailEditingId, setEmailEditingId] = useState<string | null>(null);
   const [emailDraft, setEmailDraft] = useState("");
   void onUninstallHooks;
+
+  const isRefreshing = refreshingQuotas ?? localRefreshing;
+  const effectiveQuotas = localQuotas ?? quotasByAccountId;
+  const effectiveQuotaErrors = localQuotaErrors ?? quotaErrorsByAccountId;
 
   useEffect(() => {
     void api.notifyStatus().then(setNotifyAvailable).catch(() => {});
@@ -176,6 +208,7 @@ export function AccountsView({
   const visibleAgyAccounts = agyAccounts.length > 0 ? agyAccounts : [virtualAgyAccount];
   const allVisibleAccounts = [...claudeAccounts, ...codexAccounts, ...visibleAgyAccounts];
   const missingHooks = missingHooksAccounts(allVisibleAccounts);
+  const showHooksBanner = missingHooks.length > 1 || Boolean(batchError);
   const { accountCount: totalCount, agentCount: activeAgentCount } =
     countAccountsAndAgents(allVisibleAccounts);
 
@@ -224,15 +257,90 @@ export function AccountsView({
     }
   }
 
+  async function handleRefreshQuotas() {
+    if (isRefreshing) return;
+    setRefreshError(null);
+    setLocalQuotaErrors(new Map());
+    if (refreshingQuotas === undefined) setLocalRefreshing(true);
+    try {
+      const result = onRefreshQuotas ? await onRefreshQuotas() : await api.quotaRefreshNow();
+      if (result && "quotas" in result) {
+        if (!onRefreshQuotas) {
+          setLocalQuotas(new Map(result.quotas.map((q) => [q.account_id, q.quota])));
+        }
+        if (result.errors && result.errors.length > 0) {
+          setLocalQuotaErrors(new Map(result.errors.map((e) => [e.account_id, e.message])));
+          setRefreshError(
+            es.quota.refreshError(
+              result.errors.map((e) => `${e.account_name}: ${e.message}`).join(" · "),
+            ),
+          );
+        }
+      }
+    } catch (err) {
+      const detail = String(err).replace(/^Error:\s*/, "");
+      const failedByAgy = new Map<string, string>();
+      for (const acc of visibleAgyAccounts) {
+        failedByAgy.set(acc.id, detail);
+      }
+      setLocalQuotaErrors(failedByAgy);
+      setRefreshError(es.quota.refreshError(detail));
+    } finally {
+      if (refreshingQuotas === undefined) setLocalRefreshing(false);
+    }
+  }
+
+  function renderQuotaWindowRow(
+    label: string,
+    win: QuotaWindow | null | undefined,
+    nowMs: number,
+    includeDate: boolean,
+  ) {
+    if (!win) {
+      return (
+        <div className="pas-acc-win">
+          <span className="pas-acc-win-lbl">{label}</span>
+          <span className="pas-acc-wbar"><i style={{ width: "0%" }} /></span>
+          <b className="pas-acc-win-pct is-empty">—</b>
+          <span className="pas-acc-win-reset">{es.quota.noData}</span>
+        </div>
+      );
+    }
+    const pct = usedPercentOf(win);
+    const level = quotaWindowLevel(pct, quotaWarnPercent);
+    const levelClass = level === "err" ? " is-err" : level === "warn" ? " is-hot" : "";
+    const resetText = formatWindowReset(win.resets_at, nowMs, includeDate);
+    return (
+      <div className="pas-acc-win">
+        <span className="pas-acc-win-lbl">{label}</span>
+        <span className="pas-acc-wbar">
+          <i className={levelClass} style={{ width: `${pct}%` }} />
+        </span>
+        <b className={`pas-acc-win-pct${levelClass}`}>{`${pct} %`}</b>
+        <span className="pas-acc-win-reset">{resetText}</span>
+      </div>
+    );
+  }
+
   function renderAccountCard(account: AccountInfo) {
     const current = accountEdits[account.id] ?? account;
     const logoAgent = current.agent === "agy" ? "antigravity" : current.agent;
-    const quota = quotasByAccountId?.get(account.id);
-    const ring = quotaRing(quota, 80);
-    const quotaLine = accountCardQuotaText(current.agent, quota);
-    const nowSec = Math.floor(Date.now() / 1000);
-    const stale = quota ? isQuotaStale(quota.updated_at, nowSec) : false;
-    const staleTitle = stale && quota ? quotaAgeTooltip(quota.updated_at, nowSec) : undefined;
+    const quota = effectiveQuotas?.get(account.id);
+    const hasQuotaData = Boolean(quota && (quota.five_h || quota.week));
+    const quotaError = effectiveQuotaErrors?.get(account.id) ?? null;
+    const nowMs = Date.now();
+    const quotaLine = accountCardQuotaText(current.agent, quota, nowMs, quotaError);
+    const updatedLabel =
+      isRefreshing && current.agent !== "codex"
+        ? es.quota.updatingInline
+        : formatUpdatedAgo(quota?.updated_at, nowMs, current.agent);
+    const cutoffNotice = hasQuotaData
+      ? buildQuotaCutoffNotice(quota, {
+          threshold: quotaWarnPercent,
+          nowMs,
+          agent: current.agent,
+        })
+      : null;
     const tokenNote = !current.identity?.email ? accountTokenEmailNote(current.agent) : null;
     const canEditEmail = current.agent === "codex" || current.agent === "agy";
     const isColorPickerOpen = colorPickerAccountId === current.id;
@@ -323,9 +431,7 @@ export function AccountsView({
               </div>
             )}
           </div>
-          <span className={`pas-acc-q-number ${ring.level === "warn" ? "is-warn" : ring.level === "err" ? "is-err" : ""}`} title={staleTitle}>
-            {ring.percent !== null ? `${ring.percent} %` : "—"}
-          </span>
+          {updatedLabel && <span className="pas-acc-upd">{updatedLabel}</span>}
           <button
             type="button"
             className="pas-acc-lk"
@@ -348,9 +454,27 @@ export function AccountsView({
           </button>
         </div>
 
+        {hasQuotaData && (
+          <div className="pas-acc-wins">
+            {renderQuotaWindowRow(es.quota.fiveHoursShort, quota?.five_h, nowMs, false)}
+            {renderQuotaWindowRow(es.quota.sevenDaysShort, quota?.week, nowMs, true)}
+          </div>
+        )}
+
+        {cutoffNotice && (
+          <div className="pas-acc-cutoff" role="note">
+            <b>{cutoffNotice.title}</b>
+            {cutoffNotice.detail && <span>{cutoffNotice.detail}</span>}
+          </div>
+        )}
+
         <div className="pas-acc-meta">
-          <span className="pas-acc-q">{quotaLine}</span>
-          <span className="pas-acc-dot" aria-hidden="true">·</span>
+          {!hasQuotaData && (
+            <>
+              <span className={`pas-acc-q${quotaError && current.agent === "agy" ? " is-err" : ""}`}>{quotaLine}</span>
+              <span className="pas-acc-dot" aria-hidden="true">·</span>
+            </>
+          )}
           {account.hooks_installed ? (
             <span className="pas-acc-hooks is-ok">
               <Check size={13} aria-hidden="true" />
@@ -358,16 +482,22 @@ export function AccountsView({
             </span>
           ) : (
             <>
-              <span className="pas-acc-hooks is-bad">
-                <Warning size={13} aria-hidden="true" />
-                <span>faltan los hooks</span>
-              </span>
+              {showHooksBanner ? (
+                <span className="pas-acc-hooks is-muted">
+                  <span>{es.accounts.noHooks}</span>
+                </span>
+              ) : (
+                <span className="pas-acc-hooks is-bad">
+                  <Warning size={13} aria-hidden="true" />
+                  <span>faltan los hooks</span>
+                </span>
+              )}
               <button
                 type="button"
                 className="pas-acc-link"
                 onClick={() => setInstallTarget(account)}
               >
-                Instalar
+                {es.accounts.installHook}
               </button>
             </>
           )}
@@ -375,7 +505,7 @@ export function AccountsView({
 
         <div className="pas-acc-path" title={current.config_dir}>
           <Folder size={12} aria-hidden="true" />
-          <span data-testid="account-path">{shortenPath(current.config_dir)}</span>
+          <span data-testid="account-path">{formatAccountPath(current.config_dir)}</span>
         </div>
 
         {tokenNote && <p className="pas-acc-note">{tokenNote}</p>}
@@ -437,6 +567,17 @@ export function AccountsView({
     <section className="pas-accounts-view" aria-label={es.accounts.title}>
       <div className="pas-accounts-inner">
         <PageHeader className="pas-accounts-header" title={es.accounts.title} summary={accountsSummaryText(totalCount, activeAgentCount)} actions={<div className="pas-ac-right">
+            <button
+              type="button"
+              className={`pas-btn is-ghost pas-ac-refresh${isRefreshing ? " is-refreshing" : ""}`}
+              data-testid="accounts-refresh-quotas"
+              disabled={isRefreshing}
+              aria-busy={isRefreshing}
+              onClick={() => void handleRefreshQuotas()}
+            >
+              <ArrowClockwise size={15} className={isRefreshing ? "pas-spin" : undefined} aria-hidden="true" />
+              <span>{isRefreshing ? es.quota.refreshingNow : es.quota.refreshNow}</span>
+            </button>
             <div className="pas-ov-seg" role="group" aria-label="Ordenar cuentas">
               <button
                 type="button"
@@ -477,9 +618,18 @@ export function AccountsView({
             </button>
           </div>} />
 
+        {refreshError && (
+          <div className="pas-acc-warn" role="alert">
+            <Warning size={16} weight="bold" className="pas-acc-warn-ico is-err" aria-hidden="true" />
+            <div className="pas-acc-warn-tx">
+              <b>{refreshError}</b>
+            </div>
+          </div>
+        )}
+
         {!notifyAvailable && (
           <div className="pas-acc-warn" role="status">
-            <span className="pas-dot is-need" aria-hidden="true" />
+            <Warning size={16} weight="bold" className="pas-acc-warn-ico" aria-hidden="true" />
             <div className="pas-acc-warn-tx">
               <b>Sin servicio de avisos de escritorio</b>
               <span>
@@ -489,9 +639,9 @@ export function AccountsView({
           </div>
         )}
 
-        {(missingHooks.length > 0 || batchError) && (
+        {showHooksBanner && (
           <div className="pas-acc-warn" role="status">
-            <span className="pas-dot is-need" aria-hidden="true" />
+            <Warning size={16} weight="bold" className="pas-acc-warn-ico" aria-hidden="true" />
             <div className="pas-acc-warn-tx">
               <b>
                 {missingHooks.length === 1
@@ -624,7 +774,7 @@ export function AccountsView({
             </>
           )}
           {overflowMenu.account.agent === "agy" && (
-            <button type="button" role="menuitem" className="pas-menu-item" disabled={!canRefreshAgy(agyRefreshedAt, Date.now())} onClick={() => { setAgyRefreshedAt(Date.now()); setOverflowMenu(null); void api.quotaRefresh(); }}>
+            <button type="button" role="menuitem" className="pas-menu-item" disabled={isRefreshing || !canRefreshAgy(agyRefreshedAt, Date.now())} onClick={() => { setAgyRefreshedAt(Date.now()); setOverflowMenu(null); void handleRefreshQuotas(); }}>
               Actualizar{agyRefreshedAt !== null && !canRefreshAgy(agyRefreshedAt, Date.now()) ? " (en 5 min)" : ""}
             </button>
           )}
