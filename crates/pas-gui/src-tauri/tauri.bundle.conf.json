@@ -1,0 +1,12 @@
+{
+  "build": {
+    "beforeBuildCommand": "npm run build && ../../scripts/build-remote.sh"
+  },
+  "bundle": {
+    "active": true,
+    "resources": {
+      "../../../target/remote/pasd": "remote/pasd",
+      "../../../target/remote/pas": "remote/pas"
+    }
+  }
+}

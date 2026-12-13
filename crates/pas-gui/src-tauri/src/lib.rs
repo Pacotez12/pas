@@ -48,6 +48,13 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
+            if let Ok(resource_dir) = app.path().resource_dir() {
+                let remote_dir = resource_dir.join("remote");
+                if remote_dir.is_dir() {
+                    // SAFETY: se configura antes de crear el bridge y sus tareas async.
+                    unsafe { std::env::set_var("PAS_REMOTE_BIN_DIR", remote_dir) };
+                }
+            }
             let sink = Arc::new(TauriEventSink(app.handle().clone()));
             let bridge = Bridge::new(sock.clone(), sink);
             app.manage(bridge);

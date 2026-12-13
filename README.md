@@ -80,6 +80,13 @@ cargo tauri build --no-bundle
 
 Los binarios quedan en `target/release/` (`pasd`, `pas` y `pas-gui`). Copialos a una carpeta de tu `PATH` (por ejemplo `~/.local/bin/`) para que `pas` y `pas-gui` encuentren `pasd`.
 
+Para generar paquetes instalables que incluyan los binarios de `pasd` y `pas` para servidores (los que se suben por SSH), usá la configuración de empaquetado. Requiere `rustup target add x86_64-unknown-linux-musl`:
+
+```sh
+cd crates/pas-gui
+cargo tauri build --config src-tauri/tauri.bundle.conf.json
+```
+
 Para el modo chat, Claude y Codex usan sus adaptadores ACP (`@agentclientprotocol/claude-agent-acp` y `@agentclientprotocol/codex-acp`), que la app ofrece instalar de forma local en `~/.local/share/pas/acp`. `agy` ya incluye su propio adaptador.
 
 ## Desarrollo y tests

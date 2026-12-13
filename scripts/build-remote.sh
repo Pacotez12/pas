@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+cd "$(dirname "$0")/.."
 
 target="x86_64-unknown-linux-musl"
 target_dir="${CARGO_TARGET_DIR:-target}"
