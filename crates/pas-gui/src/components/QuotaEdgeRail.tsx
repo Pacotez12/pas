@@ -9,6 +9,7 @@ import {
   pickQuotaWindow,
   usedPercentOf,
 } from "../state/quotaDisplay";
+import { CaretLeft, CaretRight } from "@phosphor-icons/react";
 import { AgentLogo } from "./AgentLogo";
 
 const AGENT_RING_COLOR: Record<AgentKind, string> = {
@@ -28,6 +29,34 @@ const RING_CIRC = 2 * Math.PI * RING_RADIUS;
 const EDGE_TOP_PAD = 42;
 const EDGE_RING_HEIGHT = 56;
 const EDGE_RING_GAP = 16;
+const EDGE_HIDE_BTN = 20;
+const TAB_HEIGHT = 48;
+const DRAG_THRESHOLD = 4;
+const RAIL_STORE_KEY = "pas.quota-rail";
+
+export interface RailPlacement {
+  /** 0 = arriba del todo, 1 = abajo del todo, dentro del alto libre del área principal */
+  frac: number;
+  collapsed: boolean;
+}
+
+const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
+
+export function readRailPlacement(storage: Pick<Storage, "getItem"> | undefined = globalThis.localStorage): RailPlacement {
+  try {
+    const raw = JSON.parse(storage?.getItem(RAIL_STORE_KEY) ?? "null") as Partial<RailPlacement> | null;
+    return {
+      frac: typeof raw?.frac === "number" && Number.isFinite(raw.frac) ? clamp01(raw.frac) : 0.5,
+      collapsed: raw?.collapsed === true,
+    };
+  } catch {
+    return { frac: 0.5, collapsed: false };
+  }
+}
+
+export function dragRailFrac(startFrac: number, dy: number, freeHeight: number): number {
+  return freeHeight > 0 ? clamp01(startFrac + dy / freeHeight) : startFrac;
+}
 
 function capitalizeFirst(value: string): string {
   if (!value) return value;
@@ -179,6 +208,7 @@ export interface QuotaEdgeRailProps {
   refreshing?: boolean;
   nowMs?: number;
   onRefreshQuotas?: () => Promise<unknown> | void;
+  initialPlacement?: RailPlacement;
 }
 
 export function QuotaEdgeRail({
@@ -189,10 +219,58 @@ export function QuotaEdgeRail({
   refreshing = false,
   nowMs,
   onRefreshQuotas,
+  initialPlacement,
 }: QuotaEdgeRailProps) {
   const [activeAccountId, setActiveAccountId] = useState<string | null>(null);
+  const [placement, setPlacement] = useState<RailPlacement>(() => initialPlacement ?? readRailPlacement());
   const railRef = useRef<HTMLElement | null>(null);
+  const suppressClickRef = useRef(false);
   const closeTimerRef = useRef<number | null>(null);
+
+  function savePlacement(next: RailPlacement) {
+    setPlacement(next);
+    try {
+      globalThis.localStorage?.setItem(RAIL_STORE_KEY, JSON.stringify(next));
+    } catch {
+      // sin almacenamiento la posición dura hasta cerrar la app
+    }
+  }
+
+  function onPointerDown(e: React.PointerEvent<HTMLElement>) {
+    if (e.button !== 0 || (e.target as Element).closest(".pas-qedge-pop")) return;
+    const rail = railRef.current;
+    const parent = rail?.offsetParent as HTMLElement | null;
+    if (!rail || !parent) return;
+    const startY = e.clientY;
+    const startFrac = placement.frac;
+    const free = parent.clientHeight - rail.offsetHeight;
+    let moved = false;
+    let frac = startFrac;
+    // escucha en window: un movimiento rápido saca el puntero de la columna antes del primer pointermove
+    const onMove = (ev: PointerEvent) => {
+      const dy = ev.clientY - startY;
+      if (!moved && Math.abs(dy) < DRAG_THRESHOLD) return;
+      if (!moved) {
+        moved = true;
+        cancelClose();
+        setActiveAccountId(null);
+      }
+      frac = dragRailFrac(startFrac, dy, free);
+      setPlacement((cur) => ({ ...cur, frac }));
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      if (!moved) return;
+      suppressClickRef.current = true;
+      window.setTimeout(() => { suppressClickRef.current = false; }, 0);
+      savePlacement({ ...placement, frac });
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }
 
   function cancelClose() {
     if (closeTimerRef.current !== null) {
@@ -235,10 +313,33 @@ export function QuotaEdgeRail({
 
   if (accounts.length === 0) return null;
 
+  const dragProps = {
+    onPointerDown,
+    // después de arrastrar, el clic que suelta no abre ni pliega nada
+    onClickCapture: (e: React.MouseEvent) => {
+      if (!suppressClickRef.current) return;
+      suppressClickRef.current = false;
+      e.stopPropagation();
+      e.preventDefault();
+    },
+  };
+  const topFor = (height: number) => `calc((100% - ${height}px) * ${placement.frac})`;
+
+  if (placement.collapsed) {
+    return (
+      <aside ref={railRef} className="pas-qedge is-collapsed" role="region" aria-label="Cuotas de cuentas" style={{ height: `${TAB_HEIGHT}px`, top: topFor(TAB_HEIGHT) }} title={es.quota.railMoveHint} {...dragProps}>
+        <button type="button" className="pas-qedge-tab" aria-label={es.quota.railShow} onClick={() => savePlacement({ ...placement, collapsed: false })}>
+          <CaretLeft size={12} weight="bold" aria-hidden="true" />
+        </button>
+      </aside>
+    );
+  }
+
   const totalHeight =
     EDGE_TOP_PAD * 2 +
     accounts.length * EDGE_RING_HEIGHT +
-    Math.max(0, accounts.length - 1) * EDGE_RING_GAP;
+    Math.max(0, accounts.length - 1) * EDGE_RING_GAP +
+    EDGE_RING_GAP + EDGE_HIDE_BTN;
   const activeIndex = activeAccountId
     ? accounts.findIndex((account) => account.id === activeAccountId)
     : -1;
@@ -258,7 +359,9 @@ export function QuotaEdgeRail({
       className="pas-qedge"
       role="region"
       aria-label="Cuotas de cuentas"
-      style={{ height: `${totalHeight}px` }}
+      style={{ height: `${totalHeight}px`, top: topFor(totalHeight) }}
+      title={activeAccountId ? undefined : es.quota.railMoveHint}
+      {...dragProps}
       onBlur={(e) => {
         const next = e.relatedTarget as Node | null;
         if (next && railRef.current?.contains(next)) return;
@@ -352,6 +455,9 @@ export function QuotaEdgeRail({
             </button>
           );
         })}
+        <button type="button" className="pas-qedge-hide" aria-label={es.quota.railHide} title={es.quota.railHide} onClick={() => { cancelClose(); setActiveAccountId(null); savePlacement({ ...placement, collapsed: true }); }}>
+          <CaretRight size={12} weight="bold" aria-hidden="true" />
+        </button>
       </div>
 
       {activeAccount && (

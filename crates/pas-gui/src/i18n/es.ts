@@ -477,6 +477,9 @@ export const es = {
   quota: {
     noData: "sin datos",
     noDataYet: "sin datos de cuota todavía",
+    railHide: "Ocultar cuotas",
+    railShow: "Mostrar cuotas",
+    railMoveHint: "Arrastrá para moverla",
     noDataYetTitle: "Sin datos de cuota todavía",
     agyNoDataYet: "Sin datos de cuota todavía. Tocá Actualizar cuotas.",
     agyRefreshFailed: (detail: string) =>

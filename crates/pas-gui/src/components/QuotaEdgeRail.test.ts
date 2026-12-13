@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { AccountInfo, Quota } from "../api/pas";
-import { QuotaEdgePopover, QuotaEdgeRail } from "./QuotaEdgeRail";
+import { QuotaEdgePopover, QuotaEdgeRail, dragRailFrac, readRailPlacement } from "./QuotaEdgeRail";
 
 const accounts: AccountInfo[] = [
   {
@@ -169,13 +169,12 @@ describe("QuotaEdgeRail (anillos en el borde derecho)", () => {
     expect(popHtml).toContain(">Actualizar<");
   });
 
-  it("estila la columna de 70 px, desenfoque del desplegable, flecha y margen del área principal solo con Anillos", () => {
+  it("estila la columna de 70 px, desenfoque del desplegable, flecha (sin margen reservado: flota encima, 2026-12-13)", () => {
     const css = fs.readFileSync(path.resolve(__dirname, "../theme.css"), "utf8");
     expect(css).toContain(".pas-qedge");
     expect(css).toContain("width: 70px");
     expect(css).toContain("backdrop-filter: blur(24px)");
     expect(css).toContain(".pas-qedge-pop::after");
-    expect(css).toContain(".pas-main.has-quota-edge");
   });
 
   it("1a: sigue los tokens de superficie, borde, texto y pista del tema activo (sin colores fijos)", () => {
@@ -242,5 +241,43 @@ describe("QuotaEdgeRail (anillos en el borde derecho)", () => {
     expect(fillPath).toContain("Z");
     expect(strokePath).toContain('fill="none"');
     expect(strokePath).not.toContain("Z");
+  });
+
+  describe("flota encima, se mueve y se pliega (pedido 2026-12-13)", () => {
+    function memoria(valor: string | null) {
+      return { getItem: () => valor } as unknown as Storage;
+    }
+
+    it("lee la posición y el plegado guardados, con valores sanos por defecto", () => {
+      expect(readRailPlacement(memoria(null))).toEqual({ frac: 0.5, collapsed: false });
+      expect(readRailPlacement(memoria('{"frac":0.2,"collapsed":true}'))).toEqual({ frac: 0.2, collapsed: true });
+      expect(readRailPlacement(memoria('{"frac":7}'))).toEqual({ frac: 1, collapsed: false });
+      expect(readRailPlacement(memoria("roto"))).toEqual({ frac: 0.5, collapsed: false });
+    });
+
+    it("arrastrar mueve en proporción al alto libre y no se sale del borde", () => {
+      expect(dragRailFrac(0.5, 100, 400)).toBeCloseTo(0.75);
+      expect(dragRailFrac(0.5, -1000, 400)).toBe(0);
+      expect(dragRailFrac(0.5, 1000, 400)).toBe(1);
+      expect(dragRailFrac(0.3, 50, 0)).toBe(0.3);
+    });
+
+    it("muestra el botón para plegar y ubica la columna según la posición guardada", () => {
+      const html = renderToStaticMarkup(createElement(QuotaEdgeRail, { accounts, quotasByAccountId: new Map() }));
+      expect(html).toContain('aria-label="Ocultar cuotas"');
+      expect(html).toMatch(/top:calc\(\(100% - \d+px\) \* 0\.5\)/);
+    });
+
+    it("plegada queda una pestaña chica para volver a mostrarla, sin anillos", () => {
+      const html = renderToStaticMarkup(createElement(QuotaEdgeRail, { accounts, quotasByAccountId: new Map(), initialPlacement: { frac: 0.2, collapsed: true } }));
+      expect(html).toContain('aria-label="Mostrar cuotas"');
+      expect(html).toContain("is-collapsed");
+      expect(html).not.toContain("pas-qedge-ring-btn");
+    });
+
+    it("no reserva un margen en el área principal: flota encima del contenido", () => {
+      const css = fs.readFileSync(path.resolve(__dirname, "../theme.css"), "utf8");
+      expect(css).not.toMatch(/\.pas-main\.has-quota-edge\s*\{[^}]*padding-right/);
+    });
   });
 });

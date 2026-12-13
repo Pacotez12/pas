@@ -68,6 +68,17 @@ describe("Cuotas · anillos en el borde", () => {
         expect(await auditOverflow(b)).toEqual([]);
       }
 
+      // 2026-12-13: flota encima, se arrastra por el borde y se pliega en una pestaña.
+      const rail = b.$('.pas-qedge[aria-label="Cuotas de cuentas"]');
+      const antes = (await rail.getLocation()).y;
+      await b.action("pointer").move({ origin: rail, y: -30 }).down().move({ origin: "pointer", y: -150, duration: 200 }).up().perform();
+      await b.waitUntil(async () => (await rail.getLocation()).y < antes - 100, { timeout: 3_000 });
+      await rail.$('button[aria-label="Ocultar cuotas"]').click();
+      await b.$('.pas-qedge.is-collapsed button[aria-label="Mostrar cuotas"]').waitForDisplayed({ timeout: 3_000 });
+      expect(await b.$$(".pas-qedge-ring-btn")).toHaveLength(0);
+      await b.$('button[aria-label="Mostrar cuotas"]').click();
+      await b.$(".pas-qedge-ring-btn").waitForDisplayed({ timeout: 3_000 });
+
       await setQuotaStyle(b, "justa");
       expect(await b.$('.pas-qedge[aria-label="Cuotas de cuentas"]').isExisting()).toBe(false);
       await b.$('[data-testid="quota-list"]').waitForDisplayed({ timeout: 5_000 });

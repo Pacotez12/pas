@@ -337,6 +337,7 @@ describe("CSS · ancho 760–1920 px sin desbordes", () => {
     const themeCss = fs.readFileSync(path.resolve(__dirname, "../theme.css"), "utf8");
     expect(sidebarCss).toMatch(/\.pas-sidebar-bottom\s*\{[^}]*min-width:\s*0/);
     expect(sidebarCss).toMatch(/\.pas-sb-quotas\s*\{[^}]*min-width:\s*0/);
-    expect(themeCss).toMatch(/\.pas-main\.has-quota-edge\s*\{[^}]*padding-right:/);
+    // los anillos flotan encima (2026-12-13): el área principal ya no reserva margen
+    expect(themeCss).not.toMatch(/\.pas-main\.has-quota-edge\s*\{[^}]*padding-right:/);
   });
 });

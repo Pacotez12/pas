@@ -806,10 +806,6 @@ html.pas-reduced-motion .pas-state-icon.is-waiting { animation: none; }
   min-height: 0;
 }
 
-.pas-main.has-quota-edge {
-  padding-right: 74px;
-}
-
 /* Tabs */
 .pas-tabs {
   height: 34px;
@@ -6363,16 +6359,65 @@ html.pas-reduced-motion .pas-icon-tile.is-swapping {
 }
 
 /* Cuotas claras · Anillos en el borde derecho */
+/* flota encima del contenido; top lo pone el componente según la posición guardada */
 .pas-qedge {
   position: absolute;
   right: 0;
-  top: 0;
-  bottom: 0;
-  margin-block: auto;
   width: 70px;
   max-height: calc(100% - 16px);
   z-index: 40;
   pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+}
+
+.pas-qedge:active {
+  cursor: grabbing;
+}
+
+.pas-qedge .pas-qedge-pop {
+  cursor: auto;
+}
+
+.pas-qedge-hide,
+.pas-qedge-tab {
+  display: grid;
+  place-items: center;
+  color: var(--mu);
+  border-radius: 6px;
+  transition: color 120ms var(--ease-out), background-color 120ms var(--ease-out);
+}
+
+.pas-qedge-hide {
+  width: 28px;
+  height: 20px;
+}
+
+.pas-qedge.is-collapsed {
+  width: 20px;
+}
+
+.pas-qedge-tab {
+  width: 20px;
+  height: 100%;
+  border: 1px solid var(--line);
+  border-right: 0;
+  border-radius: 8px 0 0 8px;
+  background: var(--side);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pas-qedge-hide:hover,
+  .pas-qedge-tab:hover {
+    color: var(--tx);
+    background-color: var(--surf2);
+  }
+}
+
+.pas-qedge-hide:focus-visible,
+.pas-qedge-tab:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 1px var(--acc), 0 0 0 4px var(--acc-tint);
 }
 
 .pas-qedge-shape {

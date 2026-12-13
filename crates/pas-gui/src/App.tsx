@@ -1909,7 +1909,7 @@ export function App() {
 
         <div className="pas-stage">
           <div className="pas-stage-main">
-        <main className={`pas-main${showQuotaEdgeRail ? " has-quota-edge" : ""}`}>
+        <main className="pas-main">
           {isDisconnected && (
             <div className="pas-banner" role="alert">
               <WarningCircle size={16} />
