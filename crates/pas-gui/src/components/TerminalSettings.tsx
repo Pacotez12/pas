@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { DownloadSimple } from "@phosphor-icons/react";
 import { api, type TerminalCfg, type TermPreview } from "../api/pas";
 import { SettingsHeader } from "./PageChrome";
+import { es } from "../i18n/es";
 
 interface TerminalSettingsProps {
   onApplied?: (cfg: TerminalCfg) => void;
@@ -19,6 +20,24 @@ export function TerminalSettings({ onApplied }: TerminalSettingsProps) {
   const [dismissed, setDismissed] = useState(false);
   const [appliedMsg, setAppliedMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [separateWorktreeHistory, setSeparateWorktreeHistory] = useState(true);
+
+  useEffect(() => {
+    void api.generalGet().then((result) => setSeparateWorktreeHistory(result.settings.separate_worktree_history)).catch(() => undefined);
+  }, []);
+
+  async function toggleSeparateWorktreeHistory() {
+    const next = !separateWorktreeHistory;
+    setSeparateWorktreeHistory(next);
+    try {
+      const current = await api.generalGet();
+      await api.generalSet({ ...current.settings, separate_worktree_history: next });
+    } catch (err) {
+      setSeparateWorktreeHistory(!next);
+      console.error("No se pudo guardar la opción de historial", err);
+      setError(es.terminalHistory.saveError);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -63,6 +82,15 @@ export function TerminalSettings({ onApplied }: TerminalSettingsProps) {
   return (
     <div className="pas-set-col">
       <SettingsHeader title="Terminal" />
+      <div className="pas-set-pan">
+        <div className="pas-set-row">
+          <div className="pas-set-row-copy">
+            <b>{es.terminalHistory.title}</b>
+            <span>{es.terminalHistory.help}</span>
+          </div>
+          <button type="button" role="switch" aria-checked={separateWorktreeHistory} aria-label={es.terminalHistory.title} className={`pas-set-tgl${separateWorktreeHistory ? " is-on" : ""}`} onClick={() => void toggleSeparateWorktreeHistory()} />
+        </div>
+      </div>
       {loading && <div className="pas-set-pan"><p className="pas-set-hint">Buscando configuración de terminal…</p></div>}
       {!loading && (!preview || dismissed) && (
         <div className="pas-set-pan">

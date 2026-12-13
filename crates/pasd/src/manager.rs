@@ -1329,6 +1329,13 @@ impl Manager {
         &self.config
     }
 
+    fn separate_worktree_history_enabled(&self) -> bool {
+        Config::default_path()
+            .and_then(|path| crate::config::read_general(&path).ok())
+            .map(|settings| settings.separate_worktree_history)
+            .unwrap_or(self.config.separate_worktree_history)
+    }
+
     pub fn launcher(&self) -> &dyn Launcher {
         self.launcher.as_ref()
     }
@@ -2623,6 +2630,30 @@ impl Manager {
             wt.session_id = Some(id.clone());
         }
 
+        if params.mode == Mode::Terminal
+            && let Some(data_dir) = self.data_dir()
+        {
+            let worktree_id = crate::terminal_history::stable_worktree_id(
+                params.project_id.as_deref(),
+                &params.cwd,
+                created_worktree.as_ref().map(|wt| wt.id.as_str()),
+            );
+            let inherited = std::env::vars().collect();
+            let shell = params
+                .command
+                .first()
+                .map(String::as_str)
+                .unwrap_or_default();
+            params.env.extend(crate::terminal_history::prepare(
+                &params.cwd,
+                &worktree_id,
+                shell,
+                self.separate_worktree_history_enabled(),
+                &data_dir,
+                &inherited,
+            ));
+        }
+
         let chats_dir = self.chats_dir();
         let search_index = if params.mode == Mode::Chat {
             self.search_index().ok().flatten()
@@ -3562,7 +3593,7 @@ impl Manager {
         for (k, v) in port_vars {
             env.insert(k, v);
         }
-        let params = CreateParams {
+        let mut params = CreateParams {
             command,
             cwd,
             title: Some(format!("quick · {label} #{ordinal}")),
@@ -3576,6 +3607,23 @@ impl Manager {
             parent_id: None,
             auto_close: false,
         };
+        if let Some(data_dir) = self.data_dir() {
+            let inherited = std::env::vars().collect();
+            let shell = params.command.first().cloned().unwrap_or_default();
+            let worktree_id = crate::terminal_history::stable_worktree_id(
+                Some(place.project_id.as_str()),
+                &params.cwd,
+                place.worktree_id.as_deref(),
+            );
+            params.env.extend(crate::terminal_history::prepare(
+                &params.cwd,
+                &worktree_id,
+                &shell,
+                self.separate_worktree_history_enabled(),
+                &data_dir,
+                &inherited,
+            ));
+        }
         let session = Session::spawn_quick(id.clone(), params, self.idle_ms, place, ordinal)
             .map_err(|e| RpcError {
                 code: ERR_SPAWN_FAILED,

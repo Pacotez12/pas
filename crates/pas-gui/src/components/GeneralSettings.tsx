@@ -5,7 +5,7 @@ import { api, type GeneralSettings as GeneralSettingsValue } from "../api/pas";
 import { setScheduledMorning } from "../state/scheduled";
 import { SettingsHeader } from "./PageChrome";
 
-const DEFAULTS: GeneralSettingsValue = { notifications: true, quota_warn_percent: 80, editor: null, worktrees_dir: null, discover_dirs: null, scheduled_morning: "08:30", max_worker_depth: 2 };
+const DEFAULTS: GeneralSettingsValue = { notifications: true, quota_warn_percent: 80, editor: null, worktrees_dir: null, discover_dirs: null, scheduled_morning: "08:30", max_worker_depth: 2, separate_worktree_history: true };
 type GeneralField = keyof GeneralSettingsValue;
 
 function normalizeTime(value: string): string { return /^\d{4}$/.test(value) ? `${value.slice(0, 2)}:${value.slice(2)}` : value; }

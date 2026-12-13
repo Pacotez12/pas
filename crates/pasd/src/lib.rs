@@ -35,6 +35,7 @@ pub mod setup_config;
 pub mod setup_run;
 pub mod store;
 pub mod termimport;
+pub mod terminal_history;
 pub mod usage;
 pub mod worktree;
 

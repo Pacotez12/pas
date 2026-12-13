@@ -59,6 +59,8 @@ pub struct GeneralSettings {
     pub scheduled_morning: String,
     #[serde(default = "default_general_max_worker_depth")]
     pub max_worker_depth: u8,
+    #[serde(default = "default_true")]
+    pub separate_worktree_history: bool,
 }
 
 fn default_general_max_worker_depth() -> u8 {
@@ -75,6 +77,7 @@ impl Default for GeneralSettings {
             discover_dirs: None,
             scheduled_morning: DEFAULT_SCHEDULED_MORNING.to_string(),
             max_worker_depth: default_general_max_worker_depth(),
+            separate_worktree_history: true,
         }
     }
 }
@@ -158,6 +161,9 @@ pub struct Config {
         deserialize_with = "deserialize_max_worker_depth"
     )]
     pub max_worker_depth: u8,
+
+    #[serde(default = "default_true")]
+    pub separate_worktree_history: bool,
 }
 
 impl Default for Config {
@@ -172,6 +178,7 @@ impl Default for Config {
             discover_dirs: None,
             scheduled_morning: DEFAULT_SCHEDULED_MORNING.to_string(),
             max_worker_depth: DEFAULT_MAX_WORKER_DEPTH,
+            separate_worktree_history: true,
         }
     }
 }
@@ -201,6 +208,9 @@ struct RawConfig {
 
     #[serde(default = "default_scheduled_morning")]
     scheduled_morning: String,
+
+    #[serde(default = "default_true")]
+    separate_worktree_history: bool,
 }
 
 impl Config {
@@ -267,6 +277,7 @@ impl Config {
             discover_dirs: raw.discover_dirs,
             scheduled_morning: raw.scheduled_morning,
             max_worker_depth: DEFAULT_MAX_WORKER_DEPTH,
+            separate_worktree_history: raw.separate_worktree_history,
         };
         cfg.validate()?;
         Ok(cfg)
@@ -353,6 +364,10 @@ pub fn read_general(path: &Path) -> Result<GeneralSettings, ConfigError> {
         discover_dirs: cfg.discover_dirs,
         scheduled_morning: cfg.scheduled_morning,
         max_worker_depth,
+        separate_worktree_history: document
+            .get("separate_worktree_history")
+            .and_then(|item| item.as_bool())
+            .unwrap_or(true),
     })
 }
 
@@ -400,6 +415,7 @@ pub fn write_general(path: &Path, general: &GeneralSettings) -> Result<(), Confi
     };
     document["scheduled_morning"] = toml_edit::value(&general.scheduled_morning);
     document["max_worker_depth"] = toml_edit::value(i64::from(general.max_worker_depth));
+    document["separate_worktree_history"] = toml_edit::value(general.separate_worktree_history);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|err| ConfigError::Io {
             path: path.to_path_buf(),

@@ -46,6 +46,7 @@ export interface GeneralSettings {
   discover_dirs: string[] | null;
   scheduled_morning: string;
   max_worker_depth: number;
+  separate_worktree_history: boolean;
 }
 
 export interface GeneralSettingsResult { settings: GeneralSettings; path: string; }

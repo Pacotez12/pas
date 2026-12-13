@@ -1,4 +1,9 @@
 export const es = {
+  terminalHistory: {
+    title: "Historial separado por worktree",
+    help: "Cada worktree recuerda sus propios comandos. Si lo apagás, todas las terminales comparten el historial de siempre.",
+    saveError: "No se pudo guardar la opción de historial. Probá de nuevo.",
+  },
   app: {
     name: "pas",
     searchTooltip: "Abrir rápido (Ctrl+K)",
