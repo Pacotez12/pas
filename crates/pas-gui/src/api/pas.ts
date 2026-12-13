@@ -19,6 +19,18 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 export type SessionMode = "terminal" | "chat";
 
 export type ExtensionAgent = "claude" | "codex" | "agy";
+export interface ExternalResumeResult {
+  id: string;
+  existing?: boolean;
+}
+
+export interface ExternalResumeOptions {
+  force?: boolean;
+  accountId?: string | null;
+  operationId?: string | null;
+  callerKey?: string | null;
+}
+
 export interface ExternalConversation { agent: ExtensionAgent; id: string; title: string; last_message: string; cwd: string; project_id: string | null; account_id: string | null; modified_at: number; }
 export type SkillState = "Has" | "Missing" | "Differs" | "BrokenLink" | "Builtin" | "Plugin";
 export interface SkillRow { name: string; desc: string; shared: boolean; per_agent: Record<string, SkillState>; }
@@ -50,6 +62,9 @@ export interface ThemeParams {
 export type AppearanceFontSize = "chica" | "normal" | "grande";
 export type AppearanceDensity = "compacta" | "comoda";
 export type AppIconVariant = "dorado" | "medianoche" | "azul" | "papel" | "oro" | "custom";
+export type QuotaStyle = "justa" | "restante" | "barras" | "detalle" | "avisos" | "anillos";
+export type QuotaWindowPref = "justa" | "5h" | "7d";
+export type QuotaWarnThreshold = 70 | 80 | 90;
 
 export interface AppearanceSettings {
   theme: AppearanceTheme;
@@ -59,6 +74,11 @@ export interface AppearanceSettings {
   density: AppearanceDensity;
   app_icon: AppIconVariant;
   custom_theme?: ThemeParams;
+  quota_style?: QuotaStyle;
+  quota_window?: QuotaWindowPref;
+  quota_warn_percent?: QuotaWarnThreshold;
+  quota_show_collapsed?: boolean;
+  quota_show_status_bar?: boolean;
 }
 
 export interface AppearanceSettingsResult { settings: AppearanceSettings; path: string; }
@@ -127,6 +147,17 @@ export interface WorktreeSuggestBranchResult {
 export interface WorktreeBranchesResult {
   current: string | null;
   branches: string[];
+  remotes?: string[];
+  branch_details?: WorktreeBranch[];
+  worktrees_root?: string | null;
+}
+
+export interface WorktreeBranch {
+  name: string;
+  remote: string | null;
+  current: boolean;
+  worktree_path: string | null;
+  last_commit_at: number | null;
 }
 
 export interface AutoClose {
@@ -270,7 +301,13 @@ export type ChatEvent =
   | { type: "user_message"; text: string }
   | { type: "agent_chunk"; text: string }
   | { type: "agent_message_end" }
-  | { type: "tool_call"; id: string; title: string; status: string }
+  | {
+      type: "tool_call";
+      id: string;
+      title: string;
+      status: string;
+      auto_reviewed?: boolean;
+    }
   | { type: "diff"; path: string; unified: string }
   | {
       type: "permission_request";
@@ -422,6 +459,19 @@ export interface Quota {
 export interface AccountQuota {
   account_id: string;
   quota: Quota | null;
+  updated_at?: number | null;
+}
+
+export interface QuotaAccountError {
+  account_id: string;
+  account_name: string;
+  message: string;
+}
+
+export interface QuotaRefreshNowResult {
+  refreshed: boolean;
+  quotas: AccountQuota[];
+  errors?: QuotaAccountError[];
 }
 
 export interface QuotaChangedEvent {
@@ -713,7 +763,24 @@ export const api = {
       accountId: accountId ?? null,
     }),
   externalList: (days = 30, limit = 50) => invoke<ExternalConversation[]>("pas_rpc", { method: "external.list", params: { days, limit } }),
-  externalResume: (agent: ExtensionAgent, id: string, force = false) => invoke<{ id: string }>("pas_rpc", { method: "external.resume", params: { agent, id, force } }),
+  externalResume: (
+    agent: ExtensionAgent,
+    id: string,
+    options?: boolean | ExternalResumeOptions,
+  ) => {
+    const opts = typeof options === "boolean" ? { force: options } : (options ?? {});
+    return invoke<ExternalResumeResult>("pas_rpc", {
+      method: "external.resume",
+      params: {
+        agent,
+        id,
+        force: opts.force ?? false,
+        ...(opts.accountId ? { account_id: opts.accountId } : {}),
+        ...(opts.operationId ? { operation_id: opts.operationId } : {}),
+        ...(opts.callerKey ? { caller_key: opts.callerKey } : {}),
+      },
+    });
+  },
 
   listAccounts: () => invoke<AccountInfo[]>("list_accounts"),
   addAccount: (params: {
@@ -741,6 +808,8 @@ export const api = {
     invoke<AccountInfo>("uninstall_account_hooks", { id }),
   listQuotas: () => invoke<AccountQuota[]>("list_quotas"),
   quotaRefresh: () => invoke<void>("quota_refresh"),
+  quotaRefreshNow: () =>
+    invoke<QuotaRefreshNowResult>("pas_rpc", { method: "quota.refresh_now", params: {} }),
   guiFocus: (focused: boolean, sessionId: string | null) =>
     invoke<void>("gui_focus", { focused, sessionId }),
   notifyStatus: () => invoke<boolean>("notify_status"),
@@ -795,12 +864,15 @@ export const api = {
     }),
   worktreeBranches: (projectId: string) =>
     invoke<WorktreeBranchesResult>("worktree_branches", { projectId }),
+  worktreeFetch: (projectId: string, remote: string) =>
+    invoke<{ ok: boolean }>("pas_rpc", { method: "worktree.fetch", params: { project_id: projectId, remote } }),
   worktreeCreate: (params: {
     projectId: string;
     branch?: string | null;
     base?: string | null;
     agent?: string | null;
     title?: string | null;
+    remote?: string | null;
   }) =>
     invoke<WorktreeInfo>("worktree_create", {
       projectId: params.projectId,
@@ -808,6 +880,7 @@ export const api = {
       base: params.base ?? null,
       agent: params.agent ?? null,
       title: params.title ?? null,
+      remote: params.remote ?? null,
     }),
   worktreeList: (projectId: string) =>
     invoke<WorktreeListItem[]>("worktree_list", { projectId }),
