@@ -267,6 +267,18 @@ async fn bridge_open_and_discover_roundtrip() {
     let code_bin = bin_dir.join("code");
     fs::write(&code_bin, "#!/bin/sh\nexit 0\n").unwrap();
     fs::set_permissions(&code_bin, Permissions::from_mode(0o755)).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match Command::new(&code_bin).arg("probe").status() {
+            Ok(status) if status.success() => break,
+            Err(error)
+                if error.raw_os_error() == Some(26) && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            other => panic!("no se pudo ejecutar {}: {other:?}", code_bin.display()),
+        }
+    }
 
     let repo = fake_home.join("Proyectos").join("demo");
     fs::create_dir_all(repo.join(".git")).unwrap();
