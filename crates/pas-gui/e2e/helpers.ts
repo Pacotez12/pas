@@ -476,6 +476,28 @@ export async function setSidebarMode(browser: Browser, mode: "state" | "project"
   await browser.pause(400);
 }
 
+/** Selecciona una presentación de cuotas desde Ajustes, como lo haría una persona. */
+export async function setQuotaStyle(browser: Browser, style: "justa"): Promise<void> {
+  await browser.$('.pas-sidebar button[aria-label="Ajustes"]').click();
+  await browser.$(".pas-set-nav").waitForDisplayed({ timeout: 5_000 });
+  for (const item of await browser.$$(".pas-set-nav-item")) {
+    if ((await item.getText()).trim() === "Apariencia") {
+      await item.click();
+      break;
+    }
+  }
+  const quotaGroup = browser.$('[role="radiogroup"][aria-label="Estilo"]');
+  await quotaGroup.waitForDisplayed({ timeout: 5_000 });
+  const label = style === "justa" ? "La más justa" : style;
+  for (const option of await quotaGroup.$$("button[role=radio]")) {
+    if ((await option.getText()).trim() === label) {
+      await option.click();
+      return;
+    }
+  }
+  throw new Error(`No se encontró el estilo de cuotas "${label}".`);
+}
+
 export async function addProjectViaUi(browser: Browser, repoPath: string): Promise<void> {
   const wasStateMode = !(await browser.$(".pas-add-project").isDisplayed().catch(() => false)) && (await getSidebarMode(browser)) === "state";
   if (wasStateMode) await setSidebarMode(browser, "project");

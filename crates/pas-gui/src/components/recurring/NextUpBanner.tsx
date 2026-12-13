@@ -56,14 +56,14 @@ export function NextUpBanner({
       aria-label="Próxima tarea recurrente"
     >
       <div className="rec-ring" aria-hidden="true">
-        <svg viewBox="0 0 48 48">
+        <svg viewBox="0 0 48 48" width="48" height="48">
           <circle
             cx="24"
             cy="24"
             r="19"
             fill="none"
             stroke="var(--surf3)"
-            strokeWidth="3.5"
+            strokeWidth="4"
           />
           <circle
             cx="24"
@@ -71,7 +71,7 @@ export function NextUpBanner({
             r="19"
             fill="none"
             stroke={isSkipped ? "var(--need)" : "var(--acc)"}
-            strokeWidth="3.5"
+            strokeWidth="4"
             strokeLinecap="round"
             strokeDasharray={`${dash.toFixed(1)} ${CIRC.toFixed(1)}`}
             transform="rotate(-90 24 24)"

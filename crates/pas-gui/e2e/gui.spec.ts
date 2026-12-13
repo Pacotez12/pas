@@ -14,6 +14,7 @@ import {
   answerTrustIfAsked,
   getSidebarMode,
   setSidebarMode,
+  setQuotaStyle,
 } from "./helpers";
 
 // Botón visible por su texto exacto (diseño Linear 2026-12-08: el hilo ya no tiene clases de la tarjeta "Turno N").
@@ -330,6 +331,10 @@ describe("pas-gui e2e", () => {
         { timeout: 10_000, interval: 50 },
       );
 
+      await setQuotaStyle(browser, "justa");
+      await browser.$('[data-testid="sidebar-accounts-nav"]').click();
+      await browser.$(".pas-accounts-view").waitForDisplayed({ timeout: 5_000 });
+
       // Verificar cuenta en la pantalla Cuentas y anillo de cuota (desde 2026-12-07 en la barra de estado, mockup anillos-lugar A).
       await browser.waitUntil(
         async () =>
@@ -357,12 +362,13 @@ describe("pas-gui e2e", () => {
         { timeout: 10_000, interval: 50 },
       );
 
-      // Verificar que la tarjeta de agy muestre "faltan los hooks".
+      // Con el aviso general visible, la tarjeta de agy no repite la advertencia: dice "Sin hooks" en gris (2026-12-13).
       const agyCardText = await readTextContent(
         browser,
         '[data-agent-group="agy"] .pas-acc-card',
       );
-      expect(agyCardText).toContain("faltan los hooks");
+      expect(agyCardText).toContain("Sin hooks");
+      expect(agyCardText).not.toContain("faltan los hooks");
 
       // Volver al workspace y cambiar a vista Proyecto para verificar el árbol.
       await browser.$('[data-testid="sidebar-accounts-nav"]').click();
@@ -560,7 +566,7 @@ describe("pas-gui e2e", () => {
           return (
             permResolved &&
             feedText.includes("Permiso aprobado, aplico el cambio.") &&
-            feedText.includes("To-dos") &&
+            feedText.includes("Tareas") &&
             feedText.includes("1 de 3") &&
             filesText.includes("1 archivo") &&
             filesText.includes("+2") &&
@@ -624,7 +630,7 @@ describe("pas-gui e2e", () => {
           const userCount = (await browser2.$$(".pas-chat-me")).length;
           return (
             feedText.includes("Agregá exportación CSV") &&
-            feedText.includes("To-dos") &&
+            feedText.includes("Tareas") &&
             feedText.includes("1 de 3") &&
             feedText.includes("Busco el archivo.") &&
             feedText.includes("Permiso aprobado, aplico el cambio.") &&

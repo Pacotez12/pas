@@ -7,7 +7,7 @@
 //  - .pas-btn sin modificador (secundario): neutro, sin el color de acento (antes --acc2).
 //  - Input con foco: box-shadow que incluye el color de --acc.
 //  - kbd dentro de un botón: radio 4px.
-//  - Tarjeta del diálogo (.pas-dialog-card): radio 16px.
+//  - Tarjeta del diálogo (.pas-dialog-card): radio 12px (escala 6/8/12 desde 2026-12-13).
 //  - Switch (role=switch) de Ajustes: 34×20.
 import { describe, expect, it } from "vitest";
 import { E2EContext } from "./helpers";
@@ -51,7 +51,7 @@ describe("Rediseño · etapa 2 · tarea 3", () => {
       await b.$(".pas-dialog-card").waitForDisplayed({ timeout: 10_000 });
 
       const card = await style(b, ".pas-dialog-card", ["border-radius"]);
-      expect(card!["border-radius"]).toBe("16px");
+      expect(card!["border-radius"]).toBe("12px"); // 2026-12-13 escala de radios 6/8/12 (antes 16)
 
       const primary = await style(b, ".pas-dialog-actions .pas-btn.is-primary", ["border-radius", "background-image", "box-shadow", "font-weight"]);
       expect(parseFloat(String(primary!["border-radius"]))).toBe(6);

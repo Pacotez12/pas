@@ -33,7 +33,7 @@ describe("momentos tipográficos y subtítulos", () => {
     expect(welcomeSubtitle(2, 1)).toBe("2 sesiones te necesitan. 1 sesión sigue trabajando.");
   });
 
-  it("Overview muestra [data-testid=ov-counts] con tres números .pas-serif en orden incluso sin sesiones", () => {
+  it("Overview usa el encabezado y las columnas como resumen, sin números gigantes", () => {
     const htmlEmpty = renderToStaticMarkup(
       createElement(Overview, {
         sessions: [],
@@ -50,10 +50,9 @@ describe("momentos tipográficos y subtítulos", () => {
         onNewSession: vi.fn(),
       }),
     );
-    expect(htmlEmpty).toContain('data-testid="ov-counts"');
-    expect(htmlEmpty).toContain("te necesitan");
-    expect(htmlEmpty).toContain("trabajando");
-    expect(htmlEmpty).toContain("terminaron hoy");
+    expect(htmlEmpty).toContain("0 sesiones");
+    expect(htmlEmpty).not.toContain('data-testid="ov-counts"');
+    expect(htmlEmpty).not.toContain("terminaron hoy");
 
     const now = Date.now();
     const htmlCounts = renderToStaticMarkup(
@@ -79,8 +78,8 @@ describe("momentos tipográficos y subtítulos", () => {
         onNewSession: vi.fn(),
       }),
     );
-    const matches = [...htmlCounts.matchAll(/class="pas-serif[^"]*"[^>]*>(\d+)</g)].map((m) => m[1]);
-    expect(matches).toEqual(["1", "2", "3"]);
+    expect(htmlCounts).not.toContain('data-testid="ov-counts"');
+    expect(htmlCounts).not.toContain("class=\"pas-serif");
   });
 
   it("SettingsView incluye Acerca de pas y AboutSettings renderiza marca, pas-serif y lema", () => {

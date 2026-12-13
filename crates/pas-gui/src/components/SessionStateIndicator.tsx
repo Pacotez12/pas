@@ -24,7 +24,7 @@ export function sessionIndicatorSpec(
 
 const ICONS = { starting: Circle, running: CircleNotch, waiting: HandPalm, done: CheckCircle, failed: WarningCircle, interrupted: PauseCircle } as const;
 
-export function StateIcon({ state, hasWorked, size = 15, className }: { state: SessionState | undefined; hasWorked?: boolean; size?: number; className?: string }) {
+export function StateIcon({ state, hasWorked, size = 16, className }: { state: SessionState | undefined; hasWorked?: boolean; size?: number; className?: string }) {
   const spec = sessionIndicatorSpec(state, hasWorked);
   if (!spec.icon) return null;
   const Icon = ICONS[spec.icon];

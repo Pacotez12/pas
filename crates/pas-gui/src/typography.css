@@ -41,34 +41,6 @@ h3,
   color: var(--tx);
 }
 
-.pas-ov-counts {
-  display: flex;
-  gap: 12px 28px;
-  align-items: flex-end;
-  flex-wrap: wrap;
-  flex: none;
-}
-
-.pas-ov-count {
-  display: flex;
-  flex-direction: column;
-}
-
-.pas-ov-counts .pas-serif {
-  margin: 0;
-  font-size: 64px;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  color: var(--tx);
-}
-
-.pas-ov-count small {
-  display: block;
-  color: var(--mu);
-  font-size: 12px;
-  margin-top: 6px;
-}
-
 .pas-about {
   align-items: center;
   text-align: center;
@@ -79,7 +51,7 @@ h3,
 .pas-about-mark {
   width: 64px;
   height: 64px;
-  border-radius: 16px;
+  border-radius: 12px;
   display: block;
 }
 
@@ -92,7 +64,7 @@ h3,
 
 .pas-about-ver {
   font-family: "JetBrains Mono", var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-sm);
   color: var(--mu);
   font-variant-numeric: tabular-nums;
   margin-top: 6px;

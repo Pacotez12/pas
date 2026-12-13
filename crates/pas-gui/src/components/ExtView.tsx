@@ -3,6 +3,7 @@ import {
   ArrowRight,
   ArrowsClockwise,
   Check,
+  Code,
   GitDiff,
   LinkSimple,
   MagnifyingGlass,
@@ -97,7 +98,7 @@ export function ExtView() {
         />
       </label>
       {rows.length === 0 ? (
-        <PasEmpty icon={<WarningCircle />}>
+        <PasEmpty icon={<Code />}>
             {query.trim()
               ? tab === "skills"
                 ? "No encontré skills con ese nombre."

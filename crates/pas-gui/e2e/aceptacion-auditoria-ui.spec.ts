@@ -89,11 +89,13 @@ describe("auditoría de interfaz", () => {
         const col = await b.execute((i: string) => { const c = Array.from(document.querySelectorAll(".pas-ov-col")).find((e) => /necesita|Trabajando/i.test(e.textContent ?? "") && (i === "needs" ? /necesita/i : /Trabajando/).test(e.querySelector(".pas-ov-colh")?.textContent ?? "")); return c?.textContent ?? ""; }, id);
         expect(col).toContain("Nada acá");
       }
+      // Desde 2026-12-13 la banda "Inactivas" solo aparece si hay inactivas; si está, se alinea con las columnas.
       const inact = await rect(b, ".pas-ov-inactive");
       const cols = await b.execute(() => Array.from(document.querySelectorAll(".pas-ov-col")).map((e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right }; }));
-      expect(inact, "falta .pas-ov-inactive").toBeTruthy();
-      expect(Math.abs(inact!.l - Math.min(...cols.map((c) => c.l)))).toBeLessThanOrEqual(1);
-      expect(Math.abs(inact!.r - Math.max(...cols.map((c) => c.r)))).toBeLessThanOrEqual(1);
+      if (inact) {
+        expect(Math.abs(inact.l - Math.min(...cols.map((c) => c.l)))).toBeLessThanOrEqual(1);
+        expect(Math.abs(inact.r - Math.max(...cols.map((c) => c.r)))).toBeLessThanOrEqual(1);
+      }
 
       // 9. Cuentas sin casilla nativa.
       await nav(b, "Cuentas");

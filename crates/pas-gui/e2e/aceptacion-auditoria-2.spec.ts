@@ -4,7 +4,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { E2EContext, addProjectViaUi, answerTrustIfAsked, openFakeAgentSessionViaUi, waitForPaneText } from "./helpers";
+import { E2EContext, addProjectViaUi, answerTrustIfAsked, openFakeAgentSessionViaUi, setQuotaStyle, waitForPaneText } from "./helpers";
 
 type B = WebdriverIO.Browser;
 function rpc(socket: string, method: string, params: unknown): Promise<any> {
@@ -50,6 +50,7 @@ describe("auditoría de interfaz ronda 2", () => {
       const acc = await rpc(ctx.socketPath, "account.add", { agent: "claude", name: "Trabajo", config_dir: cfg });
       const b = await ctx.openApp();
       await b.setWindowSize(1600, 1000);
+      await setQuotaStyle(b, "justa");
 
       // 1. Logo del anillo: el logo real a color (no el compacto blanco). Desde 2026-12-07 el anillo es mini (barra de estado), logo de 9 px o más.
       // (2026-12-08 rumbo Linear §4) el anillo pasó a ser logo + porcentaje: [data-testid="quota-item"].

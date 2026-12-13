@@ -2,12 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { GitBranch, UserCircle } from "@phosphor-icons/react";
 import { describe, expect, it, vi } from "vitest";
-import type { AccountInfo, SessionInfo } from "../api/pas";
+import type { AccountInfo, GitIdentity, SessionInfo } from "../api/pas";
 import {
   buildGitMismatchNotice,
   formatGitConfigSource,
   formatTerminalDimensions,
+  GitAccount,
   resolveAgentLogoKind,
   resolvePaneHeaderMeta,
   formatSessionAccountLabel,
@@ -208,5 +210,124 @@ describe("SessionPaneHeader helpers", () => {
     expect(chatCss).toContain("transform-origin: top right");
     expect(chatCss).toContain("150ms");
     expect(chatCss).toContain("prefers-reduced-motion: reduce");
+  });
+
+  it("usa un ícono de cuenta (no el ícono de rama) cuando dice sin cuenta de git", () => {
+    const noAccount: GitIdentity = {
+      host: "github.com",
+      provider: "none",
+      account: null,
+      repo: null,
+      commit_name: null,
+      commit_email: null,
+      source: null,
+      mismatch: false,
+      email_check: "not_checked",
+    };
+    const html = renderToStaticMarkup(
+      createElement(GitAccount, {
+        gitIdentity: noAccount,
+        accountPinned: false,
+        accountVisible: false,
+        setAccountHover: vi.fn(),
+        setAccountPinned: vi.fn(),
+      }),
+    );
+    const branchPath = renderToStaticMarkup(createElement(GitBranch, { size: 16 })).match(/d="([^"]+)"/)?.[1] ?? "";
+    const userPath = renderToStaticMarkup(createElement(UserCircle, { size: 14 })).match(/d="([^"]+)"/)?.[1] ?? "";
+
+    expect(html).toContain("sin cuenta de git");
+    expect(html).not.toContain(branchPath);
+    expect(html).toContain(userPath);
+  });
+
+  it("deja proyecto · rama para el pie (cabecera mínima), acciones de 28px y alinea el padding horizontal con el pie", () => {
+    const html = renderToStaticMarkup(
+      createElement(SessionPaneHeader, {
+        agentLogo: "claude",
+        title: "Sesión de prueba",
+        projectName: "pas",
+        branch: "feat/ui",
+        sessionId: "s1",
+        state: { state: "running" },
+        stateChangedAt: 1000,
+        nowMs: 2000,
+        waitingCount: 0,
+        onContextMenu: () => {},
+        onToggleChanges: () => {},
+        onSplit: () => {},
+      }),
+    );
+
+    expect(html).toContain('data-testid="pane-head-meta"');
+    expect(html).toContain("pas · feat/ui");
+
+    const chatCss = fs.readFileSync(path.resolve(__dirname, "../chat.css"), "utf8");
+    const lastHeadBlock = chatCss.match(/\.pas-pane\s*>\s*\.pas-pane-header\.pas-chat-head,\s*\.pas-pane\s*>\s*\.pas-pane-header\.pas-chat-head\.is-compact[\s\S]*?\{[^}]*\}/)?.[0] ?? "";
+    expect(lastHeadBlock).toContain("padding: 0 12px");
+
+    const lastTitleBlock = chatCss.match(/^\.pas-chat-head-title\s*\{[^}]*\}/gm)?.pop() ?? "";
+    expect(lastTitleBlock).toContain("font-size: 13px");
+    expect(lastTitleBlock).toContain("font-weight: 500");
+    expect(lastTitleBlock).toContain("color: var(--tx)");
+
+    // Cabecera mínima (spec aceptacion-cabecera-minima): proyecto y rama se ven en la franja del pie, no en la cabecera.
+    const lastMetaBlock = chatCss.match(/^\.pas-chat-head-meta[\s\S]*?\{[^}]*\}/gm)?.pop() ?? "";
+    expect(lastMetaBlock).toContain("display: none");
+
+    const lastFooterBlock = chatCss.match(/^\.pas-pane-footer\s*\{[^}]*\}/gm)?.pop() ?? "";
+    expect(lastFooterBlock).toContain("padding: 0 12px");
+    expect(lastFooterBlock).toContain("height: 26px");
+  });
+
+  it("la terminal ocupa el pane con padding interno de 12px y fondo del pane, sin recuadro con radio", () => {
+    const themeCss = fs.readFileSync(path.resolve(__dirname, "../theme.css"), "utf8");
+    const paneBlock = themeCss.match(/\.pas-terminal-pane\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(paneBlock).toContain("padding: 0");
+
+    const hostBlock = themeCss.match(/\.pas-terminal-pane\s+\.pas-terminal-host\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(hostBlock).toContain("border-radius: 0");
+    expect(hostBlock).toContain("padding: 12px");
+    expect(hostBlock).toContain("background: var(--bg)");
+
+    const viewportBlock = themeCss.match(/\.pas-terminal-pane\s+\.xterm-viewport\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(viewportBlock).toContain("background-color: var(--bg)");
+
+    const terminalTsx = fs.readFileSync(path.resolve(__dirname, "TerminalPane.tsx"), "utf8");
+    expect(terminalTsx).toContain('backgroundToken: "--bg"');
+  });
+
+  it("subtítulo del pane sin repetir el proyecto cuando el título ya lo incluye, y cabecera alineada con borde inferior 1px", () => {
+    expect(resolvePaneHeaderMeta("tienda-web", "master", "fake-agent · tienda-web")).toEqual({
+      text: "master",
+      hasBranch: true,
+    });
+    expect(resolvePaneHeaderMeta("tienda-web", null, "fake-agent · tienda-web")).toEqual({
+      text: "",
+      hasBranch: false,
+    });
+
+    const html = renderToStaticMarkup(
+      createElement(SessionPaneHeader, {
+        agentLogo: "command",
+        title: "fake-agent · tienda-web",
+        projectName: "tienda-web",
+        branch: "master",
+        sessionId: "s1",
+        state: { state: "idle" },
+        stateChangedAt: 1000,
+        nowMs: 2000,
+        waitingCount: 0,
+        onContextMenu: () => {},
+      }),
+    );
+    const metaMatch = html.match(/data-testid="pane-head-meta"[^>]*>([^<]*)</)?.[1] ?? "";
+    expect(metaMatch).toBe("master");
+    expect(metaMatch).not.toContain("tienda-web");
+
+    const chatCss = fs.readFileSync(path.resolve(__dirname, "../chat.css"), "utf8");
+    const lastHeadBlock = chatCss.match(/\.pas-pane\s*>\s*\.pas-pane-header\.pas-chat-head,\s*\.pas-pane\s*>\s*\.pas-pane-header\.pas-chat-head\.is-compact[\s\S]*?\{[^}]*\}/)?.[0] ?? "";
+    expect(lastHeadBlock).toContain("height: 40px"); // cabecera mínima: máximo 40px
+    expect(lastHeadBlock).toContain("border-bottom: 1px solid var(--line)");
   });
 });

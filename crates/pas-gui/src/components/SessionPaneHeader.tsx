@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from "react";
-import { ChatCircle, Clipboard, Columns, DotsThree, FolderSimple, GitBranch, GitDiff, Info, PencilSimple, PushPin, Rows, TerminalWindow, X } from "@phosphor-icons/react";
+import { ChatCircle, Clipboard, Columns, DotsThree, FolderSimple, GitBranch, GitDiff, Info, PencilSimple, PushPin, Rows, TerminalWindow, UserCircle, X } from "@phosphor-icons/react";
 import { api, type AccountInfo, type GitIdentity, type SessionInfo, type SessionState } from "../api/pas";
 import { es } from "../i18n/es";
 import type { SplitDir } from "../state/layout";
@@ -31,7 +31,7 @@ export function formatGitConfigSource(source: string | null): string {
   return origin || "Configuración de Git";
 }
 
-function GitHubMark({ size = 15 }: { size?: number }) {
+function GitHubMark({ size = 14 }: { size?: number }) {
   return (
     <svg className="pas-github-mark" width={size} height={size} viewBox="0 0 24 24" aria-label="GitHub" role="img">
       <path fill="currentColor" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12Z" />
@@ -187,18 +187,28 @@ export function formatPaneStateTitle(
   return `${labels[state]} · ${formatChatElapsed(stateChangedAt, nowMs, state === "idle" || state === "exited")}`;
 }
 
+function titleIncludesProject(title: string | undefined, projectName: string | undefined): boolean {
+  const t = title?.trim();
+  const p = projectName?.trim();
+  if (!t || !p) return false;
+  const escaped = p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?:$|[^\\p{L}\\p{N}])`, "iu").test(t);
+}
+
 export function resolvePaneHeaderMeta(
   projectName: string | undefined,
   branch: string | null,
+  title?: string,
 ): { text: string; hasBranch: boolean } {
-  const parts = [projectName, branch].filter((p): p is string => Boolean(p));
+  const effectiveProject = titleIncludesProject(title, projectName) ? undefined : projectName;
+  const parts = [effectiveProject, branch].filter((p): p is string => Boolean(p));
   return {
     text: parts.join(" · "),
     hasBranch: Boolean(branch),
   };
 }
 
-function GitAccount({
+export function GitAccount({
   gitIdentity,
   accountPinned,
   accountVisible,
@@ -213,7 +223,7 @@ function GitAccount({
 }) {
   return <div className="pas-git-account-wrap" onMouseEnter={() => setAccountHover(true)} onMouseLeave={() => { if (!accountPinned) setAccountHover(false); }}>
     <button type="button" data-testid="git-account" className={`pas-git-account${gitIdentity.mismatch ? " is-warn" : ""}${accountPinned ? " is-pinned" : ""}`} title={gitIdentity.account ? `Cuenta de Git: ${gitIdentity.account}` : "Sin cuenta de Git"} aria-label={gitIdentity.account ? `Cuenta de Git: ${gitIdentity.account}` : "Sin cuenta de Git"} aria-expanded={accountVisible} onClick={() => setAccountPinned((pinned) => !pinned)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setAccountPinned(true); } }}>
-      {gitIdentity.provider === "github" ? <GitHubMark /> : <GitBranch size={16} aria-label="Repositorio" />}
+      {gitIdentity.provider === "github" && gitIdentity.account ? <GitHubMark /> : <UserCircle size={14} aria-hidden="true" />}
       <span className="pas-git-account-name">{gitIdentity.account ? `${gitIdentity.account} · git` : "sin cuenta de git"}</span>
       {gitIdentity.mismatch && <span className="pas-git-warning-icon" role="img" aria-label="Aviso">!</span>}
     </button>
@@ -388,6 +398,7 @@ export function SessionPaneHeader({
   const canRename = Boolean(onStartRename || onCommitRename);
   const hasMoreActions = Boolean(onOpenQuickTerminal || canConvert || onToggleChanges || onSplit || canRename || onClose);
   const resolvedChangesCount = changesCount ?? fetchedChangesCount;
+  const headerMeta = resolvePaneHeaderMeta(projectName, branch, title);
 
   useEffect(() => {
     if (changesCount !== undefined || !sessionId || !onToggleChanges) return;
@@ -564,6 +575,11 @@ export function SessionPaneHeader({
         >
           {title}
         </button>
+      )}
+      {!isEditing && headerMeta.text && (
+        <span className="pas-chat-head-meta" data-testid="pane-head-meta" title={headerMeta.text}>
+          {headerMeta.text}
+        </span>
       )}
       <span className="pas-spacer" />
       <span className="pas-chat-head-state" data-testid="pane-state" title={formatPaneStateTitle(stateKind, stateChangedAt, nowMs)}>

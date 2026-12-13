@@ -18,6 +18,7 @@ import {
   type SessionInfo,
   type TerminalCfg,
   type WorktreeInfo,
+  type WorktreeBranch,
   type WorktreeListItem,
   type WorktreeStatus,
 } from "./api/pas";
@@ -32,6 +33,7 @@ import { PortsSettings } from "./components/PortsSettings";
 import { ProjectSetupView } from "./components/ProjectSetupView";
 import { AddProjectDialog, TextPromptDialog } from "./components/ProjectDialogs";
 import { Sidebar } from "./components/Sidebar";
+import { QuotaEdgeRail } from "./components/QuotaEdgeRail";
 import { SessionCloseDialog } from "./components/SessionCloseDialog";
 import { SshHostSettings } from "./components/SshHostSettings";
 import { SshPromptDialog } from "./components/SshPromptDialog";
@@ -46,6 +48,7 @@ import { SplitLayout } from "./components/SplitLayout";
 import { Tabs } from "./components/Tabs";
 import {
   WorktreeMergeErrorDialog,
+  OpenWorktreeDialog,
   WorktreeRemoveConfirmDialog,
   WorktreesDialog,
 } from "./components/WorktreeDialogs";
@@ -120,10 +123,13 @@ import {
   applyAppearance,
   subscribeSystemColorScheme,
 } from "./state/appearance";
+import { resolveQuotaAppearance } from "./state/quotaDisplay";
 import { buildReopenCommand } from "./state/sessionCommand";
 import { sshErrorMessage, type SshHostView, type SshPromptEvent } from "./state/ssh";
 import { isConfirmLossError, worktreeHasLoss } from "./state/worktree";
 import { closeSessionNeedsConfirmation } from "./state/sessionClose";
+import { buildNewSessionCommand } from "./state/sessionCommand";
+import { agentOpenMode } from "./state/agentOpenMode";
 
 type TextPromptState =
   | { kind: "rename-project"; project: ProjectInfo }
@@ -153,6 +159,10 @@ export function App() {
   const [quotasByAccountId, setQuotasByAccountId] = useState<Map<string, Quota | null>>(
     () => new Map(),
   );
+  const [quotaErrorsByAccountId, setQuotaErrorsByAccountId] = useState<Map<string, string>>(
+    () => new Map(),
+  );
+  const [refreshingQuotas, setRefreshingQuotas] = useState(false);
   const [accountsViewOpen, setAccountsViewOpen] = useState(false);
   const [settingsViewOpen, setSettingsViewOpen] = useState(false);
   const [usageViewOpen, setUsageViewOpen] = useState(false);
@@ -290,6 +300,12 @@ export function App() {
     Map<string, PlacePortsSnapshot[]>
   >(() => new Map());
   const [worktreesLoading, setWorktreesLoading] = useState(false);
+  const [openWorktreeProject, setOpenWorktreeProject] = useState<ProjectInfo | null>(null);
+  const [openWorktreeBranches, setOpenWorktreeBranches] = useState<WorktreeBranch[]>([]);
+  const [openWorktreeRoot, setOpenWorktreeRoot] = useState<string | null>(null);
+  const [openWorktreeLoading, setOpenWorktreeLoading] = useState(false);
+  const [openWorktreeError, setOpenWorktreeError] = useState<string | null>(null);
+  const [openWorktreeSubmitting, setOpenWorktreeSubmitting] = useState(false);
   const [worktreeBusyId, setWorktreeBusyId] = useState<string | null>(null);
   const [confirmRemoveTarget, setConfirmRemoveTarget] = useState<{
     item: WorktreeListItem;
@@ -567,6 +583,35 @@ export function App() {
     ]);
     setAccounts(nextAccounts);
     setQuotasByAccountId(new Map(nextQuotas.map((q) => [q.account_id, q.quota])));
+  }, []);
+
+  const accountsRef = useRef(accounts);
+  accountsRef.current = accounts;
+
+  const handleRefreshQuotasNow = useCallback(async () => {
+    setRefreshingQuotas(true);
+    try {
+      const result = await api.quotaRefreshNow();
+      setQuotasByAccountId(new Map(result.quotas.map((q) => [q.account_id, q.quota])));
+      const nextErrors = new Map<string, string>();
+      for (const err of result.errors ?? []) {
+        nextErrors.set(err.account_id, err.message);
+      }
+      setQuotaErrorsByAccountId(nextErrors);
+      return result;
+    } catch (err) {
+      const detail = String(err).replace(/^Error:\s*/, "");
+      const nextErrors = new Map<string, string>();
+      for (const acc of accountsRef.current) {
+        if (acc.agent === "agy") {
+          nextErrors.set(acc.id, detail);
+        }
+      }
+      setQuotaErrorsByAccountId(nextErrors);
+      throw err;
+    } finally {
+      setRefreshingQuotas(false);
+    }
   }, []);
 
   const refreshState = useCallback(async (restoreSaved: boolean) => {
@@ -1262,6 +1307,36 @@ export function App() {
     }
   }
 
+  async function handleOpenWorktreeDialog(project: ProjectInfo) {
+    setOpenWorktreeProject(project); setOpenWorktreeLoading(true); setOpenWorktreeError(null);
+    try {
+      const result = await api.worktreeBranches(project.id);
+      setOpenWorktreeBranches(result.branch_details ?? result.branches.map((name) => ({ name, remote: null, current: name === result.current, worktree_path: null, last_commit_at: null })));
+      setOpenWorktreeRoot(result.worktrees_root ?? null);
+      const remotes = result.remotes ?? [...new Set((result.branch_details ?? []).map((branch) => branch.remote).filter((remote): remote is string => Boolean(remote)))];
+      void Promise.all(remotes.map(async (remote) => ({ remote, result: await api.worktreeFetch(project.id, remote).catch(() => ({ ok: false })) })))
+        .then((updates) => { const failed = updates.find((update) => !update.result.ok); if (failed) setOpenWorktreeError(es.worktreeOpen.offline(failed.remote)); });
+    } catch { setOpenWorktreeError(es.worktreeOpen.loadError); }
+    finally { setOpenWorktreeLoading(false); }
+  }
+
+  async function handleOpenSelectedWorktree(branch: WorktreeBranch, accountId: string) {
+    if (!openWorktreeProject) return;
+    const existing = (worktreesByProject.get(openWorktreeProject.id) ?? []).find((item) => item.branch === branch.name && item.state !== "removed");
+    setOpenWorktreeSubmitting(true);
+    try {
+      const worktree = existing ?? await api.worktreeCreate({ projectId: openWorktreeProject.id, branch: branch.name, remote: branch.remote ? `${branch.remote}/${branch.name}` : null });
+      const account = accounts.find((item) => item.id === accountId);
+      if (!account) return;
+      setOpenWorktreeProject(null);
+      await handleCreateSession({ projectId: openWorktreeProject.id, accountId, command: buildNewSessionCommand(account.agent, "", null), title: null, cwd: worktree.path, mode: agentOpenMode(account.agent), worktree: null, openInSplit: false, splitDir: "row" });
+    } catch (err) {
+      const text = String(err);
+      setOpenWorktreeError(text.includes("BRANCH_EXISTS") ? es.worktreeOpen.branchExists : text.includes("DIRTY_MAIN") ? es.worktreeOpen.dirty : text.includes("INVALID") ? es.worktreeOpen.invalid : es.worktreeOpen.branchError);
+    }
+    finally { setOpenWorktreeSubmitting(false); }
+  }
+
   async function openConfirmRemoveForWorktree(
     worktree: WorktreeInfo,
     exitedSessionId: string | null,
@@ -1645,6 +1720,11 @@ export function App() {
   const isDisconnected = connection === "disconnected";
   const statusGroups = groupByState(sessions);
   const nextWaitingShortcut = formatBindingText(keybindings["next-waiting"]);
+  const quotaPrefs = useMemo(
+    () => resolveQuotaAppearance(appearanceSettings),
+    [appearanceSettings],
+  );
+  const showQuotaEdgeRail = quotaPrefs.quota_style === "anillos" && accounts.length > 0;
 
   return (
     <div className="pas-shell">
@@ -1657,6 +1737,7 @@ export function App() {
             accounts={accounts}
             accountsById={accountsById}
             quotasByAccountId={quotasByAccountId}
+            quotaPrefs={quotaPrefs}
             lastActivityBySessionId={lastActivityBySessionId}
             activeSessionId={activeSessionId}
             viewMode={sidebarViewMode}
@@ -1753,6 +1834,7 @@ export function App() {
           onOpenWorktrees={(project) => {
             void handleOpenWorktrees(project);
           }}
+          onOpenWorktree={(project) => { void handleOpenWorktreeDialog(project); }}
           onOpenPorts={(project) => {
             setPortsSettingsProjectId(project.id);
             void refreshProjectWorktrees(project.id).catch(() => {});
@@ -1825,7 +1907,9 @@ export function App() {
           }
         />
 
-        <main className="pas-main">
+        <div className="pas-stage">
+          <div className="pas-stage-main">
+        <main className={`pas-main${showQuotaEdgeRail ? " has-quota-edge" : ""}`}>
           {isDisconnected && (
             <div className="pas-banner" role="alert">
               <WarningCircle size={16} />
@@ -1876,6 +1960,10 @@ export function App() {
             <AccountsView
               accounts={accounts}
               quotasByAccountId={quotasByAccountId}
+              quotaErrorsByAccountId={quotaErrorsByAccountId}
+              quotaWarnPercent={resolveQuotaAppearance(appearanceSettings).quota_warn_percent}
+              refreshingQuotas={refreshingQuotas}
+              onRefreshQuotas={handleRefreshQuotasNow}
               defaultAgyDir={defaultAgyDir}
               onBack={() => {
                 setAccountsViewOpen(false);
@@ -2099,24 +2187,38 @@ export function App() {
           )}
           </div>
         </main>
+        {showQuotaEdgeRail && (
+          <QuotaEdgeRail
+            accounts={accounts}
+            quotasByAccountId={quotasByAccountId}
+            quotaWindow={quotaPrefs.quota_window}
+            quotaWarnPercent={quotaPrefs.quota_warn_percent}
+            refreshing={refreshingQuotas}
+            onRefreshQuotas={handleRefreshQuotasNow}
+          />
+        )}
+          </div>
+          <StatusBar
+            needsCount={statusGroups.needs.length}
+            workingCount={statusGroups.working.length}
+            shortcutLabel={nextWaitingShortcut || undefined}
+            onJumpNextWaiting={handleJumpNextWaiting}
+            accounts={accounts}
+            quotasByAccountId={quotasByAccountId}
+            showQuotas={quotaPrefs.quota_show_status_bar}
+            quotaWindow={quotaPrefs.quota_window}
+            quotaWarnPercent={quotaPrefs.quota_warn_percent}
+            onOpenAccounts={() => {
+              setOverviewOpen(false);
+              setSettingsViewOpen(false);
+              setExtensionsViewOpen(false);
+              setAccountsViewOpen(true);
+              void refreshAccountsAndQuotas().catch(() => {});
+            }}
+          />
+        </div>
         </div>
       </div>
-
-      <StatusBar
-        needsCount={statusGroups.needs.length}
-        workingCount={statusGroups.working.length}
-        shortcutLabel={nextWaitingShortcut || undefined}
-        onJumpNextWaiting={handleJumpNextWaiting}
-        accounts={accounts}
-        quotasByAccountId={quotasByAccountId}
-        onOpenAccounts={() => {
-          setOverviewOpen(false);
-          setSettingsViewOpen(false);
-          setExtensionsViewOpen(false);
-          setAccountsViewOpen(true);
-          void refreshAccountsAndQuotas().catch(() => {});
-        }}
-      />
 
       {pendingCloseSession && (
         <SessionCloseDialog
@@ -2214,6 +2316,18 @@ export function App() {
             linked && linked.state.state === "exited" ? linked.id : null;
           return handleRequestRemoveWorktree(item, exitedId);
         }}
+      />
+      <OpenWorktreeDialog
+        project={openWorktreeProject}
+        branches={openWorktreeBranches}
+        loading={openWorktreeLoading}
+        error={openWorktreeError}
+        submitting={openWorktreeSubmitting}
+        onRetry={() => openWorktreeProject && void handleOpenWorktreeDialog(openWorktreeProject)}
+        onClose={() => setOpenWorktreeProject(null)}
+        onOpen={handleOpenSelectedWorktree}
+        accounts={accounts}
+        worktreesRoot={openWorktreeRoot}
       />
 
       <PortsSettings

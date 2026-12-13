@@ -84,7 +84,8 @@ describe("auditoría UI puntos 2 a 9", () => {
         onNewSession: vi.fn(),
       }),
     );
-    expect(htmlUnseen).toContain("pas-ov-inactive");
+    // Sin inactivas ya vistas, la banda no se muestra (cola-noche tarea 2: nada de secciones vacías).
+    expect(htmlUnseen).not.toContain("pas-ov-inactive");
   });
 
   it("sanitizeSessionActivity descarta flechitas de prompt sueltas y preserva actividad real", () => {

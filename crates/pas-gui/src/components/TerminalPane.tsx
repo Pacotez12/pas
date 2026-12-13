@@ -276,7 +276,7 @@ export function TerminalPane({
     const host = hostRef.current;
     if (!host) return;
 
-    const tokenTheme = readTerminalThemeTokens();
+    const tokenTheme = readTerminalThemeTokens({ backgroundToken: "--bg" });
     const term = new Terminal(buildTerminalOptions(tokenTheme, terminalSettings ?? null, { restored: Boolean(session?.restored) }));
     const unicode11 = new Unicode11Addon();
     term.loadAddon(unicode11);
@@ -606,7 +606,7 @@ export function TerminalPane({
   useEffect(() => {
     const term = termRef.current;
     if (!term) return;
-    Object.assign(term.options, buildTerminalOptions(readTerminalThemeTokens(), terminalSettings ?? null, { restored: Boolean(session?.restored) }));
+    Object.assign(term.options, buildTerminalOptions(readTerminalThemeTokens({ backgroundToken: "--bg" }), terminalSettings ?? null, { restored: Boolean(session?.restored) }));
     const resizeScheduler = createResizeScheduler({
       fit: () => { try { fitRef.current?.fit(); } catch { return null; } return { cols: term.cols, rows: term.rows }; },
       send: (cols, rows) => void api.sessionResize(sessionId, cols, rows).catch(() => {}),
@@ -620,7 +620,7 @@ export function TerminalPane({
     const syncTheme = () => {
       const term = termRef.current;
       if (!term) return;
-      const tokenTheme = readTerminalThemeTokens();
+      const tokenTheme = readTerminalThemeTokens({ backgroundToken: "--bg" });
       Object.assign(term.options, buildTerminalOptions(tokenTheme, terminalSettings ?? null, { restored: Boolean(session?.restored) }));
     };
     window.addEventListener(APPEARANCE_CHANGED_EVENT, syncTheme);

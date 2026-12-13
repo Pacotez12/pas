@@ -32,7 +32,8 @@ const audit = (b: B, where: string) =>
       }
       if (el.childNodes.length && Array.from(el.childNodes).some((n) => n.nodeType === 3 && (n.textContent ?? "").trim()) && !el.closest(".pas-brand, .pas-brand-name, .pas-serif, .xterm")) {
         const fw = Number(cs.fontWeight);
-        if (![400, 500, 600].includes(fw)) out.push(`${where}: peso ${fw} en ${name} "${(el.textContent ?? "").trim().slice(0, 24)}"`);
+        // 450: peso del texto de 12–13px en temas oscuros (legibilidad a 1×, 2026-12-13).
+        if (![400, 450, 500, 600].includes(fw)) out.push(`${where}: peso ${fw} en ${name} "${(el.textContent ?? "").trim().slice(0, 24)}"`);
       }
     }
     if (borders.size > 2) out.push(`${where}: ${borders.size} colores de borde distintos: ${Array.from(borders).join(" | ")}`);

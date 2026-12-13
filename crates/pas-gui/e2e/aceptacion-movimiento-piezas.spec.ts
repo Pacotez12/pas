@@ -1,6 +1,6 @@
 // Aceptación 2026-12-07: rediseño etapa 3, Tarea 7 (animaciones 1, 3, 5 y 12). Escrita por el orquestador; no se cambia para que pase.
 //  1 Aviso (.pas-banner / .pas-error-bar): transición con transform, 0.25s.
-//  3 Diálogo: entra desde scale(.98)+opacity. Al cerrar se va al instante (2026-12-07, decisión del orquestador: la salida animada dejaba
+//  3 Diálogo: entra desde scale(.97)+opacity en 140–180 ms (2026-12-13; antes 0.3s). Al cerrar se va al instante (2026-12-07, decisión del orquestador: la salida animada dejaba
 //    dos diálogos encimados cuando uno abre otro, p. ej. Nueva sesión → Confianza). Escape: ninguna .pas-dialog-card en el próximo frame.
 //  5 Panel nuevo al dividir: transitionProperty "opacity".
 // 12 Menú: abre sin transición (transitionDuration 0s en estado abierto).
@@ -41,7 +41,8 @@ describe("Rediseño · etapa 3 · tarea 7", () => {
         return { prop: cs.transitionProperty + " " + cs.animationName, dur: cs.transitionDuration + " " + cs.animationDuration };
       });
       expect(entra.prop).toMatch(/transform|pas-/);
-      expect(entra.dur).toMatch(/0\.3s/);
+      // 2026-12-13 (cola-noche tarea 7): diálogos y menús comparten la entrada de 140–180 ms con --ease-pas (antes 0.3s).
+      expect(entra.dur.split(/[ ,]+/).some((d) => { const v = parseFloat(d); return v >= 0.14 && v <= 0.18; })).toBe(true);
       await b.keys(["Escape"]);
       const quedan = await b.execute(() => new Promise<number>((r) => requestAnimationFrame(() => r(document.querySelectorAll(".pas-dialog-card").length))));
       expect(quedan).toBe(0);

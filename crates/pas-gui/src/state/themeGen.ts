@@ -9,7 +9,7 @@ type Oklab = [number, number, number];
 type Oklch = { l: number; c: number; h: number };
 
 const PRESET_TOKENS: Record<string, Record<ThemeToken, string>> = {
-  noche: { bg: "#08090c", side: "#0c0d11", surf: "#13141a", surf2: "#1b1d24", surf3: "#262833", line: "#292b31", "line-strong": "#3b3d45", tx: "#f3f4f6", "tx-strong": "#ffffff", mu: "#868b95", faint: "#555a64", acc: "#5e8bff", "acc-tint": "rgba(94, 139, 255, 0.16)" },
+  noche: { bg: "#08090c", side: "#0c0d11", surf: "#13141a", surf2: "#1b1d24", surf3: "#262833", line: "#292b31", "line-strong": "#3b3d45", tx: "#f3f4f6", "tx-strong": "#ffffff", mu: "#8f949f", faint: "#555a64", acc: "#5e8bff", "acc-tint": "rgba(94, 139, 255, 0.16)" },
   grafito: { bg: "#141416", side: "#1c1c1f", surf: "#232327", surf2: "#2d2d33", surf3: "#38383f", line: "#37373b", "line-strong": "#515156", tx: "#e4e4e7", "tx-strong": "#ffffff", mu: "#a1a1aa", faint: "#707078", acc: "#e7b04a", "acc-tint": "rgba(231, 176, 74, 0.16)" },
   claro: { bg: "#f6f4ee", side: "#eeeae0", surf: "#fffdf9", surf2: "#e7e2d6", surf3: "#ddd7c9", line: "#dedbd3", "line-strong": "#c9c5bc", tx: "#1d1c1a", "tx-strong": "#0e0d0b", mu: "#736f68", faint: "#aaa498", acc: "#2f5fd0", "acc-tint": "rgba(47, 95, 208, 0.11)" },
   "alto-contraste": { bg: "#000000", side: "#0a0a0a", surf: "#111111", surf2: "#1f1f1f", surf3: "#2d2d2d", line: "#595959", "line-strong": "#b3b3b3", tx: "#ffffff", "tx-strong": "#ffffff", mu: "#d4d4d8", faint: "#a1a1aa", acc: "#ffd166", "acc-tint": "rgba(255, 209, 102, 0.18)" },

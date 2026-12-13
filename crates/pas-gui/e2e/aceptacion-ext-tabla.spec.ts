@@ -105,8 +105,10 @@ describe("tabla de Skills y MCP", () => {
       const main = await b.$(".pas-ext-view").parentElement();
       const ml = (await main.getLocation()).x, mw = (await main.getSize()).width;
       const vl = (await view.getLocation()).x, vw = (await view.getSize()).width;
-      expect(Math.abs(vl + vw / 2 - (ml + mw / 2))).toBeLessThanOrEqual(2);
-      expect(vw).toBeGreaterThanOrEqual(Math.min(mw, 1180) - 2);
+      const paddingRight = (await b.execute(() => parseFloat(getComputedStyle(document.querySelector('.pas-main')!).paddingRight))) as number;
+      const visibleWidth = mw - paddingRight;
+      expect(Math.abs(vl + vw / 2 - (ml + visibleWidth / 2))).toBeLessThanOrEqual(2);
+      expect(vw).toBeGreaterThanOrEqual(Math.min(visibleWidth, 1180) - 2);
     } finally { await ctx.cleanup(); }
   });
 });

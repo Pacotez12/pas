@@ -7,7 +7,7 @@
 //  - Tarjetas de tema con nombres visibles "Medianoche" y "Papel".
 //  - Interfaz en Inter Variable (empaquetada), serif Hedvig Letters Serif solo con clase .pas-serif.
 //  - Bienvenida (sin pestañas): `.pas-empty-main h2.pas-serif` 34px con el saludo según la hora.
-//  - Todos: `[data-testid="ov-counts"]` con tres `.pas-serif` de 64px: te necesitan, trabajando, terminaron hoy.
+//  - Todos: el título de la vista (`.pas-page-head h1`) usa Inter Display, como el resto de los encabezados de vista.
 //  - Ajustes › "Acerca de pas" (`[data-testid="settings-about"]`): logo, "pas" en .pas-serif 46px y la versión.
 import { describe, expect, it } from "vitest";
 import { E2EContext } from "./helpers";
@@ -51,7 +51,7 @@ describe("Rediseño · etapa 1", () => {
     } finally { await ctx.cleanup(); }
   }, 120_000);
 
-  it("Inter en la interfaz y Hedvig solo en bienvenida, Todos y Acerca de pas", async () => {
+  it("Inter en la interfaz y Hedvig solo en bienvenida y Acerca de pas", async () => {
     const ctx = new E2EContext();
     try {
       await ctx.startPasd();
@@ -78,18 +78,11 @@ describe("Rediseño · etapa 1", () => {
           .filter((el) => /Hedvig/.test(getComputedStyle(el).fontFamily)).length)) as number;
       expect(nonSerif, "botones, navegación o barra lateral usan la serif").toBe(0);
 
-      // Todos: tres números grandes en serif.
+      // Todos: el título usa el encabezado de vista compartido (Inter Display), no la serif.
       for (const it of await b.$$(".pas-nav-item")) if ((await it.getText()).trim() === "Todos") { await it.click(); break; }
-      const counts = b.$('[data-testid="ov-counts"]');
-      await counts.waitForDisplayed({ timeout: 5_000 });
-      const nums = (await b.execute(() =>
-        [...document.querySelectorAll('[data-testid="ov-counts"] .pas-serif')].map((el) => ({ t: el.textContent!.trim(), fs: getComputedStyle(el).fontSize })))) as { t: string; fs: string }[];
-      expect(nums.length).toBe(3);
-      for (const n of nums) { expect(n.t).toMatch(/^\d+$/); expect(n.fs).toBe("64px"); }
-      const labels = (await counts.getText()).replace(/\s+/g, " ");
-      expect(labels.indexOf("te necesitan")).toBeGreaterThanOrEqual(0);
-      expect(labels.indexOf("te necesitan")).toBeLessThan(labels.indexOf("trabajando"));
-      expect(labels.indexOf("trabajando")).toBeLessThan(labels.indexOf("terminaron hoy"));
+      const overviewTitle = b.$('.pas-ov .pas-page-head h1');
+      await overviewTitle.waitForDisplayed({ timeout: 5_000 });
+      expect(await b.execute(() => getComputedStyle(document.querySelector('.pas-ov .pas-page-head h1')!).fontFamily)).toMatch(/^"?Inter Display/);
 
       // Acerca de pas.
       await openSettings(b, "Acerca de pas");

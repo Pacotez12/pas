@@ -14,10 +14,15 @@ type B = WebdriverIO.Browser;
 const filas = async (b: B) => (await b.execute(() => new Set(Array.from(document.querySelectorAll(".pas-sidebar [data-session-id]")).map((e) => e.getAttribute("data-session-id"))).size)) as number;
 const textoDialogo = async (b: B) => (await b.execute(() => Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]')).map((e) => e.textContent ?? "").join(" | "))) as string;
 async function boton(b: B, scope: string, texto: string) {
-  for (const el of await b.$$(`${scope} button`)) {
-    if (!(await el.isDisplayed())) continue;
-    if (((await b.execute((e: HTMLElement) => (e.textContent ?? "").trim(), el)) as string) === texto) return el;
-  }
+  // El diálogo puede estar todavía entrando (animación de 160 ms): reintentar unos segundos.
+  const fin = Date.now() + 5_000;
+  do {
+    for (const el of await b.$$(`${scope} button`)) {
+      if (!(await el.isDisplayed())) continue;
+      if (((await b.execute((e: HTMLElement) => (e.textContent ?? "").trim(), el)) as string) === texto) return el;
+    }
+    await b.pause(200);
+  } while (Date.now() < fin);
   throw new Error(`no está el botón "${texto}"`);
 }
 async function tocarX(b: B) {

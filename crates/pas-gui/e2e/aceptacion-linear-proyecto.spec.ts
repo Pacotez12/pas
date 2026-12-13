@@ -35,7 +35,8 @@ describe("Rumbo Linear: filas en vista Proyecto", () => {
       expect(rows.length, "no encuentro las filas de sesión en la vista Proyecto").toBe(2);
       const problems: string[] = [];
       rows.forEach((r, i) => {
-        if (r.h !== 28) problems.push(`fila ${i}: alto ${r.h}, se espera 28`);
+        // 30 px desde la legibilidad a 1× (2026-12-13).
+        if (r.h !== 30) problems.push(`fila ${i}: alto ${r.h}, se espera 30`);
         if (r.sub) problems.push(`fila ${i}: tiene subtítulo`);
         if (r.timeRight === null) problems.push(`fila ${i}: falta la hora`);
         for (const m of r.iconMids) if (Math.abs(m - r.titleMid) > 1.5) problems.push(`fila ${i}: título desalineado ${Math.round(r.titleMid - m)} px con un ícono`);

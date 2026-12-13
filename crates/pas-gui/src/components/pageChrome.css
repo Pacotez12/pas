@@ -2,7 +2,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 10px 16px;
   flex: none;
   min-width: 0;
   min-height: 36px;
@@ -11,8 +12,10 @@
 .pas-page-head-title {
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-width: 0;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  flex-shrink: 0;
+  max-width: 100%;
 }
 
 .pas-page-head h1 {
@@ -22,6 +25,8 @@
   font-weight: 600;
   line-height: 26px;
   letter-spacing: -0.02em;
+  white-space: nowrap;
+  flex: none;
 }
 
 .pas-set-col h2 {
@@ -36,25 +41,33 @@
 .pas-settings-head {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   min-height: 36px;
   flex: none;
 }
 
 .pas-settings-head h2 {
-  margin: 0;
+  /* 5px arriba y abajo: la fila del título mide 36px aunque el resumen baje de línea */
+  margin: 5px 0;
   color: var(--tx-strong);
+  font-family: "Inter Display", "Inter Variable", Inter, system-ui, sans-serif;
   font-size: 22px;
   font-weight: 600 !important;
   line-height: 26px;
   letter-spacing: -0.02em;
+  font-optical-sizing: auto;
+  font-variation-settings: "opsz" 32;
+  white-space: nowrap;
+  flex: none;
 }
 
 .pas-settings-head p {
   margin: 0;
   color: var(--mu);
-  font-size: 12px;
-  line-height: 16px;
+  font-size: 13px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
 }
 
 .pas-page-head-title > span {
@@ -67,8 +80,22 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-left: auto;
+  flex: 0 0 auto;
+  max-width: 100%;
+  min-width: 0;
   flex-wrap: wrap;
+}
+
+.pas-page-head .pas-page-head-actions > * {
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.pas-page-head .pas-page-head-actions > * > * {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .pas-empty {
@@ -96,9 +123,10 @@
 
 .pas-empty p {
   max-width: 440px;
+  text-wrap: balance;
   margin: 0;
   color: var(--tx);
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.5;
 }
 
@@ -107,9 +135,4 @@
   border: 1px solid var(--line-strong);
   border-radius: 6px;
   color: var(--tx);
-}
-
-@media (max-width: 620px) {
-  .pas-page-head { align-items: flex-start; flex-wrap: wrap; }
-  .pas-page-head-actions { width: 100%; margin-left: 0; }
 }

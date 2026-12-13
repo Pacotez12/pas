@@ -51,4 +51,24 @@ describe("PageChrome", () => {
     expect(html).toContain("Nueva tarea");
     expect(html).not.toContain('is-primary');
   });
+
+  it("mantiene el título y subtítulo sin recorte ni quiebre y baja las acciones juntas a la izquierda con wrap", () => {
+    const css = readFileSync(resolve(__dirname, "pageChrome.css"), "utf8");
+    const headRule = css.match(/\.pas-page-head\s*\{[^}]*\}/)?.[0] ?? "";
+    const titleRule = css.match(/\.pas-page-head-title\s*\{[^}]*\}/)?.[0] ?? "";
+    const h1Rule = css.match(/\.pas-page-head\s+h1\s*\{[^}]*\}/)?.[0] ?? "";
+    const actionsRule = css.match(/\.pas-page-head-actions\s*\{[^}]*\}/)?.[0] ?? "";
+    const actionsChildRule = css.match(/\.pas-page-head\s+\.pas-page-head-actions\s*>\s*\*\s*\{[^}]*\}/)?.[0] ?? "";
+
+    expect(headRule).toContain("flex-wrap: wrap");
+    expect(titleRule).toContain("flex-shrink: 0");
+    expect(h1Rule).toContain("white-space: nowrap");
+    expect(actionsRule).toContain("flex-wrap: wrap");
+    expect(actionsRule).not.toContain("overflow-x: auto");
+    expect(actionsRule).not.toContain("margin-left: auto");
+    expect(actionsChildRule).toContain("flex-wrap: wrap");
+
+    const themeCss = readFileSync(resolve(__dirname, "../theme.css"), "utf8");
+    expect(themeCss).not.toMatch(/\.pas-accounts-header\s+\.pas-ac-right\s+\.pas-ov-seg\s*\{[^}]*flex:\s*0\s+0\s+100%/);
+  });
 });
