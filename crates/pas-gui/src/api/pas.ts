@@ -581,6 +581,7 @@ export interface UsageDay {
 export interface UsageProjectItem {
   project_id: string | null;
   worktree_path: string | null;
+  folder_path?: string | null;
   turns: number;
   input: number;
   cached_input: number;
@@ -590,6 +591,7 @@ export interface UsageProjectItem {
 
 export interface UsageRow {
   project_id: string | null;
+  folder_path?: string | null;
   agent: AgentKind;
   account_id: string | null;
   turns: number;

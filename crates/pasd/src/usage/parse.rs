@@ -188,18 +188,21 @@ pub fn parse_codex_line(line: &str, ctx: &mut CodexCtx) -> Result<Option<UsageEv
                     let Some(ts) = parse_timestamp(v.get("timestamp")) else {
                         return Ok(None);
                     };
+                    let raw_input = last
+                        .get("input_tokens")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    let cached_input = last
+                        .get("cached_input_tokens")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
                     Ok(Some(UsageEvent {
                         ts,
                         cwd: ctx.cwd.clone(),
                         turn: false,
-                        input: last
-                            .get("input_tokens")
-                            .and_then(Value::as_u64)
-                            .unwrap_or(0),
-                        cached_input: last
-                            .get("cached_input_tokens")
-                            .and_then(Value::as_u64)
-                            .unwrap_or(0),
+                        // En Codex JSONL, input_tokens ya incluye cached_input_tokens.
+                        input: raw_input.saturating_sub(cached_input),
+                        cached_input,
                         cache_write: last
                             .get("cache_write_input_tokens")
                             .and_then(Value::as_u64)
@@ -312,10 +315,17 @@ mod tests {
             .unwrap()
             .expect("should emit codex tokens");
         assert!(!ev.turn);
-        assert_eq!(ev.input, 20);
+        assert_eq!(ev.input, 15);
         assert_eq!(ev.cached_input, 5);
         assert_eq!(ev.cache_write, 2);
         assert_eq!(ev.output, 3);
+
+        let saturating_line = r#"{"timestamp":"2026-12-01T10:00:03Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":3,"cached_input_tokens":10,"cache_write_input_tokens":0,"output_tokens":1}}}}"#;
+        let ev_sat = parse_codex_line(saturating_line, &mut ctx)
+            .unwrap()
+            .expect("should emit saturating codex tokens");
+        assert_eq!(ev_sat.input, 0);
+        assert_eq!(ev_sat.cached_input, 10);
 
         let task_started = r#"{"timestamp":"2026-12-01T10:00:01Z","type":"event_msg","payload":{"type":"task_started"}}"#;
         let ev_turn = parse_codex_line(task_started, &mut ctx)

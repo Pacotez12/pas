@@ -16,6 +16,7 @@ use crate::usage::parse::{CodexCtx, parse_agy_line, parse_claude_line, parse_cod
 const MAX_USAGE_LINE_BYTES: usize = 64 * 1024 * 1024;
 const BATCH_COMMIT_LINES: usize = 5000;
 const CLAUDE_DEDUPE_WINDOW: usize = 500;
+pub const USAGE_PARSER_VERSION: i64 = 2;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ScanReport {
@@ -69,18 +70,21 @@ pub fn scan_with_home(
     }
 
     let sources = collect_sources(accounts, home_dir);
+    let seen_paths: Vec<PathBuf> = sources.iter().map(|s| s.path.clone()).collect();
+    if !full && store.usage_parser_version()? < USAGE_PARSER_VERSION {
+        store.usage_reset_for_parser_upgrade(&seen_paths)?;
+    }
+
     let mut attributor = Attributor::new(projects);
     let mut report = ScanReport::default();
-    let mut seen_paths = Vec::with_capacity(sources.len());
 
     for src in sources {
-        seen_paths.push(src.path.clone());
         report.files += 1;
         scan_single_file(store, &src, &mut attributor, &mut report)?;
     }
 
     store.usage_clear_missing_unreadable(&seen_paths)?;
-    store.usage_mark_scanned(now_unix_secs())?;
+    store.usage_mark_scanned_with_version(now_unix_secs(), USAGE_PARSER_VERSION)?;
     Ok(report)
 }
 
@@ -331,8 +335,10 @@ fn scan_single_file(
     let mut codex_ctx = CodexCtx {
         cwd: state.last_cwd.clone(),
     };
-    let mut deltas: HashMap<(i64, Option<String>, Option<String>), UsageHourlyDelta> =
-        HashMap::new();
+    let mut deltas: HashMap<
+        (i64, Option<String>, Option<String>, Option<String>),
+        UsageHourlyDelta,
+    > = HashMap::new();
     let mut current_offset = state.offset;
     let mut batch_lines = 0usize;
     let mut file_had_error = state.unreadable;
@@ -399,18 +405,22 @@ fn scan_single_file(
                                     AgentKind::Agy => src.agy_cwd.as_deref(),
                                     AgentKind::Claude | AgentKind::Codex => ev.cwd.as_deref(),
                                 };
-                                let (project_id, worktree_path) = match effective_cwd {
-                                    Some(c) => attributor.attribute(c),
-                                    None => (None, None),
+                                let (project_id, worktree_path, folder_path) = match effective_cwd {
+                                    Some(c) => attributor.attribute_usage(c),
+                                    None => (None, None, None),
                                 };
                                 let wt_str =
                                     worktree_path.map(|p| p.to_string_lossy().into_owned());
+                                let folder_str =
+                                    folder_path.map(|p| p.to_string_lossy().into_owned());
                                 let hour = local_hour_start(ev.ts);
-                                let key = (hour, project_id.clone(), wt_str.clone());
+                                let key =
+                                    (hour, project_id.clone(), wt_str.clone(), folder_str.clone());
                                 let entry = deltas.entry(key).or_insert_with(|| UsageHourlyDelta {
                                     hour,
                                     project_id,
                                     worktree_path: wt_str,
+                                    folder_path: folder_str,
                                     agent: src.agent,
                                     account_id: src.account_id.clone(),
                                     turns: 0,
@@ -954,6 +964,7 @@ mod tests {
                         hour: old_hour,
                         project_id: None,
                         worktree_path: None,
+                        folder_path: None,
                         agent: AgentKind::Claude,
                         account_id: Some("a1".into()),
                         turns: 1,
@@ -966,6 +977,7 @@ mod tests {
                         hour: fresh_hour,
                         project_id: None,
                         worktree_path: None,
+                        folder_path: None,
                         agent: AgentKind::Claude,
                         account_id: Some("a1".into()),
                         turns: 1,

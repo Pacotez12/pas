@@ -253,7 +253,8 @@ async fn totales_atribucion_y_filtros() {
         5 + 7 + 3 + 4 + 1 + 9 + 1,
         "msg_A una sola vez; codex last, no total: {t}"
     );
-    assert_eq!(n(t, "input"), 10 + 1 + 20 + 30 + 1 + 100 + 2);
+    // Codex informa input con la caché incluida: se descuenta (2026-12-13).
+    assert_eq!(n(t, "input"), 10 + 1 + (20 - 5) + (30 - 10) + 1 + 100 + 2);
     assert_eq!(n(t, "cached_input"), 1000 + 5 + 10 + 50);
     assert_eq!(n(t, "cache_write"), 100);
 
@@ -264,12 +265,15 @@ async fn totales_atribucion_y_filtros() {
     // /proyectos/bc no es /proyectos/b: va afuera; después del turn_context sí cae en b.
     let b = proj(&q, Some(&f.pb));
     assert_eq!(n(b, "output"), 1, "b: {b}");
-    let fuera = proj(&q, None);
-    assert_eq!(
-        n(fuera, "output"),
-        3 + 4 + 1,
-        "fuera de proyectos: codex en bc + agy sin history: {fuera}"
-    );
+    // Fuera de proyectos ahora viene separado por carpeta (2026-12-13): se suman todas.
+    let fuera: u64 = q["by_project"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["project_id"].is_null())
+        .map(|r| n(r, "output"))
+        .sum();
+    assert_eq!(fuera, 3 + 4 + 1, "fuera de proyectos: codex en bc + agy sin history");
 
     let heat = q["heat"].as_array().unwrap();
     assert_eq!(heat.len(), 7);

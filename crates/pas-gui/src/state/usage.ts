@@ -1,4 +1,5 @@
-import type { AgentKind, UsageProjectItem } from "../api/pas";
+import type { AgentKind, ProjectInfo, UsageProjectItem } from "../api/pas";
+import { es } from "../i18n/es";
 
 export type UsagePeriod = "today" | "7d" | "30d";
 export interface UsageFilters {
@@ -7,8 +8,7 @@ export interface UsageFilters {
   agent: AgentKind | null;
 }
 
-export const EMPTY_TEXT =
-  "Todavía no hay uso registrado. pas lee los registros de Claude, Codex y agy de esta máquina.";
+export const EMPTY_TEXT = es.usage.empty;
 
 export interface UsageWorktreeGroup {
   path: string | null;
@@ -30,8 +30,25 @@ export interface UsageProjectGroup {
   worktrees: UsageWorktreeGroup[];
 }
 
+export interface UsageDisplayItem {
+  key: string;
+  project_id: string | null;
+  folder_path: string | null;
+  label: string;
+  tooltip?: string;
+  isOutside: boolean;
+  isOtherFolders: boolean;
+  turns: number;
+  input: number;
+  cached_input: number;
+  cache_write: number;
+  output: number;
+  worktrees: UsageWorktreeGroup[];
+}
+
 const FILTER_KEY = "pas.usage.filters";
 const DEFAULT_FILTERS: UsageFilters = { period: "7d", account: null, agent: null };
+const SMALL_FOLDER_SHARE_THRESHOLD = 0.02;
 
 export function formatTokens(n: number): string {
   const value = Math.max(0, n);
@@ -65,6 +82,12 @@ function emptyUsageGroup(project_id: string | null): UsageProjectGroup {
 function worktreeName(path: string | null): string {
   if (path === null) return "carpeta principal";
   return path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "carpeta principal";
+}
+
+export function folderDisplayName(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, "");
+  if (!trimmed) return "/";
+  return trimmed.split(/[\\/]/).pop() || trimmed;
 }
 
 export function groupUsageByProject(rows: UsageProjectItem[]): UsageProjectGroup[] {
@@ -104,12 +127,105 @@ export function groupUsageByProject(rows: UsageProjectItem[]): UsageProjectGroup
   }));
 }
 
+export function groupUsageForDisplay(
+  items: UsageProjectItem[],
+  projects: Map<string, ProjectInfo>,
+): UsageDisplayItem[] {
+  const totalOutput = items.reduce((sum, item) => sum + item.output, 0);
+  const projectRows = items.filter((item) => item.project_id !== null);
+  const outsideRows = items.filter((item) => item.project_id === null);
+
+  const displayItems: UsageDisplayItem[] = groupUsageByProject(projectRows).map((group) => ({
+    key: `proj:${group.project_id}`,
+    project_id: group.project_id,
+    folder_path: null,
+    label: group.project_id ? (projects.get(group.project_id)?.name ?? es.usage.labels.unknownProject) : es.usage.labels.noProject,
+    isOutside: false,
+    isOtherFolders: false,
+    turns: group.turns,
+    input: group.input,
+    cached_input: group.cached_input,
+    cache_write: group.cache_write,
+    output: group.output,
+    worktrees: group.worktrees,
+  }));
+
+  const outsideByFolder = new Map<string, UsageDisplayItem>();
+  for (const row of outsideRows) {
+    const folder = row.folder_path ?? null;
+    const key = folder ?? "__none__";
+    let entry = outsideByFolder.get(key);
+    if (!entry) {
+      entry = {
+        key: `folder:${key}`,
+        project_id: null,
+        folder_path: folder,
+        label: folder ? folderDisplayName(folder) : es.usage.labels.noFolder,
+        tooltip: folder ?? undefined,
+        isOutside: true,
+        isOtherFolders: false,
+        turns: 0,
+        input: 0,
+        cached_input: 0,
+        cache_write: 0,
+        output: 0,
+        worktrees: [],
+      };
+      outsideByFolder.set(key, entry);
+    }
+    entry.turns += row.turns;
+    entry.input += row.input;
+    entry.cached_input += row.cached_input;
+    entry.cache_write += row.cache_write;
+    entry.output += row.output;
+  }
+
+  let otherCount = 0;
+  let otherBucket: UsageDisplayItem | null = null;
+  for (const entry of outsideByFolder.values()) {
+    const isSmall = totalOutput > 0 && entry.output / totalOutput < SMALL_FOLDER_SHARE_THRESHOLD;
+    if (isSmall) {
+      otherCount += 1;
+      if (!otherBucket) {
+        otherBucket = {
+          key: "other-folders",
+          project_id: null,
+          folder_path: null,
+          label: es.usage.labels.otherFolders,
+          isOutside: true,
+          isOtherFolders: true,
+          turns: 0,
+          input: 0,
+          cached_input: 0,
+          cache_write: 0,
+          output: 0,
+          worktrees: [],
+        };
+      }
+      otherBucket.turns += entry.turns;
+      otherBucket.input += entry.input;
+      otherBucket.cached_input += entry.cached_input;
+      otherBucket.cache_write += entry.cache_write;
+      otherBucket.output += entry.output;
+    } else {
+      displayItems.push(entry);
+    }
+  }
+
+  displayItems.sort((a, b) => b.output - a.output || a.label.localeCompare(b.label, "es"));
+  if (otherBucket) {
+    otherBucket.tooltip = es.usage.labels.otherFoldersTitle(otherCount);
+    displayItems.push(otherBucket);
+  }
+  return displayItems;
+}
+
 export function unreadableText(unreadable: Record<string, number>): string | null {
   const entry = Object.entries(unreadable).find(([, count]) => count > 0);
   if (!entry) return null;
   const [agent, count] = entry;
   const name = agent === "codex" ? "Codex" : agent === "claude" ? "Claude" : "agy";
-  return `No pude leer ${count} archivo${count === 1 ? "" : "s"} de ${name}. Puede que haya cambiado su formato.`;
+  return es.usage.unreadable(name, count);
 }
 
 export function loadFilters(): UsageFilters {

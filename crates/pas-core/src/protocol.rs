@@ -1604,6 +1604,8 @@ pub struct UsageDay {
 pub struct UsageProjectItem {
     pub project_id: Option<String>,
     pub worktree_path: Option<PathBuf>,
+    #[serde(default)]
+    pub folder_path: Option<PathBuf>,
     pub turns: u64,
     pub input: u64,
     pub cached_input: u64,
@@ -1614,6 +1616,8 @@ pub struct UsageProjectItem {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UsageRow {
     pub project_id: Option<String>,
+    #[serde(default)]
+    pub folder_path: Option<PathBuf>,
     pub agent: AgentKind,
     pub account_id: Option<String>,
     pub turns: u64,

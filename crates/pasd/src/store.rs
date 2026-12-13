@@ -1450,7 +1450,44 @@ fn init_connection(conn: &Connection) -> Result<(), StoreError> {
              COMMIT;",
         )?;
     }
+    if version < 19 {
+        let has_folder = table_has_column(conn, "usage_hourly", "folder_path")?;
+        let has_parser_ver = table_has_column(conn, "usage_meta", "parser_version")?;
+        let mut sql = String::from("BEGIN;\n");
+        if !has_folder {
+            sql.push_str("ALTER TABLE usage_hourly ADD COLUMN folder_path TEXT;\n");
+        }
+        sql.push_str(
+            "DROP INDEX IF EXISTS idx_usage_hourly_key;
+             CREATE UNIQUE INDEX idx_usage_hourly_key
+                 ON usage_hourly(file_id, hour, COALESCE(project_id, ''), COALESCE(worktree_path, ''), COALESCE(folder_path, ''), agent, COALESCE(account_id, ''));\n",
+        );
+        if !has_parser_ver {
+            sql.push_str(
+                "ALTER TABLE usage_meta ADD COLUMN parser_version INTEGER NOT NULL DEFAULT 0;\n",
+            );
+        }
+        sql.push_str("PRAGMA user_version = 19;\nCOMMIT;");
+        conn.execute_batch(&sql)?;
+        if version < 15 {
+            conn.execute(
+                "INSERT OR IGNORE INTO usage_meta (id, scanned_at, parser_version) VALUES (1, 0, ?1)",
+                params![crate::usage::scan::USAGE_PARSER_VERSION],
+            )?;
+        }
+    }
     Ok(())
+}
+
+fn table_has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, StoreError> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let cols = stmt.query_map([], |r| r.get::<_, String>(1))?;
+    for c in cols {
+        if c? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn map_worktree_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<WorktreeInfo> {
@@ -2304,6 +2341,7 @@ pub struct UsageHourlyDelta {
     pub hour: i64,
     pub project_id: Option<String>,
     pub worktree_path: Option<String>,
+    pub folder_path: Option<String>,
     pub agent: AgentKind,
     pub account_id: Option<String>,
     pub turns: u64,
@@ -2318,6 +2356,7 @@ pub struct UsageHourlyRow {
     pub hour: i64,
     pub project_id: Option<String>,
     pub worktree_path: Option<String>,
+    pub folder_path: Option<String>,
     pub agent: AgentKind,
     pub account_id: Option<String>,
     pub turns: u64,
@@ -2443,9 +2482,9 @@ impl Store {
 
         if !deltas.is_empty() {
             let mut stmt = tx.prepare_cached(
-                "INSERT INTO usage_hourly (file_id, hour, project_id, worktree_path, agent, account_id, turns, input, cached_input, cache_write, output)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-                 ON CONFLICT(file_id, hour, COALESCE(project_id, ''), COALESCE(worktree_path, ''), agent, COALESCE(account_id, ''))
+                "INSERT INTO usage_hourly (file_id, hour, project_id, worktree_path, folder_path, agent, account_id, turns, input, cached_input, cache_write, output)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                 ON CONFLICT(file_id, hour, COALESCE(project_id, ''), COALESCE(worktree_path, ''), COALESCE(folder_path, ''), agent, COALESCE(account_id, ''))
                  DO UPDATE SET
                      turns = turns + excluded.turns,
                      input = input + excluded.input,
@@ -2459,6 +2498,7 @@ impl Store {
                     d.hour,
                     d.project_id,
                     d.worktree_path,
+                    d.folder_path,
                     d.agent.as_str(),
                     d.account_id,
                     d.turns as i64,
@@ -2497,12 +2537,72 @@ impl Store {
         Ok(())
     }
 
+    pub fn usage_parser_version(&self) -> Result<i64, StoreError> {
+        let conn = self.conn.lock().expect("store lock poisoned");
+        let ver: Option<i64> = conn
+            .query_row(
+                "SELECT parser_version FROM usage_meta WHERE id = 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(ver.unwrap_or(0))
+    }
+
+    pub fn usage_reset_for_parser_upgrade(
+        &self,
+        existing_paths: &[PathBuf],
+    ) -> Result<(), StoreError> {
+        let existing_set: std::collections::HashSet<String> = existing_paths
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        let mut conn = self.conn.lock().expect("store lock poisoned");
+        let tx = conn.transaction()?;
+        let mut stmt = tx.prepare(
+            "SELECT DISTINCT uf.file_id, uf.path, uf.agent
+             FROM usage_files uf
+             LEFT JOIN usage_hourly uh ON uh.file_id = uf.file_id
+             WHERE uf.agent = 'codex'
+                OR (uh.project_id IS NULL AND uh.folder_path IS NULL AND uh.file_id IS NOT NULL)",
+        )?;
+        let candidates: Vec<(i64, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+        for (fid, path) in candidates {
+            if existing_set.contains(&path) {
+                tx.execute("DELETE FROM usage_hourly WHERE file_id = ?1", params![fid])?;
+                tx.execute(
+                    "UPDATE usage_files SET offset = 0, last_ids = '[]', last_cwd = NULL, unreadable = 0 WHERE file_id = ?1",
+                    params![fid],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn usage_mark_scanned(&self, now_secs: i64) -> Result<(), StoreError> {
         let conn = self.conn.lock().expect("store lock poisoned");
         conn.execute(
             "INSERT INTO usage_meta (id, scanned_at) VALUES (1, ?1)
              ON CONFLICT(id) DO UPDATE SET scanned_at = excluded.scanned_at",
             params![now_secs],
+        )?;
+        Ok(())
+    }
+
+    pub fn usage_mark_scanned_with_version(
+        &self,
+        now_secs: i64,
+        parser_version: i64,
+    ) -> Result<(), StoreError> {
+        let conn = self.conn.lock().expect("store lock poisoned");
+        conn.execute(
+            "INSERT INTO usage_meta (id, scanned_at, parser_version) VALUES (1, ?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET scanned_at = excluded.scanned_at, parser_version = excluded.parser_version",
+            params![now_secs, parser_version],
         )?;
         Ok(())
     }
@@ -2554,17 +2654,17 @@ impl Store {
         let conn = self.conn.lock().expect("store lock poisoned");
         let agent_str = agent.map(AgentKind::as_str);
         let mut stmt = conn.prepare_cached(
-            "SELECT hour, project_id, worktree_path, agent, account_id, turns, input, cached_input, cache_write, output
+            "SELECT hour, project_id, worktree_path, folder_path, agent, account_id, turns, input, cached_input, cache_write, output
              FROM usage_hourly
              WHERE hour >= ?1 AND hour < ?2
                AND (?3 IS NULL OR account_id = ?3)
                AND (?4 IS NULL OR agent = ?4)",
         )?;
         let rows = stmt.query_map(params![from, to, account_id, agent_str], |r| {
-            let ag_str: String = r.get(3)?;
+            let ag_str: String = r.get(4)?;
             let ag = AgentKind::parse(&ag_str).ok_or_else(|| {
                 rusqlite::Error::FromSqlConversionFailure(
-                    3,
+                    4,
                     rusqlite::types::Type::Text,
                     format!("agente inválido en usage_hourly: {ag_str}").into(),
                 )
@@ -2573,13 +2673,14 @@ impl Store {
                 hour: r.get(0)?,
                 project_id: r.get(1)?,
                 worktree_path: r.get(2)?,
+                folder_path: r.get(3)?,
                 agent: ag,
-                account_id: r.get(4)?,
-                turns: r.get::<_, i64>(5)?.max(0) as u64,
-                input: r.get::<_, i64>(6)?.max(0) as u64,
-                cached_input: r.get::<_, i64>(7)?.max(0) as u64,
-                cache_write: r.get::<_, i64>(8)?.max(0) as u64,
-                output: r.get::<_, i64>(9)?.max(0) as u64,
+                account_id: r.get(5)?,
+                turns: r.get::<_, i64>(6)?.max(0) as u64,
+                input: r.get::<_, i64>(7)?.max(0) as u64,
+                cached_input: r.get::<_, i64>(8)?.max(0) as u64,
+                cache_write: r.get::<_, i64>(9)?.max(0) as u64,
+                output: r.get::<_, i64>(10)?.max(0) as u64,
             })
         })?;
         let mut out = Vec::new();

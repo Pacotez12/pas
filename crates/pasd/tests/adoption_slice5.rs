@@ -839,7 +839,8 @@ fn migracion_v17_a_v18_preserva_datos_y_crea_adoption_ledger() {
     let version: i32 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 18);
+    // migraciones posteriores pueden subir la versión; esta prueba cubre llegar al menos a v18
+    assert!(version >= 18, "versión {version}");
     let table_exists: Option<String> = conn
         .query_row(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='adoption_ledger'",

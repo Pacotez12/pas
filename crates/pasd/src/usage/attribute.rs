@@ -15,7 +15,7 @@ struct Candidate {
 pub struct Attributor {
     candidates: Vec<Candidate>,
     canon: CanonicalizeFn,
-    memo: HashMap<PathBuf, (Option<ProjectId>, Option<PathBuf>)>,
+    memo: HashMap<PathBuf, (Option<ProjectId>, Option<PathBuf>, Option<PathBuf>)>,
 }
 
 fn normalize_lexical(path: &Path) -> PathBuf {
@@ -58,6 +58,18 @@ fn resolve_path(canon: &mut CanonicalizeFn, path: &Path) -> PathBuf {
         cur = parent;
     }
     normalized
+}
+
+fn find_outside_folder(resolved_cwd: &Path) -> PathBuf {
+    for dir in resolved_cwd.ancestors() {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        if std::fs::symlink_metadata(dir.join(".git")).is_ok() {
+            return dir.to_path_buf();
+        }
+    }
+    resolved_cwd.to_path_buf()
 }
 
 impl Attributor {
@@ -104,16 +116,30 @@ impl Attributor {
     }
 
     pub fn attribute(&mut self, cwd: &Path) -> (Option<ProjectId>, Option<PathBuf>) {
+        let (project_id, worktree_path, _) = self.attribute_usage(cwd);
+        (project_id, worktree_path)
+    }
+
+    pub fn attribute_usage(
+        &mut self,
+        cwd: &Path,
+    ) -> (Option<ProjectId>, Option<PathBuf>, Option<PathBuf>) {
         if let Some(cached) = self.memo.get(cwd) {
             return cached.clone();
         }
         let resolved_cwd = resolve_path(&mut self.canon, cwd);
-        let result = self
+        let result = match self
             .candidates
             .iter()
             .find(|cand| resolved_cwd.starts_with(&cand.resolved_path))
-            .map(|cand| (Some(cand.project_id.clone()), cand.worktree_path.clone()))
-            .unwrap_or((None, None));
+        {
+            Some(cand) => (
+                Some(cand.project_id.clone()),
+                cand.worktree_path.clone(),
+                None,
+            ),
+            None => (None, None, Some(find_outside_folder(&resolved_cwd))),
+        };
         self.memo.insert(cwd.to_path_buf(), result.clone());
         result
     }
@@ -224,5 +250,60 @@ mod tests {
             (Some("p1".into()), None)
         );
         assert_eq!(calls.load(Ordering::SeqCst), after_first);
+    }
+
+    #[test]
+    fn outside_repo_subdir_resolves_to_git_root() {
+        let root = tempdir().unwrap();
+        let repo = root.path().join("repo-a");
+        let sub = repo.join("packages/api");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        fs::create_dir_all(&sub).unwrap();
+
+        let mut attr = Attributor::new(&[]);
+        assert_eq!(
+            attr.attribute_usage(&sub),
+            (None, None, Some(fs::canonicalize(&repo).unwrap()))
+        );
+    }
+
+    #[test]
+    fn outside_worktree_git_file_resolves_to_root() {
+        let root = tempdir().unwrap();
+        let wt = root.path().join("repo-wt");
+        let sub = wt.join("src");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(wt.join(".git"), "gitdir: /tmp/other/.git/worktrees/wt\n").unwrap();
+
+        let mut attr = Attributor::new(&[]);
+        assert_eq!(
+            attr.attribute_usage(&sub),
+            (None, None, Some(fs::canonicalize(&wt).unwrap()))
+        );
+    }
+
+    #[test]
+    fn outside_non_repo_resolves_to_cwd() {
+        let root = tempdir().unwrap();
+        let plain = root.path().join("scratch/notes");
+        fs::create_dir_all(&plain).unwrap();
+
+        let mut attr = Attributor::new(&[]);
+        assert_eq!(
+            attr.attribute_usage(&plain),
+            (None, None, Some(fs::canonicalize(&plain).unwrap()))
+        );
+    }
+
+    #[test]
+    fn inside_registered_project_has_no_outside_folder() {
+        let root = tempdir().unwrap();
+        let proj = root.path().join("app");
+        let sub = proj.join("src");
+        fs::create_dir_all(proj.join(".git")).unwrap();
+        fs::create_dir_all(&sub).unwrap();
+
+        let mut attr = Attributor::new(&[("p1".into(), proj, vec![])]);
+        assert_eq!(attr.attribute_usage(&sub), (Some("p1".into()), None, None));
     }
 }

@@ -63,7 +63,8 @@ pub fn query_usage(
         cache_write: u64,
         output: u64,
     }
-    let mut by_project_map: HashMap<(Option<String>, Option<String>), ProjAcc> = HashMap::new();
+    let mut by_project_map: HashMap<(Option<String>, Option<String>, Option<String>), ProjAcc> =
+        HashMap::new();
 
     #[derive(Default)]
     struct RowAcc {
@@ -73,7 +74,8 @@ pub fn query_usage(
         cache_write: u64,
         output: u64,
     }
-    let mut rows_map: HashMap<(Option<String>, AgentKind, Option<String>), RowAcc> = HashMap::new();
+    let mut rows_map: HashMap<(Option<String>, Option<String>, AgentKind, Option<String>), RowAcc> =
+        HashMap::new();
 
     for r in &current_rows {
         if let Some(dt) = Local.timestamp_opt(r.hour, 0).earliest() {
@@ -99,7 +101,11 @@ pub fn query_usage(
         }
 
         let proj_entry = by_project_map
-            .entry((r.project_id.clone(), r.worktree_path.clone()))
+            .entry((
+                r.project_id.clone(),
+                r.worktree_path.clone(),
+                r.folder_path.clone(),
+            ))
             .or_default();
         proj_entry.turns += r.turns;
         proj_entry.input += r.input;
@@ -108,7 +114,12 @@ pub fn query_usage(
         proj_entry.output += r.output;
 
         let row_entry = rows_map
-            .entry((r.project_id.clone(), r.agent, r.account_id.clone()))
+            .entry((
+                r.project_id.clone(),
+                r.folder_path.clone(),
+                r.agent,
+                r.account_id.clone(),
+            ))
             .or_default();
         row_entry.turns += r.turns;
         row_entry.input += r.input;
@@ -143,15 +154,18 @@ pub fn query_usage(
 
     let mut by_project: Vec<UsageProjectItem> = by_project_map
         .into_iter()
-        .map(|((project_id, worktree_path), acc)| UsageProjectItem {
-            project_id,
-            worktree_path: worktree_path.map(PathBuf::from),
-            turns: acc.turns,
-            input: acc.input,
-            cached_input: acc.cached_input,
-            cache_write: acc.cache_write,
-            output: acc.output,
-        })
+        .map(
+            |((project_id, worktree_path, folder_path), acc)| UsageProjectItem {
+                project_id,
+                worktree_path: worktree_path.map(PathBuf::from),
+                folder_path: folder_path.map(PathBuf::from),
+                turns: acc.turns,
+                input: acc.input,
+                cached_input: acc.cached_input,
+                cache_write: acc.cache_write,
+                output: acc.output,
+            },
+        )
         .collect();
     by_project.sort_by(|a, b| {
         a.project_id
@@ -160,11 +174,13 @@ pub fn query_usage(
             .then_with(|| Reverse(a.output).cmp(&Reverse(b.output)))
             .then_with(|| a.project_id.cmp(&b.project_id))
             .then_with(|| a.worktree_path.cmp(&b.worktree_path))
+            .then_with(|| a.folder_path.is_none().cmp(&b.folder_path.is_none()))
+            .then_with(|| a.folder_path.cmp(&b.folder_path))
     });
 
     let mut rows: Vec<UsageRow> = rows_map
         .into_iter()
-        .map(|((project_id, agent, account_id), acc)| {
+        .map(|((project_id, folder_path, agent, account_id), acc)| {
             let total_in = acc.input + acc.cached_input + acc.cache_write;
             let cache_ratio = if total_in == 0 {
                 0.0
@@ -173,6 +189,7 @@ pub fn query_usage(
             };
             UsageRow {
                 project_id,
+                folder_path: folder_path.map(PathBuf::from),
                 agent,
                 account_id,
                 turns: acc.turns,
@@ -186,6 +203,8 @@ pub fn query_usage(
             .is_none()
             .cmp(&b.project_id.is_none())
             .then_with(|| Reverse(a.output).cmp(&Reverse(b.output)))
+            .then_with(|| a.project_id.cmp(&b.project_id))
+            .then_with(|| a.folder_path.cmp(&b.folder_path))
             .then_with(|| a.agent.as_str().cmp(b.agent.as_str()))
     });
 
@@ -241,6 +260,7 @@ mod tests {
             hour,
             project_id: project_id.map(str::to_string),
             worktree_path: None,
+            folder_path: None,
             agent,
             account_id: account_id.map(str::to_string),
             turns,
