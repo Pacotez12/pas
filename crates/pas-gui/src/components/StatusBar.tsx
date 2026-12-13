@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { StateIcon } from "./SessionStateIndicator";
-import type { AccountInfo, Quota } from "../api/pas";
+import { AgentLogo } from "./AgentLogo";
+import type { AccountInfo, Quota, QuotaWindowPref } from "../api/pas";
 import { es } from "../i18n/es";
 import { rollDirection } from "../state/motion";
+import { pickQuotaWindow, quotaWindowLevel, usedPercentOf } from "../state/quotaDisplay";
 
 interface StatusBarProps {
   needsCount: number;
@@ -12,6 +14,9 @@ interface StatusBarProps {
   accounts?: AccountInfo[];
   quotasByAccountId?: ReadonlyMap<string, Quota | null>;
   onOpenAccounts?: () => void;
+  showQuotas?: boolean;
+  quotaWindow?: QuotaWindowPref;
+  quotaWarnPercent?: number;
 }
 
 function RollingCount({ value }: { value: number }) {
@@ -66,6 +71,9 @@ export function StatusBar({
   accounts = [],
   quotasByAccountId,
   onOpenAccounts,
+  showQuotas = false,
+  quotaWindow = "justa",
+  quotaWarnPercent = 80,
 }: StatusBarProps) {
   const hasNeeds = needsCount > 0;
   const needsFull = es.statusBar.needsYouCount(needsCount);
@@ -106,6 +114,36 @@ export function StatusBar({
 
       <span className="pas-spacer" />
 
+      {showQuotas && accounts.length > 0 && (
+        <div className="pas-sb-quotas" aria-label="Cuotas en barra de estado">
+          {accounts.map((account) => {
+            const quota = quotasByAccountId?.get(account.id);
+            const picked = pickQuotaWindow(quota, quotaWindow);
+            const pct = picked ? usedPercentOf(picked.window) : null;
+            const level = pct !== null ? quotaWindowLevel(pct, quotaWarnPercent) : "normal";
+            const levelClass = level === "err" ? "is-err" : level === "warn" ? "is-warn" : "";
+            const winLabel = picked ? (picked.kind === "5h" ? "5 h" : "7 d") : null;
+            const logoAgent = account.agent === "agy" ? "antigravity" : account.agent;
+            return (
+              <button
+                key={account.id}
+                type="button"
+                className="pas-sb-quota-item"
+                onClick={onOpenAccounts}
+                aria-label={
+                  pct !== null && winLabel
+                    ? `${account.name}: ${pct} % (${winLabel})`
+                    : `${account.name}: ${es.quota.noData}`
+                }
+              >
+                <AgentLogo agent={logoAgent} size={12} />
+                <b className={levelClass}>{pct !== null ? `${pct} %` : "—"}</b>
+                {winLabel && <i className="pas-sb-quota-win">{winLabel}</i>}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </footer>
   );
 }

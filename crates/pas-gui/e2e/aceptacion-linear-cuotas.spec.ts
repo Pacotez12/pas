@@ -12,7 +12,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { E2EContext } from "./helpers";
+import { E2EContext, setQuotaStyle } from "./helpers";
 
 function rpc(socket: string, method: string, params: unknown): Promise<any> {
   return new Promise((resolve, reject) => {
@@ -44,6 +44,7 @@ describe("Rumbo Linear: cuotas como texto", () => {
       await rep(ll.id, 100, 60);
       const b = await ctx.openApp();
       await b.setWindowSize(1440, 900);
+      await setQuotaStyle(b, "justa");
 
       const list = b.$('.pas-sidebar [data-testid="quota-list"]');
       await list.waitForDisplayed({ timeout: 10_000, timeoutMsg: "no aparece la lista de cuotas al pie de la barra lateral" });
