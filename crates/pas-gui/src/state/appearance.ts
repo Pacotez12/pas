@@ -3,6 +3,7 @@ import type {
   AppearanceFontSize,
   AppearanceSettings,
   AppearanceTheme,
+  TerminalScheme,
 } from "../api/pas";
 import { generateTheme, THEME_PRESETS, type ThemeParams } from "./themeGen";
 
@@ -16,6 +17,7 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   font_size: "normal",
   density: "comoda",
   app_icon: "dorado",
+  terminal_scheme: "app",
   quota_style: "anillos",
   quota_window: "justa",
   quota_warn_percent: 80,
@@ -71,6 +73,7 @@ export const ACCENT_OPTIONS: readonly { color: string; nameKey: "amber" | "blue"
 
 export const FONT_SIZE_OPTIONS: readonly AppearanceFontSize[] = ["chica", "normal", "grande"];
 export const DENSITY_OPTIONS: readonly AppearanceDensity[] = ["compacta", "comoda"];
+export const TERMINAL_SCHEME_OPTIONS: readonly TerminalScheme[] = ["app", "claro", "oscuro"];
 
 const DEFAULT_TERMINAL_ANSI = ["#262626", "#d97a7a", "#8fc79a", "#d6a35c", "#9fb3c8", "#b8a9d4", "#8fc7c0", "#c8c8c8", "#707070", "#e89494", "#a6d9b0", "#e6b979", "#b8c9da", "#cbbfe3", "#a6d9d2", "#f0f0f0"];
 
@@ -168,6 +171,11 @@ export function applyAppearance(
         ? "light"
         : "dark";
     root.dataset.density = settings.density;
+    if (settings.terminal_scheme === "claro" || settings.terminal_scheme === "oscuro") {
+      root.dataset.termScheme = settings.terminal_scheme;
+    } else {
+      delete root.dataset.termScheme;
+    }
     if (settings.theme === "personalizado" && settings.custom_theme) {
       for (const [token, value] of Object.entries(generateTheme(settings.custom_theme))) {
         root.style.setProperty(`--${token}`, value);
@@ -232,7 +240,9 @@ export function readTerminalThemeTokens(options?: {
     };
   }
   const style = window.getComputedStyle(document.documentElement);
-  const bgToken = options?.backgroundToken ?? "--term-bg";
+  const termScheme = document.documentElement.dataset.termScheme;
+  const hasIndependentScheme = termScheme === "claro" || termScheme === "oscuro";
+  const bgToken = hasIndependentScheme ? "--term-bg" : (options?.backgroundToken ?? "--term-bg");
   const bg =
     style.getPropertyValue(bgToken).trim() ||
     style.getPropertyValue("--term-bg").trim() ||

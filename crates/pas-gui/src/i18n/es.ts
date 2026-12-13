@@ -665,6 +665,13 @@ export const es = {
     },
     followSystemTitle: "Seguir al sistema",
     followSystemDesc: "Papel de día y Medianoche de noche, según el sistema.",
+    terminalSchemeTitle: "Terminal",
+    terminalSchemeDesc: "Cambia solo los colores de las terminales.",
+    terminalSchemes: {
+      app: "Como la app",
+      claro: "Clara",
+      oscuro: "Oscura",
+    },
     detailsGroup: "Detalles",
     accentTitle: "Color de acento",
     accentDesc: "Botón principal y selección.",

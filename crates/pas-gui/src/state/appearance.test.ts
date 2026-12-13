@@ -1,4 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ACCENT_OPTIONS,
   DEFAULT_ACCENT,
@@ -8,6 +10,7 @@ import {
   accentInkFor,
   accentTintFor,
   applyAppearance,
+  readTerminalThemeTokens,
   resolveEffectiveTheme,
 } from "./appearance";
 
@@ -142,5 +145,108 @@ describe("acento azul por defecto", () => {
     const claro = THEME_OPTIONS.find((t) => t.id === "claro")!;
     expect(noche.preview).toMatchObject({ bg: "#08090c", side: "#0c0d11", acc: "#5e8bff" });
     expect(claro.preview).toMatchObject({ bg: "#f6f4ee", side: "#eeeae0", acc: "#2f5fd0" });
+  });
+});
+
+function computeRootCssVars(css: string, dataset: Record<string, string>): Record<string, string> {
+  const attrToDatasetKey = (attr: string) =>
+    attr.replace(/^data-/, "").replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase());
+
+  const matches: Array<{ specificity: number; order: number; body: string }> = [];
+  let order = 0;
+  for (const match of css.matchAll(/(?:^|\n)(:root(?:\[data-[a-z-]+="[^"]+"\])*)\s*\{([^}]*)\}/g)) {
+    const selector = match[1];
+    const body = match[2];
+    const attrs = [...selector.matchAll(/\[data-([a-z-]+)="([^"]+)"\]/g)];
+    const allMatch = attrs.every(([, name, val]) => dataset[attrToDatasetKey(`data-${name}`)] === val);
+    if (allMatch) {
+      matches.push({ specificity: 1 + attrs.length, order: order++, body });
+    }
+  }
+  matches.sort((a, b) => a.specificity - b.specificity || a.order - b.order);
+
+  const vars: Record<string, string> = {};
+  for (const rule of matches) {
+    for (const decl of rule.body.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
+      vars[decl[1]] = decl[2].trim();
+    }
+  }
+  return vars;
+}
+
+describe("tema de la terminal independiente (data-term-scheme)", () => {
+  const origWindow = globalThis.window;
+  const origDocument = globalThis.document;
+
+  afterEach(() => {
+    globalThis.window = origWindow;
+    globalThis.document = origDocument;
+  });
+
+  it("pone data-term-scheme en <html> para claro/oscuro y lo quita para app", () => {
+    const fake = createFakeDoc();
+    applyAppearance(
+      { ...DEFAULT_APPEARANCE, terminal_scheme: "oscuro" } as typeof DEFAULT_APPEARANCE,
+      { doc: fake as unknown as Document, systemPrefersDark: false, scheduleFrame: () => 0 },
+    );
+    expect(fake.dataset.termScheme).toBe("oscuro");
+
+    applyAppearance(
+      { ...DEFAULT_APPEARANCE, terminal_scheme: "claro" } as typeof DEFAULT_APPEARANCE,
+      { doc: fake as unknown as Document, systemPrefersDark: true, scheduleFrame: () => 0 },
+    );
+    expect(fake.dataset.termScheme).toBe("claro");
+
+    applyAppearance(
+      { ...DEFAULT_APPEARANCE, terminal_scheme: "app" } as typeof DEFAULT_APPEARANCE,
+      { doc: fake as unknown as Document, systemPrefersDark: true, scheduleFrame: () => 0 },
+    );
+    expect("termScheme" in fake.dataset).toBe(false);
+  });
+
+  it("readTerminalThemeTokens devuelve los colores reales de Medianoche con app en Papel + terminal oscura, y viceversa", () => {
+    const themeCss = fs.readFileSync(path.resolve(__dirname, "../theme.css"), "utf8");
+    const fake = createFakeDoc();
+
+    globalThis.document = fake as unknown as Document;
+    globalThis.window = {
+      getComputedStyle: () => ({
+        getPropertyValue: (prop: string) => computeRootCssVars(themeCss, fake.dataset)[prop] ?? "",
+      }),
+    } as unknown as Window & typeof globalThis;
+
+    applyAppearance(
+      { ...DEFAULT_APPEARANCE, theme: "claro", terminal_scheme: "oscuro" } as typeof DEFAULT_APPEARANCE,
+      { doc: fake as unknown as Document, systemPrefersDark: false, scheduleFrame: () => 0 },
+    );
+    expect(readTerminalThemeTokens()).toMatchObject({
+      background: "#060709",
+      foreground: "#c8c8d2",
+      selectionBackground: "rgba(242, 207, 120, 0.22)",
+    });
+    expect(readTerminalThemeTokens({ backgroundToken: "--bg" })).toMatchObject({
+      background: "#060709",
+      foreground: "#c8c8d2",
+    });
+    expect(readTerminalThemeTokens().ansi[1]).toBe("#d97a7a");
+
+    applyAppearance(
+      { ...DEFAULT_APPEARANCE, theme: "alto-contraste", terminal_scheme: "claro" } as typeof DEFAULT_APPEARANCE,
+      { doc: fake as unknown as Document, systemPrefersDark: true, scheduleFrame: () => 0 },
+    );
+    expect(readTerminalThemeTokens({ backgroundToken: "--bg" })).toMatchObject({
+      background: "#fbf9f4",
+      foreground: "#1d1c1a",
+      selectionBackground: "rgba(183, 121, 31, 0.2)",
+    });
+    expect(readTerminalThemeTokens().ansi[1]).toBe("#b3364a");
+
+    applyAppearance(
+      { ...DEFAULT_APPEARANCE, theme: "claro", terminal_scheme: "app" } as typeof DEFAULT_APPEARANCE,
+      { doc: fake as unknown as Document, systemPrefersDark: false, scheduleFrame: () => 0 },
+    );
+    expect("termScheme" in fake.dataset).toBe(false);
+    expect(readTerminalThemeTokens({ backgroundToken: "--bg" }).background).toBe("#f6f4ee");
+    expect(readTerminalThemeTokens().background).toBe("#fbf9f4");
   });
 });

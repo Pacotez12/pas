@@ -62,6 +62,7 @@ export interface ThemeParams {
 export type AppearanceFontSize = "chica" | "normal" | "grande";
 export type AppearanceDensity = "compacta" | "comoda";
 export type AppIconVariant = "dorado" | "medianoche" | "azul" | "papel" | "oro" | "custom";
+export type TerminalScheme = "app" | "claro" | "oscuro";
 export type QuotaStyle = "justa" | "restante" | "barras" | "detalle" | "avisos" | "anillos";
 export type QuotaWindowPref = "justa" | "5h" | "7d";
 export type QuotaWarnThreshold = 70 | 80 | 90;
@@ -73,6 +74,7 @@ export interface AppearanceSettings {
   font_size: AppearanceFontSize;
   density: AppearanceDensity;
   app_icon: AppIconVariant;
+  terminal_scheme?: TerminalScheme;
   custom_theme?: ThemeParams;
   quota_style?: QuotaStyle;
   quota_window?: QuotaWindowPref;

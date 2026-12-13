@@ -10,6 +10,7 @@ import {
   type QuotaStyle,
   type QuotaWarnThreshold,
   type QuotaWindowPref,
+  type TerminalScheme,
 } from "../api/pas";
 import { es } from "../i18n/es";
 import { AppIconPicker } from "./AppIconPicker";
@@ -19,6 +20,7 @@ import {
   DEFAULT_APPEARANCE,
   DENSITY_OPTIONS,
   FONT_SIZE_OPTIONS,
+  TERMINAL_SCHEME_OPTIONS,
   THEME_OPTIONS,
   applyAppearance,
   getSystemPrefersDark,
@@ -120,6 +122,10 @@ export function AppearanceSettings({ initialSettings, onChanged }: AppearanceSet
 
   function selectDensity(density: AppearanceDensity) {
     commit({ density });
+  }
+
+  function selectTerminalScheme(terminal_scheme: TerminalScheme) {
+    commit({ terminal_scheme });
   }
 
   async function selectAppIcon(variant: AppIconVariant, customPath?: string) {
@@ -231,6 +237,34 @@ export function AppearanceSettings({ initialSettings, onChanged }: AppearanceSet
             className={`pas-set-tgl${settings.follow_system ? " is-on" : ""}`}
             onClick={toggleFollowSystem}
           />
+        </div>
+
+        <div className="pas-set-row">
+          <div className="pas-set-row-copy">
+            <b>{es.appearance.terminalSchemeTitle}</b>
+            <span>{es.appearance.terminalSchemeDesc}</span>
+          </div>
+          <div
+            className="pas-seg-ctrl"
+            role="radiogroup"
+            aria-label={es.appearance.terminalSchemeTitle}
+          >
+            {TERMINAL_SCHEME_OPTIONS.map((scheme) => {
+              const selected = (settings.terminal_scheme ?? "app") === scheme;
+              return (
+                <button
+                  key={scheme}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  className={`pas-seg-opt${selected ? " is-selected" : ""}`}
+                  onClick={() => selectTerminalScheme(scheme)}
+                >
+                  {es.appearance.terminalSchemes[scheme]}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 

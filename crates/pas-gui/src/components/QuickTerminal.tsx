@@ -161,14 +161,7 @@ export function QuickTerminal({
     const resize = () => resizeScheduler.schedule();
     const syncTheme = () => {
       const tokenTheme = readTerminalThemeTokens();
-      term.options.theme = {
-        ...term.options.theme,
-        background: tokenTheme.background,
-        foreground: tokenTheme.foreground,
-        cursor: tokenTheme.cursor,
-        cursorAccent: tokenTheme.cursorAccent,
-        selectionBackground: tokenTheme.selectionBackground,
-      };
+      Object.assign(term.options, buildTerminalOptions(tokenTheme, null, { restored: false }));
     };
     window.addEventListener(APPEARANCE_CHANGED_EVENT, syncTheme);
     window.addEventListener("resize", resize);
