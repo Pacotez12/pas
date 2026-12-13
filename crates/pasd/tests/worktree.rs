@@ -6,7 +6,7 @@ use pas_core::protocol::{
     CreateResult, ERR_WORKTREE_CONFIRM_REQUIRED, ERR_WORKTREE_DIRTY_MAIN,
     ERR_WORKTREE_MERGE_CONFLICT, ERR_WORKTREE_WRONG_BASE, METHOD_PROJECT_ADD,
     METHOD_SESSION_CREATE, METHOD_SESSION_KILL, METHOD_SESSION_LIST, METHOD_SESSION_READ,
-    METHOD_SESSION_WAIT, METHOD_WORKTREE_CREATE, METHOD_WORKTREE_LIST, METHOD_WORKTREE_MERGE,
+    METHOD_SESSION_WAIT, METHOD_WORKTREE_BRANCHES, METHOD_WORKTREE_CREATE, METHOD_WORKTREE_LIST, METHOD_WORKTREE_MERGE,
     METHOD_WORKTREE_REMOVE, METHOD_WORKTREE_SUGGEST_BRANCH, ProjectInfo, ReadResult, Request,
     SessionInfo, WorktreeInfo, WorktreeListItem, WorktreeState, WorktreeSuggestBranchResult,
 };
@@ -17,7 +17,84 @@ use pasd::rpc::dispatch;
 use pasd::store::Store;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tempfile::{TempDir, tempdir};
+
+#[tokio::test]
+async fn branches_include_remotes_and_commit_times() {
+    let env = WorktreeEnv::new().await;
+    let remote = env._tmp.path().join("origin.git");
+    git(&env.repo, &["branch", "feature/remote"]);
+    git(&env.repo, &["init", "--bare", remote.to_str().unwrap(), "--quiet"]);
+    git(&env.repo, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    git(&env.repo, &["push", "origin", "main", "feature/remote", "--quiet"]);
+    git(&env.repo, &["branch", "-D", "feature/remote"]);
+
+    let response = dispatch(
+        &env.mgr,
+        req(METHOD_WORKTREE_BRANCHES, json!({"project_id": env.project.id})),
+    ).await;
+    assert!(response.error.is_none(), "error listando ramas: {:?}", response.error);
+    let value = response.result.unwrap();
+    let branches = value["branch_details"].as_array().unwrap();
+    assert!(branches.iter().any(|b| b["name"] == "feature/remote" && b["last_commit_at"].is_number()));
+    assert!(branches.iter().any(|b| b["name"] == "feature/remote" && b["remote"].as_str() == Some("origin")));
+}
+
+#[tokio::test]
+async fn branches_include_configured_remote_without_tracked_branches() {
+    let env = WorktreeEnv::new().await;
+    git(&env.repo, &["remote", "add", "origin", "/tmp/remoto-inexistente.git"]);
+
+    let response = dispatch(
+        &env.mgr,
+        req(METHOD_WORKTREE_BRANCHES, json!({"project_id": env.project.id})),
+    ).await;
+    assert!(response.error.is_none(), "error listando ramas: {:?}", response.error);
+    let value = response.result.unwrap();
+    assert_eq!(value["remotes"], json!(["origin"]));
+}
+
+#[tokio::test]
+async fn create_uses_existing_local_branch_without_renaming_it() {
+    let env = WorktreeEnv::new().await;
+    git(&env.repo, &["branch", "feature/local"]);
+    let response = dispatch(&env.mgr, req(METHOD_WORKTREE_CREATE, json!({
+        "project_id": env.project.id, "branch": "feature/local"
+    }))).await;
+    assert!(response.error.is_none(), "error creando rama local: {:?}", response.error);
+    let wt: WorktreeInfo = serde_json::from_value(response.result.unwrap()).unwrap();
+    assert_eq!(wt.branch, "feature/local");
+    assert_eq!(git(&wt.path, &["rev-parse", "--abbrev-ref", "HEAD"]), "feature/local");
+}
+
+#[tokio::test]
+async fn branches_hide_remote_when_local_branch_has_same_name_and_find_external_worktree() {
+    let env = WorktreeEnv::new().await;
+    git(&env.repo, &["branch", "feature/shared"]);
+    let external = env._tmp.path().join("external-worktree");
+    git(&env.repo, &["worktree", "add", external.to_str().unwrap(), "feature/shared"]);
+    let bare = env._tmp.path().join("origin.git");
+    git(&env.repo, &["init", "--bare", bare.to_str().unwrap(), "--quiet"]);
+    git(&env.repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    git(&env.repo, &["push", "origin", "main", "feature/shared", "--quiet"]);
+    let response = dispatch(&env.mgr, req(METHOD_WORKTREE_BRANCHES, json!({"project_id": env.project.id}))).await;
+    let details = response.result.unwrap()["branch_details"].as_array().unwrap().clone();
+    let shared: Vec<_> = details.iter().filter(|item| item["name"] == "feature/shared").collect();
+    assert_eq!(shared.len(), 1);
+    assert_eq!(shared[0]["remote"], serde_json::Value::Null);
+    assert_eq!(shared[0]["worktree_path"].as_str(), Some(external.to_str().unwrap()));
+}
+
+#[tokio::test]
+async fn fetch_timeout_does_not_block_on_unreachable_remote() {
+    let env = WorktreeEnv::new().await;
+    git(&env.repo, &["remote", "add", "origin", "http://127.0.0.1:1/never.git"]);
+    let started = Instant::now();
+    let result = pasd::worktree::fetch_remote_with_timeout(&env.repo, "origin", Duration::from_millis(100));
+    assert!(!result);
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
 
 fn req(method: &str, params: Value) -> Request {
     Request {

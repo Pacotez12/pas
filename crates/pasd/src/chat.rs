@@ -28,6 +28,7 @@ use pas_core::protocol::{
     RpcError, SessionState, SessionStateEvent,
 };
 use serde_json::{Value, json};
+use similar::TextDiff;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::sync::{broadcast, mpsc, oneshot};
@@ -285,11 +286,14 @@ impl ChatSession {
         tokio::spawn(async move {
             let tool_titles: Arc<Mutex<HashMap<String, String>>> =
                 Arc::new(Mutex::new(HashMap::new()));
+            let auto_reviewed_tools: Arc<Mutex<HashSet<String>>> =
+                Arc::new(Mutex::new(HashSet::new()));
             let seen_visuals: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
             let next_perm_seq = Arc::new(AtomicU64::new(1));
 
             let notif_sink = sink.clone();
             let notif_titles = Arc::clone(&tool_titles);
+            let notif_auto_reviewed = Arc::clone(&auto_reviewed_tools);
             let notif_visuals = Arc::clone(&seen_visuals);
             let notif_chat_dir = chat_dir.clone();
             let notif_suppress = Arc::clone(&driver_suppress_replay);
@@ -326,6 +330,7 @@ impl ChatSession {
                             notif.update,
                             &notif_sink,
                             &notif_titles,
+                            Some(&notif_auto_reviewed),
                             notif_chat_dir.as_deref(),
                             &notif_visuals,
                             Some(&notif_chat_options),
@@ -351,18 +356,13 @@ impl ChatSession {
                             titles.entry(raw_id.clone()).or_insert_with(|| title.clone());
                         }
 
-                        let tool_key = req
-                            .tool_call
-                            .fields
-                            .name
-                            .clone()
-                            .or_else(|| req.tool_call.fields.title.clone())
-                            .unwrap_or_else(|| raw_id.clone());
-
-                        let already_allowed = perm_allowed
-                            .lock()
-                            .map(|set| set.contains(&tool_key))
-                            .unwrap_or(false);
+                        let (tool_key, already_allowed) = {
+                            let set = perm_allowed.lock().ok();
+                            match set.as_deref() {
+                                Some(allowed) => permission_decision_key(&req, allowed, &raw_id),
+                                None => permission_decision_key(&req, &HashSet::new(), &raw_id),
+                            }
+                        };
                         if already_allowed {
                             let outcome = pick_permission_outcome(
                                 &req.options,
@@ -997,10 +997,36 @@ fn set_state_if_alive(state_tx: &StateChannel, next: SessionState) {
     });
 }
 
+fn permission_decision_key(
+    req: &RequestPermissionRequest,
+    allowed_tools: &HashSet<String>,
+    raw_id: &str,
+) -> (String, bool) {
+    let tool_key = req
+        .tool_call
+        .fields
+        .name
+        .clone()
+        .or_else(|| req.tool_call.fields.title.clone())
+        .unwrap_or_else(|| raw_id.to_string());
+    let already_allowed = allowed_tools.contains(&tool_key);
+    (tool_key, already_allowed)
+}
+
+fn is_auto_reviewed_approved(meta: Option<&agent_client_protocol::v1::schema::Meta>) -> bool {
+    meta.and_then(|m| m.get("antigravity"))
+        .and_then(|v| v.get("autoReview"))
+        .and_then(|v| v.get("decision"))
+        .and_then(Value::as_str)
+        == Some("approved")
+}
+
+#[allow(clippy::too_many_arguments)]
 fn handle_session_update(
     update: SessionUpdate,
     sink: &EventSink,
     tool_titles: &Mutex<HashMap<String, String>>,
+    auto_reviewed_tools: Option<&Mutex<HashSet<String>>>,
     chat_dir: Option<&Path>,
     seen_visuals: &Mutex<HashSet<String>>,
     chat_options: Option<&Mutex<Option<ChatOptions>>>,
@@ -1021,6 +1047,13 @@ fn handle_session_update(
         SessionUpdate::ToolCall(tc) => {
             let id = tc.tool_call_id.0.to_string();
             let title = tc.title.clone();
+            let auto_reviewed = is_auto_reviewed_approved(tc.meta.as_ref());
+            if auto_reviewed
+                && let Some(reviewed) = auto_reviewed_tools
+                && let Ok(mut set) = reviewed.lock()
+            {
+                set.insert(id.clone());
+            }
             if !title.is_empty()
                 && let Ok(mut titles) = tool_titles.lock()
             {
@@ -1030,6 +1063,7 @@ fn handle_session_update(
                 id,
                 title,
                 status: format_tool_status(tc.status).to_string(),
+                auto_reviewed,
             });
             for content in tc.content {
                 if let ToolCallContent::Diff(diff) = content {
@@ -1039,13 +1073,20 @@ fn handle_session_update(
         }
         SessionUpdate::ToolCallUpdate(upd) => {
             let id = upd.tool_call_id.0.to_string();
+            let upd_auto_reviewed = is_auto_reviewed_approved(upd.meta.as_ref());
+            if upd_auto_reviewed
+                && let Some(reviewed) = auto_reviewed_tools
+                && let Ok(mut set) = reviewed.lock()
+            {
+                set.insert(id.clone());
+            }
             if let Some(ref title) = upd.fields.title
                 && !title.is_empty()
                 && let Ok(mut titles) = tool_titles.lock()
             {
                 titles.insert(id.clone(), title.clone());
             }
-            if upd.fields.status.is_some() || upd.fields.title.is_some() {
+            if upd.fields.status.is_some() || upd.fields.title.is_some() || upd_auto_reviewed {
                 let title = upd
                     .fields
                     .title
@@ -1065,7 +1106,16 @@ fn handle_session_update(
                         .map(format_tool_status)
                         .unwrap_or("in_progress")
                         .to_string();
-                    sink.emit(ChatEvent::ToolCall { id, title, status });
+                    let auto_reviewed = upd_auto_reviewed
+                        || auto_reviewed_tools
+                            .and_then(|reviewed| reviewed.lock().ok())
+                            .is_some_and(|set| set.contains(&id));
+                    sink.emit(ChatEvent::ToolCall {
+                        id,
+                        title,
+                        status,
+                        auto_reviewed,
+                    });
                 }
             }
             if let Some(contents) = upd.fields.content {
@@ -1385,20 +1435,12 @@ fn display_path(cwd: &Path, path: &Path) -> String {
 
 fn format_unified_diff(path: &Path, old_text: Option<&str>, new_text: &str) -> String {
     let path_str = path.to_string_lossy();
-    let mut out = format!("--- a/{path_str}\n+++ b/{path_str}\n");
-    if let Some(old) = old_text {
-        for line in old.lines() {
-            out.push('-');
-            out.push_str(line);
-            out.push('\n');
-        }
-    }
-    for line in new_text.lines() {
-        out.push('+');
-        out.push_str(line);
-        out.push('\n');
-    }
-    out
+    let old_text = old_text.unwrap_or("");
+    TextDiff::from_lines(old_text, new_text)
+        .unified_diff()
+        .context_radius(3)
+        .header(&format!("a/{path_str}"), &format!("b/{path_str}"))
+        .to_string()
 }
 
 fn pick_permission_outcome(
@@ -1464,6 +1506,42 @@ mod tests {
     }
 
     #[test]
+    fn format_unified_diff_reports_real_line_changes_and_context() {
+        let diff = format_unified_diff(
+            Path::new("src/example.txt"),
+            Some("a\nb\n"),
+            "a\nc\nd\n",
+        );
+
+        assert_eq!(diff.lines().filter(|line| line.starts_with('+') && !line.starts_with("+++")) .count(), 2);
+        assert_eq!(diff.lines().filter(|line| line.starts_with('-') && !line.starts_with("---")) .count(), 1);
+        assert!(diff.lines().any(|line| line == " a"));
+        assert!(diff.lines().any(|line| line.starts_with("@@ -") && line.contains(" +")));
+    }
+
+    #[test]
+    fn format_unified_diff_handles_new_unchanged_and_distant_changes() {
+        let new_file = format_unified_diff(Path::new("new.txt"), None, "a\nb\n");
+        assert_eq!(new_file.lines().filter(|line| line.starts_with('+') && !line.starts_with("+++")) .count(), 2);
+        assert_eq!(new_file.lines().filter(|line| line.starts_with('-') && !line.starts_with("---")) .count(), 0);
+
+        let unchanged = format_unified_diff(Path::new("same.txt"), Some("a\nb\n"), "a\nb\n");
+        assert_eq!(unchanged.lines().filter(|line| line.starts_with('+') && !line.starts_with("+++")) .count(), 0);
+        assert_eq!(unchanged.lines().filter(|line| line.starts_with('-') && !line.starts_with("---")) .count(), 0);
+
+        let old = (1..=200)
+            .map(|line| format!("line-{line}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        let new = old.replace("line-100", "line-changed");
+        let diff = format_unified_diff(Path::new("large.txt"), Some(&old), &new);
+        assert_eq!(diff.lines().filter(|line| line.starts_with('+') && !line.starts_with("+++")) .count(), 1);
+        assert_eq!(diff.lines().filter(|line| line.starts_with('-') && !line.starts_with("---")) .count(), 1);
+        assert_eq!(diff.lines().filter(|line| line.starts_with(" ")).count(), 6);
+    }
+
+    #[test]
     fn permission_choices_never_pick_persistent_options() {
         let options = vec![
             PermissionOption::new("always", "siempre", PermissionOptionKind::AllowAlways),
@@ -1517,6 +1595,7 @@ mod tests {
             )),
             &sink,
             &tool_titles,
+            None,
             None,
             &seen_visuals,
             None,
@@ -1573,6 +1652,7 @@ mod tests {
             &sink,
             &titles,
             None,
+            None,
             &visuals,
             Some(&opts),
             Some(&state_tx),
@@ -1600,6 +1680,7 @@ mod tests {
             &sink,
             &titles,
             None,
+            None,
             &visuals,
             Some(&opts),
             Some(&state_tx),
@@ -1609,5 +1690,184 @@ mod tests {
             "sonnet"
         );
         assert_eq!(rx.try_recv().unwrap().method, EVENT_SESSION_STATE);
+    }
+
+    #[test]
+    fn tool_call_with_approved_autoreview_emits_auto_reviewed_without_permission() {
+        use agent_client_protocol::v1::schema::{ToolCall, ToolCallUpdate, ToolCallUpdateFields};
+
+        let history = Arc::new(Mutex::new(Vec::new()));
+        let (events_tx, _rx) = broadcast::channel(16);
+        let sink = EventSink {
+            session_id: "s1".into(),
+            history: Arc::clone(&history),
+            history_file: None,
+            search_index: None,
+            events_tx,
+            cwd: PathBuf::from("/tmp/ejemplo"),
+        };
+        let tool_titles = Mutex::new(HashMap::new());
+        let auto_reviewed_tools = Mutex::new(HashSet::new());
+        let seen_visuals = Mutex::new(HashSet::new());
+
+        let tc: ToolCall = serde_json::from_value(json!({
+            "toolCallId": "call_1",
+            "title": "Run ls",
+            "status": "in_progress",
+            "kind": "execute",
+            "rawInput": { "CommandLine": "ls" },
+            "_meta": {
+                "antigravity": {
+                    "autoReview": {
+                        "decision": "approved",
+                        "mode": "auto"
+                    }
+                }
+            }
+        }))
+        .unwrap();
+
+        handle_session_update(
+            SessionUpdate::ToolCall(tc),
+            &sink,
+            &tool_titles,
+            Some(&auto_reviewed_tools),
+            None,
+            &seen_visuals,
+            None,
+            None,
+        );
+
+        let upd: ToolCallUpdate = serde_json::from_value(json!({
+            "toolCallId": "call_1",
+            "status": "completed",
+            "title": "Run ls"
+        }))
+        .unwrap();
+        handle_session_update(
+            SessionUpdate::ToolCallUpdate(upd),
+            &sink,
+            &tool_titles,
+            Some(&auto_reviewed_tools),
+            None,
+            &seen_visuals,
+            None,
+            None,
+        );
+
+        let events = history.lock().unwrap();
+        assert_eq!(events.len(), 2);
+        let first = serde_json::to_value(&events[0]).unwrap();
+        assert_eq!(first["type"], "tool_call");
+        assert_eq!(first["auto_reviewed"], json!(true));
+        let second = serde_json::to_value(&events[1]).unwrap();
+        assert_eq!(second["type"], "tool_call");
+        assert_eq!(second["auto_reviewed"], json!(true));
+        assert!(!events.iter().any(|e| matches!(e, ChatEvent::PermissionRequest { .. })));
+        let _ = ToolCallUpdateFields::new();
+    }
+
+    #[test]
+    fn tool_call_with_escalated_autoreview_and_without_meta_are_not_auto_reviewed() {
+        use agent_client_protocol::v1::schema::ToolCall;
+
+        let history = Arc::new(Mutex::new(Vec::new()));
+        let (events_tx, _rx) = broadcast::channel(16);
+        let sink = EventSink {
+            session_id: "s1".into(),
+            history: Arc::clone(&history),
+            history_file: None,
+            search_index: None,
+            events_tx,
+            cwd: PathBuf::from("/tmp/ejemplo"),
+        };
+        let tool_titles = Mutex::new(HashMap::new());
+        let auto_reviewed_tools = Mutex::new(HashSet::new());
+        let seen_visuals = Mutex::new(HashSet::new());
+
+        let escalated: ToolCall = serde_json::from_value(json!({
+            "toolCallId": "call_esc",
+            "title": "Run rm -rf",
+            "status": "pending",
+            "kind": "execute",
+            "_meta": {
+                "antigravity": {
+                    "autoReview": {
+                        "decision": "escalated",
+                        "mode": "auto",
+                        "trigger": { "type": "default_fallback" }
+                    }
+                }
+            }
+        }))
+        .unwrap();
+        let plain: ToolCall = serde_json::from_value(json!({
+            "toolCallId": "call_plain",
+            "title": "File hola.txt",
+            "status": "in_progress",
+            "kind": "edit",
+            "locations": [{ "path": "/tmp/ejemplo/hola.txt" }],
+            "rawInput": { "Content": "hola", "Overwrite": true, "Path": "/tmp/ejemplo/hola.txt" }
+        }))
+        .unwrap();
+
+        handle_session_update(
+            SessionUpdate::ToolCall(escalated),
+            &sink,
+            &tool_titles,
+            Some(&auto_reviewed_tools),
+            None,
+            &seen_visuals,
+            None,
+            None,
+        );
+        handle_session_update(
+            SessionUpdate::ToolCall(plain),
+            &sink,
+            &tool_titles,
+            Some(&auto_reviewed_tools),
+            None,
+            &seen_visuals,
+            None,
+            None,
+        );
+
+        let events = history.lock().unwrap();
+        assert_eq!(events.len(), 2);
+        let first = serde_json::to_value(&events[0]).unwrap();
+        assert!(first.get("auto_reviewed").is_none() || first["auto_reviewed"] == json!(false));
+        let second = serde_json::to_value(&events[1]).unwrap();
+        assert!(second.get("auto_reviewed").is_none() || second["auto_reviewed"] == json!(false));
+    }
+
+    #[test]
+    fn request_permission_with_autoreview_is_not_skipped_automatically() {
+        let req: RequestPermissionRequest = serde_json::from_value(json!({
+            "sessionId": "ses-1",
+            "toolCall": {
+                "toolCallId": "call_perm",
+                "title": "Run command",
+                "name": "run_command"
+            },
+            "options": [
+                { "optionId": "once", "name": "Allow once", "kind": "allow_once" },
+                { "optionId": "reject", "name": "Deny", "kind": "reject_once" }
+            ],
+            "_meta": {
+                "antigravity": {
+                    "autoReview": {
+                        "decision": "approved",
+                        "mode": "auto"
+                    }
+                }
+            }
+        }))
+        .unwrap();
+
+        let (_key, already_allowed) = permission_decision_key(&req, &HashSet::new(), "call_perm");
+        assert!(
+            !already_allowed,
+            "si agy envía session/request_permission, la decisión sigue siendo del usuario"
+        );
     }
 }

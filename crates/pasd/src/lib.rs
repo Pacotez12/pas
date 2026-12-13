@@ -1,5 +1,6 @@
 pub mod accounts;
 pub mod acp;
+pub mod adoption;
 pub mod agent_trust;
 pub mod agents_version;
 pub mod chat;

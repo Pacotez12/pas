@@ -1425,6 +1425,26 @@ fn init_connection(conn: &Connection) -> Result<(), StoreError> {
              COMMIT;",
         )?;
     }
+    if version < 18 {
+        conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE IF NOT EXISTS adoption_ledger (
+                 caller_key TEXT NOT NULL,
+                 operation_id TEXT NOT NULL,
+                 agent TEXT NOT NULL CHECK(agent IN ('claude', 'codex', 'agy')),
+                 account_id TEXT NOT NULL DEFAULT '',
+                 conversation_id TEXT NOT NULL,
+                 session_id TEXT NOT NULL,
+                 existing INTEGER NOT NULL DEFAULT 0,
+                 created_at INTEGER NOT NULL,
+                 PRIMARY KEY(caller_key, operation_id)
+             );
+             CREATE INDEX IF NOT EXISTS idx_adoption_ledger_session
+                 ON adoption_ledger(session_id);
+             PRAGMA user_version = 18;
+             COMMIT;",
+        )?;
+    }
     Ok(())
 }
 
@@ -3390,6 +3410,80 @@ fn map_ssh_host_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredSshHost> 
         created_at: row.get(10)?,
         updated_at: row.get(11)?,
     })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdoptionRecord {
+    pub caller_key: String,
+    pub operation_id: String,
+    pub agent: AgentKind,
+    pub account_id: Option<String>,
+    pub conversation_id: String,
+    pub session_id: String,
+    pub existing: bool,
+    pub created_at: i64,
+}
+
+impl Store {
+    pub fn adoption_ledger_get(
+        &self,
+        caller_key: &str,
+        operation_id: &str,
+    ) -> Result<Option<AdoptionRecord>, StoreError> {
+        let conn = self.conn.lock().expect("store lock poisoned");
+        conn.query_row(
+            "SELECT caller_key, operation_id, agent, account_id, conversation_id, session_id, existing, created_at
+             FROM adoption_ledger
+             WHERE caller_key = ?1 AND operation_id = ?2",
+            params![caller_key, operation_id],
+            |row| {
+                let agent_str: String = row.get(2)?;
+                let agent = AgentKind::parse(&agent_str).ok_or_else(|| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        2,
+                        rusqlite::types::Type::Text,
+                        format!("agente inválido en adoption_ledger: {agent_str}").into(),
+                    )
+                })?;
+                let acc_raw: String = row.get(3)?;
+                let account_id = if acc_raw.is_empty() { None } else { Some(acc_raw) };
+                let existing_i64: i64 = row.get(6)?;
+                Ok(AdoptionRecord {
+                    caller_key: row.get(0)?,
+                    operation_id: row.get(1)?,
+                    agent,
+                    account_id,
+                    conversation_id: row.get(4)?,
+                    session_id: row.get(5)?,
+                    existing: existing_i64 != 0,
+                    created_at: row.get(7)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(StoreError::from)
+    }
+
+    pub fn adoption_ledger_put(&self, record: &AdoptionRecord) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().expect("store lock poisoned");
+        let account_id = record.account_id.as_deref().unwrap_or("");
+        let changed = conn.execute(
+            "INSERT OR IGNORE INTO adoption_ledger
+             (caller_key, operation_id, agent, account_id, conversation_id, session_id, existing, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                &record.caller_key,
+                &record.operation_id,
+                record.agent.as_str(),
+                account_id,
+                &record.conversation_id,
+                &record.session_id,
+                i64::from(record.existing),
+                record.created_at,
+            ],
+        )?;
+        Ok(changed > 0)
+    }
 }
 
 #[cfg(test)]

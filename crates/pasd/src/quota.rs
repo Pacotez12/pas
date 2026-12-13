@@ -66,19 +66,78 @@ fn parse_claude_reset_at(value: &Value) -> Option<i64> {
 pub type Window = QuotaWindow;
 
 pub const DEFAULT_WARN_PERCENT: f32 = 80.0;
+pub const AGY_USAGE_TIMEOUT: Duration = Duration::from_secs(20);
 pub const CODEX_POLL_INTERVAL: Duration = Duration::from_secs(60);
 pub const CODEX_IDLE_POLL_INTERVAL: Duration = Duration::from_secs(300);
 pub const QUOTA_REFRESH_MIN_INTERVAL: Duration = Duration::from_secs(15);
+const QUOTA_BACKOFF_BASE: Duration = Duration::from_secs(60);
+const QUOTA_BACKOFF_MAX: Duration = Duration::from_secs(1800);
 
 #[derive(Debug, Default)]
 pub struct QuotaService {
     last_refresh_at: tokio::sync::Mutex<Option<tokio::time::Instant>>,
     in_flight: tokio::sync::Mutex<Option<std::sync::Arc<tokio::sync::Notify>>>,
+    by_account: Mutex<HashMap<String, QuotaRefreshState>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuotaRefreshState {
+    pub next_refresh_at: tokio::time::Instant,
+    pub source: &'static str,
+    pub consecutive_failures: u32,
 }
 
 impl QuotaService {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn next_refresh_at(&self, account_id: &str) -> Option<QuotaRefreshState> {
+        self.by_account.lock().ok().and_then(|states| states.get(account_id).cloned())
+    }
+
+    pub fn refresh_account_allowed(&self, account_id: &str, now: tokio::time::Instant) -> bool {
+        self.next_refresh_at(account_id).is_none_or(|state| now >= state.next_refresh_at)
+    }
+
+    pub fn record_retry_after(
+        &self,
+        account_id: &str,
+        now: tokio::time::Instant,
+        delay: Duration,
+        source: &'static str,
+    ) {
+        if let Ok(mut states) = self.by_account.lock() {
+            states.insert(account_id.to_string(), QuotaRefreshState {
+                next_refresh_at: now + delay,
+                source,
+                consecutive_failures: 0,
+            });
+        }
+    }
+
+    pub fn record_failure(&self, account_id: &str, now: tokio::time::Instant) {
+        if let Ok(mut states) = self.by_account.lock() {
+            let failures = states
+                .get(account_id)
+                .map_or(1, |state| state.consecutive_failures.saturating_add(1));
+            let shift = failures.saturating_sub(1).min(10);
+            let delay = QUOTA_BACKOFF_BASE
+                .checked_mul(1u32 << shift)
+                .unwrap_or(QUOTA_BACKOFF_MAX)
+                .min(QUOTA_BACKOFF_MAX);
+            states.insert(account_id.to_string(), QuotaRefreshState {
+                next_refresh_at: now + delay,
+                source: "backoff",
+                consecutive_failures: failures,
+            });
+        }
+    }
+
+    pub fn record_success(&self, account_id: &str) {
+        if let Ok(mut states) = self.by_account.lock() {
+            states.remove(account_id);
+        }
     }
 
     /// Runs `work` if at least 15s elapsed since the last refresh; coalesces concurrent callers.
@@ -300,6 +359,112 @@ pub fn now_unix_secs() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+pub fn parse_agy_usage_tsv(output: &str, now: i64) -> Option<Quota> {
+    let mut five_h = None;
+    let mut week = None;
+    for line in output.lines() {
+        let cols: Vec<&str> = line.split('\t').collect();
+        if cols.len() < 3 {
+            continue;
+        }
+        if !cols[0].trim().eq_ignore_ascii_case("Gemini Models") {
+            continue;
+        }
+        let label = cols[1].trim();
+        let is_week = label.eq_ignore_ascii_case("Weekly Limit Remaining");
+        let is_five_h = label.eq_ignore_ascii_case("Five Hour Limit Remaining");
+        if !is_week && !is_five_h {
+            continue;
+        }
+        let pct_str = cols[2].trim().trim_end_matches('%').trim();
+        let Ok(remaining) = pct_str.parse::<f64>() else {
+            continue;
+        };
+        if !remaining.is_finite() {
+            continue;
+        }
+        let used_percent = (100.0 - remaining.clamp(0.0, 100.0)).clamp(0.0, 100.0) as f32;
+        let resets_at = cols
+            .get(3)
+            .and_then(|s| parse_reset_str(s))
+            .unwrap_or(0);
+        let win = QuotaWindow {
+            used_percent,
+            resets_at,
+        };
+        if is_week {
+            week = Some(win);
+        } else {
+            five_h = Some(win);
+        }
+    }
+    if five_h.is_none() && week.is_none() {
+        return None;
+    }
+    Some(Quota {
+        five_h,
+        week,
+        updated_at: now,
+    })
+}
+
+fn parse_reset_str(raw: &str) -> Option<i64> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return None;
+    }
+    if let Ok(number) = text.parse::<f64>()
+        && number.is_finite()
+    {
+        return Some(if number > 10_000_000_000.0 {
+            (number / 1000.0).round() as i64
+        } else {
+            number.round() as i64
+        });
+    }
+    chrono::DateTime::parse_from_rfc3339(text)
+        .ok()
+        .map(|date| date.timestamp())
+}
+
+pub async fn fetch_agy_usage(
+    bin: &Path,
+    config_dir: &Path,
+    now: i64,
+    timeout: Duration,
+) -> Result<Quota, String> {
+    let mut cmd = tokio::process::Command::new(bin);
+    cmd.arg("usage").kill_on_drop(true);
+    if config_dir.file_name() == Some(std::ffi::OsStr::new(".gemini"))
+        && let Some(parent) = config_dir.parent()
+    {
+        cmd.env("HOME", parent);
+    }
+    let output = tokio::time::timeout(timeout, cmd.output())
+        .await
+        .map_err(|_| {
+            "agy usage tardó más de 20 s en responder. Revisá tu conexión o probá ejecutar `agy usage` en una terminal.".to_string()
+        })?
+        .map_err(|err| {
+            format!("No se pudo ejecutar `agy usage` ({err}). Revisá que `agy` esté instalado y en el PATH.")
+        })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let detail = if stderr.is_empty() {
+            format!("código {}", output.status.code().unwrap_or(-1))
+        } else {
+            stderr.chars().take(180).collect()
+        };
+        return Err(format!(
+            "`agy usage` falló ({detail}). Probá ejecutar `agy usage` en una terminal para revisar tu sesión."
+        ));
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    parse_agy_usage_tsv(&stdout, now).ok_or_else(|| {
+        "`agy usage` no devolvió datos de cuota reconocibles. Probá ejecutar `agy usage` en una terminal para verificar tu sesión.".to_string()
+    })
 }
 
 pub fn parse_report(agent: AgentKind, payload: &Value, now: i64) -> Option<Quota> {

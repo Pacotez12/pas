@@ -1,12 +1,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::process::Stdio;
+use std::time::{Duration, Instant};
 
 use pas_core::protocol::{
     ERR_INVALID_PARAMS, ERR_WORKTREE_BRANCH_EXISTS, ERR_WORKTREE_CONFIRM_REQUIRED,
     ERR_WORKTREE_DIRTY_MAIN, ERR_WORKTREE_GIT_FAILED, ERR_WORKTREE_MERGE_CONFLICT,
     ERR_WORKTREE_WRONG_BASE, RpcError, WorktreeBranchesResult, WorktreeCreateParams, WorktreeInfo,
-    WorktreeListItem, WorktreeState, WorktreeStatus, WorktreeSuggestBranchParams,
+    WorktreeBranch, WorktreeListItem, WorktreeState, WorktreeStatus, WorktreeSuggestBranchParams,
     WorktreeSuggestBranchResult,
 };
 
@@ -146,13 +148,14 @@ pub fn suggest_branch(
 pub fn list_branches(
     store: &Store,
     project_id: &str,
+    worktrees_dir: Option<&Path>,
 ) -> Result<WorktreeBranchesResult, WorktreeError> {
     let project = store.get_project(project_id)?;
     let current = current_branch(&project.path).ok();
     let out = Command::new("git")
         .arg("-C")
         .arg(&project.path)
-        .args(["for-each-ref", "--format=%(refname:short)", "refs/heads"])
+        .args(["for-each-ref", "--format=%(refname:short)%09%(committerdate:unix)%09%(upstream:remotename)", "refs/heads"])
         .output()?;
     if !out.status.success() {
         return Err(WorktreeError::GitFailed {
@@ -160,15 +163,85 @@ pub fn list_branches(
             detail: git_error_detail(&out),
         });
     }
-    let mut branches: Vec<String> = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(ToOwned::to_owned)
-        .collect();
-    branches.sort();
-    branches.dedup();
-    Ok(WorktreeBranchesResult { current, branches })
+    let worktrees = store.list_worktrees(project_id)?;
+    let external_worktrees = git_worktree_paths(&project.path);
+    let local_names: std::collections::HashSet<String> = String::from_utf8_lossy(&out.stdout)
+        .lines().filter_map(|line| line.split('\t').next().map(str::trim).filter(|name| !name.is_empty()).map(ToOwned::to_owned)).collect();
+    let mut details: Vec<WorktreeBranch> = String::from_utf8_lossy(&out.stdout).lines().filter_map(|line| {
+        let mut fields = line.split('\t');
+        let name = fields.next()?.trim();
+        if name.is_empty() { return None; }
+        let last_commit_at = fields.next().and_then(|v| v.parse::<u64>().ok());
+        let _upstream = fields.next().map(str::trim).filter(|v| !v.is_empty());
+        let worktree_path = worktrees.iter().find(|wt| wt.branch == name).map(|wt| wt.path.clone()).or_else(|| external_worktrees.get(name).cloned());
+        Some(WorktreeBranch { name: name.to_owned(), remote: None, current: current.as_deref() == Some(name), worktree_path, last_commit_at })
+    }).collect();
+    let configured_remotes = Command::new("git").arg("-C").arg(&project.path)
+        .arg("remote").output()?;
+    let remotes: Vec<String> = if configured_remotes.status.success() {
+        String::from_utf8_lossy(&configured_remotes.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|remote| !remote.is_empty())
+            .map(ToOwned::to_owned)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let remote_branches = Command::new("git").arg("-C").arg(&project.path)
+        .args(["for-each-ref", "--format=%(refname:short)%09%(committerdate:unix)", "refs/remotes"]).output()?;
+    if remote_branches.status.success() {
+        for line in String::from_utf8_lossy(&remote_branches.stdout).lines() {
+            let mut fields = line.split('\t');
+            let full = fields.next().unwrap_or_default();
+            let Some((remote, name)) = full.split_once('/') else { continue };
+            if name.is_empty() || name == "HEAD" { continue; }
+            if local_names.contains(name) { continue; }
+            details.push(WorktreeBranch { name: name.to_owned(), remote: Some(remote.to_owned()), current: false, worktree_path: external_worktrees.get(name).cloned(), last_commit_at: fields.next().and_then(|v| v.parse().ok()) });
+        }
+    }
+    details.sort_by_key(|branch| (branch.remote.is_some(), branch.name.clone()));
+    let branches = details.iter().map(|branch| branch.name.clone()).collect();
+    Ok(WorktreeBranchesResult { current, branches, remotes, branch_details: details, worktrees_root: worktrees_dir.map(|dir| dir.join(&project.name)) })
+}
+
+pub fn fetch_remote_with_timeout(repo: &Path, remote: &str, timeout: Duration) -> bool {
+    let mut child = match Command::new("git")
+        .arg("-C").arg(repo).args(["fetch", "--prune", remote])
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+        Ok(child) => child,
+        Err(_) => return false,
+    };
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if started.elapsed() < timeout => std::thread::sleep(Duration::from_millis(25)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
+}
+
+pub fn fetch_project_remote(store: &Store, project_id: &str, remote: &str) -> Result<bool, WorktreeError> {
+    let project = store.get_project(project_id)?;
+    Ok(fetch_remote_with_timeout(&project.path, remote, Duration::from_secs(5)))
+}
+
+fn git_worktree_paths(repo: &Path) -> std::collections::HashMap<String, PathBuf> {
+    let Ok(output) = Command::new("git").arg("-C").arg(repo).args(["worktree", "list", "--porcelain"]).output() else { return std::collections::HashMap::new() };
+    let mut result = std::collections::HashMap::new();
+    let mut path: Option<PathBuf> = None;
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        if let Some(value) = line.strip_prefix("worktree ") { path = Some(PathBuf::from(value)); }
+        if let Some(value) = line.strip_prefix("branch refs/heads/") {
+            if let Some(path) = path.take() { result.insert(value.to_owned(), path); }
+        }
+    }
+    result
 }
 
 pub fn create(
@@ -196,7 +269,7 @@ pub fn create(
         None => current_branch(&project.path)?,
     };
 
-    let (branch, target_path) = match params
+    let (branch, target_path, local_exists) = match params
         .branch
         .as_deref()
         .map(str::trim)
@@ -208,17 +281,14 @@ pub fn create(
                     branch: explicit.to_string(),
                 });
             }
-            if local_branch_exists(&project.path, explicit) {
-                return Err(WorktreeError::BranchAlreadyExists {
-                    branch: explicit.to_string(),
-                });
-            }
+            let local_exists = local_branch_exists(&project.path, explicit);
             let path = worktree_path(worktrees_dir, &project.name, explicit);
-            (explicit.to_string(), path)
+            (explicit.to_string(), path, local_exists)
         }
         None => {
             let proposal = build_branch_proposal(params.agent.as_deref(), params.title.as_deref());
-            pick_unique_branch_and_path(&project.path, worktrees_dir, &project.name, &proposal)
+            let (branch, path) = pick_unique_branch_and_path(&project.path, worktrees_dir, &project.name, &proposal);
+            (branch, path, false)
         }
     };
 
@@ -226,18 +296,17 @@ pub fn create(
         fs::create_dir_all(parent)?;
     }
 
-    run_git(
-        &project.path,
-        &[
-            "worktree",
-            "add",
-            "-b",
-            &branch,
-            &target_path.to_string_lossy(),
-            &base,
-        ],
-        "worktree add",
-    )?;
+    let remote_ref = params.remote.as_deref().filter(|v| !v.trim().is_empty());
+    let mut args = vec!["worktree", "add"];
+    if remote_ref.is_some() { args.push("--track"); }
+    let target_path_text = target_path.to_string_lossy().into_owned();
+    if local_exists {
+        args.extend([target_path_text.as_str(), branch.as_str()]);
+    } else {
+        args.push("-b");
+        args.extend([branch.as_str(), target_path_text.as_str(), remote_ref.unwrap_or(&base)]);
+    }
+    run_git(&project.path, &args, "worktree add")?;
 
     let info = store.insert_worktree(&project.id, &branch, &base, &target_path, None)?;
     Ok(info)

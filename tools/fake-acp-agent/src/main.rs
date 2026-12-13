@@ -7,7 +7,7 @@ use std::time::Duration;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
     AgentCapabilities, CancelNotification, ContentBlock, ContentChunk, Diff, Implementation,
-    InitializeRequest, InitializeResponse, LoadSessionRequest, LoadSessionResponse,
+    InitializeRequest, InitializeResponse, LoadSessionRequest, LoadSessionResponse, Meta,
     NewSessionRequest, NewSessionResponse, PermissionOption, PermissionOptionKind, Plan, PlanEntry,
     PlanEntryPriority, PlanEntryStatus, PromptRequest, PromptResponse, RequestPermissionOutcome,
     RequestPermissionRequest, SessionConfigOption, SessionConfigOptionCategory,
@@ -38,6 +38,8 @@ enum Step {
         name: Option<String>,
         #[serde(default)]
         status: Option<String>,
+        #[serde(default)]
+        meta: Option<serde_json::Value>,
     },
     Diff {
         #[serde(default)]
@@ -205,12 +207,20 @@ async fn run_prompt_steps(
                 title,
                 name,
                 status,
+                meta,
             } => {
                 let tool_id = state.lock().unwrap().next_tool_call_id(id);
                 let mut tc =
                     ToolCall::new(tool_id.clone(), title).status(ToolCallStatus::InProgress);
                 if let Some(name) = name {
                     tc = tc.name(name);
+                }
+                if let Some(meta) = meta {
+                    let meta: Meta = serde_json::from_value(meta).map_err(|_| {
+                        agent_client_protocol::Error::internal_error()
+                            .data("invalid fake ACP tool metadata")
+                    })?;
+                    tc = tc.meta(meta);
                 }
                 cx.send_notification(SessionNotification::new(
                     session_id.clone(),

@@ -41,6 +41,7 @@ pub const METHOD_ACCOUNT_UNINSTALL_HOOKS: &str = "account.uninstall_hooks";
 pub const METHOD_QUOTA_REPORT: &str = "quota.report";
 pub const METHOD_QUOTA_LIST: &str = "quota.list";
 pub const METHOD_QUOTA_REFRESH: &str = "quota.refresh";
+pub const METHOD_QUOTA_REFRESH_NOW: &str = "quota.refresh_now";
 pub const METHOD_GUI_FOCUS: &str = "gui.focus";
 pub const METHOD_NOTIFY_STATUS: &str = "notify.status";
 pub const METHOD_SETUP_GET: &str = "setup.get";
@@ -54,6 +55,7 @@ pub const METHOD_SETUP_TEST: &str = "setup.test";
 pub const METHOD_CLAUDE_CONVERSATIONS: &str = "claude.conversations";
 pub const METHOD_EXTERNAL_LIST: &str = "external.list";
 pub const METHOD_EXTERNAL_RESUME: &str = "external.resume";
+pub const METHOD_CONVERSATION_ADOPT: &str = "conversation.adopt";
 pub const METHOD_CHAT_PROMPT: &str = "chat.prompt";
 pub const METHOD_CHAT_PERMISSION: &str = "chat.permission";
 pub const METHOD_CHAT_CANCEL: &str = "chat.cancel";
@@ -69,6 +71,7 @@ pub const METHOD_WORKTREE_MERGE: &str = "worktree.merge";
 pub const METHOD_WORKTREE_REMOVE: &str = "worktree.remove";
 pub const METHOD_WORKTREE_SUGGEST_BRANCH: &str = "worktree.suggest_branch";
 pub const METHOD_WORKTREE_BRANCHES: &str = "worktree.branches";
+pub const METHOD_WORKTREE_FETCH: &str = "worktree.fetch";
 pub const METHOD_OPEN_PATH: &str = "open.path";
 pub const METHOD_OPEN_EXISTS: &str = "open.exists";
 pub const METHOD_PROJECT_DISCOVER: &str = "project.discover";
@@ -702,6 +705,39 @@ pub struct ExternalConversation {
     pub modified_at: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ConversationKey {
+    pub agent: AgentKind,
+    #[serde(default)]
+    pub account_id: Option<String>,
+    pub conversation_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExternalResumeParams {
+    pub agent: AgentKind,
+    pub id: String,
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[serde(default)]
+    pub force: bool,
+    #[serde(default)]
+    pub operation_id: Option<String>,
+    #[serde(default)]
+    pub caller_key: Option<String>,
+    #[serde(default)]
+    pub transcript_path: Option<PathBuf>,
+    #[serde(default)]
+    pub mode: Option<Mode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExternalResumeResult {
+    pub id: String,
+    #[serde(default)]
+    pub existing: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuotaReportParams {
     pub agent: AgentKind,
@@ -734,6 +770,23 @@ pub struct AccountQuota {
     pub account_id: String,
     #[serde(default)]
     pub quota: Option<Quota>,
+    #[serde(default)]
+    pub updated_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuotaAccountError {
+    pub account_id: String,
+    pub account_name: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QuotaRefreshNowResult {
+    pub refreshed: bool,
+    pub quotas: Vec<AccountQuota>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub errors: Vec<QuotaAccountError>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -793,6 +846,10 @@ pub struct PlanEntry {
     pub status: PlanStatus,
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ChatEvent {
@@ -807,6 +864,8 @@ pub enum ChatEvent {
         id: String,
         title: String,
         status: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        auto_reviewed: bool,
     },
     Diff {
         path: String,
@@ -980,6 +1039,8 @@ pub struct WorktreeCreateParams {
     pub agent: Option<String>,
     #[serde(default)]
     pub title: Option<String>,
+    #[serde(default)]
+    pub remote: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1016,10 +1077,35 @@ pub struct WorktreeBranchesParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeFetchParams {
+    pub project_id: String,
+    pub remote: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorktreeBranchesResult {
     #[serde(default)]
     pub current: Option<String>,
     pub branches: Vec<String>,
+    #[serde(default)]
+    pub remotes: Vec<String>,
+    #[serde(default)]
+    pub branch_details: Vec<WorktreeBranch>,
+    #[serde(default)]
+    pub worktrees_root: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeBranch {
+    pub name: String,
+    #[serde(default)]
+    pub remote: Option<String>,
+    #[serde(default)]
+    pub current: bool,
+    #[serde(default)]
+    pub worktree_path: Option<PathBuf>,
+    #[serde(default)]
+    pub last_commit_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

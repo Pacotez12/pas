@@ -85,6 +85,13 @@ fn chat_types_roundtrip() {
             id: "tc-1".into(),
             title: "Leyó archivo".into(),
             status: "completed".into(),
+            auto_reviewed: false,
+        },
+        ChatEvent::ToolCall {
+            id: "tc-2".into(),
+            title: "Corrió ls".into(),
+            status: "completed".into(),
+            auto_reviewed: true,
         },
         ChatEvent::Diff {
             path: "src/lib.rs".into(),
@@ -333,4 +340,60 @@ async fn client_separates_events_from_responses() {
     assert_eq!(eof, None);
 
     server.await.unwrap();
+}
+
+#[test]
+fn adoption_types_roundtrip() {
+    use pas_core::protocol::{
+        AgentKind, ConversationKey, ExternalResumeParams, ExternalResumeResult,
+        METHOD_CONVERSATION_ADOPT, METHOD_EXTERNAL_RESUME, Mode,
+    };
+
+    assert_eq!(METHOD_EXTERNAL_RESUME, "external.resume");
+    assert_eq!(METHOD_CONVERSATION_ADOPT, "conversation.adopt");
+
+    let key = ConversationKey {
+        agent: AgentKind::Claude,
+        account_id: Some("acc-1".into()),
+        conversation_id: "conv-1".into(),
+    };
+    assert_eq!(
+        serde_json::from_str::<ConversationKey>(&serde_json::to_string(&key).unwrap()).unwrap(),
+        key
+    );
+
+    let minimal: ExternalResumeParams =
+        serde_json::from_str(r#"{"agent":"codex","id":"conv-2"}"#).unwrap();
+    assert_eq!(minimal.agent, AgentKind::Codex);
+    assert_eq!(minimal.id, "conv-2");
+    assert!(!minimal.force);
+    assert_eq!(minimal.account_id, None);
+    assert_eq!(minimal.operation_id, None);
+    assert_eq!(minimal.mode, None);
+
+    let full = ExternalResumeParams {
+        agent: AgentKind::Agy,
+        id: "conv-3".into(),
+        account_id: Some("acc-3".into()),
+        force: true,
+        operation_id: Some("op-9".into()),
+        caller_key: Some("overview".into()),
+        transcript_path: Some(PathBuf::from("/tmp/home/transcript.jsonl")),
+        mode: Some(Mode::Chat),
+    };
+    assert_eq!(
+        serde_json::from_str::<ExternalResumeParams>(&serde_json::to_string(&full).unwrap())
+            .unwrap(),
+        full
+    );
+
+    let res = ExternalResumeResult {
+        id: "ses-1".into(),
+        existing: true,
+    };
+    assert_eq!(
+        serde_json::from_str::<ExternalResumeResult>(&serde_json::to_string(&res).unwrap())
+            .unwrap(),
+        res
+    );
 }

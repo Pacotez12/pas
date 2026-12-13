@@ -40,6 +40,7 @@ fn tools_search_summary_not_hidden_output() {
         id: "1".into(),
         title: "Buscar archivo".into(),
         status: "done".into(),
+        auto_reviewed: false,
     }];
     assert_eq!(search_session(&events, "buscar", Who::Any).len(), 1);
 }
@@ -74,6 +75,7 @@ fn indexes_user_agent_tool_text() {
                 id: "t".into(),
                 title: "Buscar archivos".into(),
                 status: "done".into(),
+                auto_reviewed: false,
             },
         )
         .unwrap();

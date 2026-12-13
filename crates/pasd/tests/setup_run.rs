@@ -626,6 +626,7 @@ async fn teardown_blocks_worktree_remove_unless_forced() {
             base: Some("main".into()),
             agent: None,
             title: None,
+            remote: None,
         },
     )
     .unwrap();

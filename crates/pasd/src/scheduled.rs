@@ -29,3 +29,21 @@ pub fn decide(due_at: i64, now: i64, startup: bool, status: SessionStatus) -> De
 pub fn clock_jump_forward(previous_wall: i64, wall: i64, elapsed: i64) -> bool {
     wall.saturating_sub(previous_wall) > elapsed.max(0).saturating_add(15)
 }
+
+pub fn quota_reset_still_exhausted(
+    trigger_json: &str,
+    quota: Option<&pas_core::protocol::Quota>,
+    now: i64,
+) -> bool {
+    let Ok(trigger) = serde_json::from_str::<serde_json::Value>(trigger_json) else {
+        return false;
+    };
+    if trigger.get("quota_reset").is_none() {
+        return false;
+    }
+    let Some(quota) = quota else { return false };
+    [quota.five_h.as_ref(), quota.week.as_ref()]
+        .into_iter()
+        .flatten()
+        .any(|window| window.used_percent >= 100.0 && window.resets_at > now)
+}

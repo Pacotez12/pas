@@ -411,6 +411,16 @@ pub struct AppearanceSettings {
     pub app_icon: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_theme: Option<ThemeParams>,
+    #[serde(default = "default_appearance_quota_style")]
+    pub quota_style: String,
+    #[serde(default = "default_appearance_quota_window")]
+    pub quota_window: String,
+    #[serde(default = "default_appearance_quota_warn_percent")]
+    pub quota_warn_percent: u8,
+    #[serde(default = "default_appearance_quota_show_collapsed")]
+    pub quota_show_collapsed: bool,
+    #[serde(default)]
+    pub quota_show_status_bar: bool,
 }
 
 fn default_appearance_theme() -> String {
@@ -433,6 +443,22 @@ fn default_appearance_app_icon() -> String {
     DEFAULT_APPEARANCE_APP_ICON.to_string()
 }
 
+fn default_appearance_quota_style() -> String {
+    "anillos".to_string()
+}
+
+fn default_appearance_quota_window() -> String {
+    "justa".to_string()
+}
+
+fn default_appearance_quota_warn_percent() -> u8 {
+    80
+}
+
+fn default_appearance_quota_show_collapsed() -> bool {
+    true
+}
+
 impl Default for AppearanceSettings {
     fn default() -> Self {
         Self {
@@ -443,6 +469,11 @@ impl Default for AppearanceSettings {
             density: default_appearance_density(),
             app_icon: default_appearance_app_icon(),
             custom_theme: None,
+            quota_style: default_appearance_quota_style(),
+            quota_window: default_appearance_quota_window(),
+            quota_warn_percent: default_appearance_quota_warn_percent(),
+            quota_show_collapsed: default_appearance_quota_show_collapsed(),
+            quota_show_status_bar: false,
         }
     }
 }
@@ -486,6 +517,31 @@ pub fn read_appearance(path: &Path) -> Result<AppearanceSettings, ConfigError> {
         if let Some(app_icon) = table.get("app_icon").and_then(|item| item.as_str()) {
             settings.app_icon = app_icon.to_string();
         }
+        if let Some(quota_style) = table.get("quota_style").and_then(|item| item.as_str()) {
+            settings.quota_style = quota_style.to_string();
+        }
+        if let Some(quota_window) = table.get("quota_window").and_then(|item| item.as_str()) {
+            settings.quota_window = quota_window.to_string();
+        }
+        if let Some(quota_warn_percent) = table
+            .get("quota_warn_percent")
+            .and_then(|item| item.as_integer())
+            .and_then(|v| u8::try_from(v).ok())
+        {
+            settings.quota_warn_percent = quota_warn_percent;
+        }
+        if let Some(quota_show_collapsed) = table
+            .get("quota_show_collapsed")
+            .and_then(|item| item.as_bool())
+        {
+            settings.quota_show_collapsed = quota_show_collapsed;
+        }
+        if let Some(quota_show_status_bar) = table
+            .get("quota_show_status_bar")
+            .and_then(|item| item.as_bool())
+        {
+            settings.quota_show_status_bar = quota_show_status_bar;
+        }
         if let Some(custom) = table.get("custom_theme").and_then(|item| item.as_table_like()) {
             let number = |key: &str| custom.get(key).and_then(|i| i.as_float().or_else(|| i.as_integer().map(|n| n as f64))).unwrap_or(0.0);
             settings.custom_theme = Some(ThemeParams {
@@ -528,6 +584,11 @@ pub fn write_appearance(path: &Path, appearance: &AppearanceSettings) -> Result<
         table["font_size"] = toml_edit::value(&appearance.font_size);
         table["density"] = toml_edit::value(&appearance.density);
         table["app_icon"] = toml_edit::value(&appearance.app_icon);
+        table["quota_style"] = toml_edit::value(&appearance.quota_style);
+        table["quota_window"] = toml_edit::value(&appearance.quota_window);
+        table["quota_warn_percent"] = toml_edit::value(i64::from(appearance.quota_warn_percent));
+        table["quota_show_collapsed"] = toml_edit::value(appearance.quota_show_collapsed);
+        table["quota_show_status_bar"] = toml_edit::value(appearance.quota_show_status_bar);
         if let Some(custom) = &appearance.custom_theme {
             let mut nested = toml_edit::Table::new();
             nested["base_hue"] = toml_edit::value(custom.base_hue);
@@ -600,6 +661,27 @@ fn validate_appearance(appearance: &AppearanceSettings) -> Result<(), ConfigErro
         return Err(ConfigError::InvalidValue {
             field: "app_icon".into(),
             message: "debe ser dorado, medianoche, azul, papel, oro o custom".into(),
+        });
+    }
+    if !matches!(
+        appearance.quota_style.as_str(),
+        "justa" | "restante" | "barras" | "detalle" | "avisos" | "anillos"
+    ) {
+        return Err(ConfigError::InvalidValue {
+            field: "quota_style".into(),
+            message: "debe ser justa, restante, barras, detalle, avisos o anillos".into(),
+        });
+    }
+    if !matches!(appearance.quota_window.as_str(), "justa" | "5h" | "7d") {
+        return Err(ConfigError::InvalidValue {
+            field: "quota_window".into(),
+            message: "debe ser justa, 5h o 7d".into(),
+        });
+    }
+    if !matches!(appearance.quota_warn_percent, 70 | 80 | 90) {
+        return Err(ConfigError::InvalidValue {
+            field: "quota_warn_percent".into(),
+            message: "debe ser 70, 80 o 90".into(),
         });
     }
     Ok(())

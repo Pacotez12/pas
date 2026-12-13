@@ -430,6 +430,7 @@ pub async fn worktree_create(
     base: Option<String>,
     agent: Option<String>,
     title: Option<String>,
+    remote: Option<String>,
 ) -> Result<WorktreeInfo, String> {
     bridge
         .worktree_create(WorktreeCreateParams {
@@ -438,6 +439,7 @@ pub async fn worktree_create(
             base,
             agent,
             title,
+            remote,
         })
         .await
         .map_err(|e| e.to_string())

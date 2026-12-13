@@ -19,7 +19,7 @@ use pas_core::protocol::{
     METHOD_CHAT_SET_MODE, METHOD_CHAT_SET_MODEL,
     METHOD_CHAT_TERMINAL_COMMAND, METHOD_CHECKPOINT_LIST, METHOD_CHECKPOINT_NOTE,
     METHOD_CHECKPOINT_PLAN, METHOD_CHECKPOINT_RESTORE, METHOD_CLAUDE_CONVERSATIONS,
-    METHOD_EXTERNAL_LIST, METHOD_EXTERNAL_RESUME,
+    METHOD_EXTERNAL_LIST, METHOD_EXTERNAL_RESUME, METHOD_CONVERSATION_ADOPT, ExternalResumeParams,
     METHOD_CONFIG_READ_KEYBINDINGS, METHOD_CONFIG_WRITE_KEYBINDINGS, METHOD_DAEMON_PING,
     METHOD_DIFF_GET, METHOD_GROUP_CREATE, METHOD_GROUP_LIST, METHOD_GROUP_RENAME, METHOD_GUI_FOCUS,
     METHOD_NOTES_CREATE, METHOD_NOTES_DELETE, METHOD_NOTES_DELETE_SENT, METHOD_NOTES_LIST,
@@ -28,7 +28,7 @@ use pas_core::protocol::{
     METHOD_PROJECT_ADD, METHOD_PROJECT_DISCOVER, METHOD_PROJECT_LIST, METHOD_PROJECT_MOVE,
     METHOD_PROJECT_REMOVE, METHOD_PROJECT_RENAME, METHOD_PROJECT_UNPIN, METHOD_QUICK_LIST,
     METHOD_QUICK_NEW, METHOD_QUICK_OPEN, METHOD_QUOTA_LIST, METHOD_QUOTA_REFRESH,
-    METHOD_QUOTA_REPORT, METHOD_RECURRING_CREATE, METHOD_RECURRING_DELETE, METHOD_RECURRING_LIST,
+    METHOD_QUOTA_REFRESH_NOW, METHOD_QUOTA_REPORT, METHOD_RECURRING_CREATE, METHOD_RECURRING_DELETE, METHOD_RECURRING_LIST,
     METHOD_RECURRING_PREVIEW, METHOD_RECURRING_RUN_NOW, METHOD_RECURRING_SET_ENABLED,
     METHOD_RECURRING_SKIP_NEXT, METHOD_RECURRING_TRY, METHOD_RECURRING_UPDATE,
     METHOD_RECURRING_WEEK, METHOD_SESSION_CREATE, METHOD_SESSION_HOOK, METHOD_SESSION_INPUT,
@@ -47,7 +47,7 @@ use pas_core::protocol::{
     METHOD_SETUP_SKIP_AND_START, METHOD_SETUP_TEST, METHOD_SETUP_TRUST,
     METHOD_TERMINAL_IMPORT_APPLY, METHOD_TERMINAL_IMPORT_PREVIEW, METHOD_TERMINAL_SETTINGS,
     METHOD_USAGE_QUERY, METHOD_USAGE_RESCAN,
-    METHOD_WORKTREE_BRANCHES, METHOD_WORKTREE_CREATE, METHOD_WORKTREE_LIST, METHOD_WORKTREE_MERGE,
+    METHOD_WORKTREE_BRANCHES, METHOD_WORKTREE_FETCH, METHOD_WORKTREE_CREATE, METHOD_WORKTREE_LIST, METHOD_WORKTREE_MERGE,
     METHOD_WORKTREE_REMOVE, METHOD_WORKTREE_SUGGEST_BRANCH, NotesCreateParams,
     NotesDeleteSentParams, NotesIdParams, NotesListParams, NotesMarkSentParams, NotesUpdateParams,
     OpenExistsParams, OpenPathParams, PingResult, PortsGetParams, PortsSetParams,
@@ -55,7 +55,7 @@ use pas_core::protocol::{
     QuickListParams, QuickPlaceParams, QuotaReportParams, ReadParams, ReadResult, Request,
     ResizeParams, Response, RpcError, SendParams, SendResult, SessionRenameParams, SetupGetParams,
     SetupRetryParams, SetupSaveParams, SetupSessionParams, SetupTrustParams, SnapshotResult,
-    TerminalImportApplyParams, UsageQueryParams, UsageRescanParams, WaitParams, WorktreeBranchesParams, WorktreeCreateParams,
+    TerminalImportApplyParams, UsageQueryParams, UsageRescanParams, WaitParams, WorktreeBranchesParams, WorktreeCreateParams, WorktreeFetchParams,
     WorktreeListParams, WorktreeRemoveParams, WorktreeSuggestBranchParams,
 };
 use serde::de::DeserializeOwned;
@@ -114,6 +114,7 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
                 message: "No encontré la ruta de configuración. Revisá HOME y XDG_CONFIG_HOME.".into(),
             })?;
             config::write_appearance(&path, &settings).map_err(config_error_to_rpc)?;
+            mgr.set_quota_warn_percent(settings.quota_warn_percent as f32);
             Ok(json!({ "settings": settings, "path": path }))
         }
         "git.identity" => {
@@ -928,26 +929,27 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
             let accounts = accounts::list_accounts(mgr.store()).map_err(store_error_to_rpc)?;
             let projects = mgr.store().list_projects().map_err(store_error_to_rpc)?;
             let mut items = crate::external::list_all(&accounts, &projects);
-            let registered: std::collections::HashSet<String> = mgr.list_with_options(true).into_iter().filter_map(|s| s.conversation_id).collect();
+            let sessions = mgr.list_with_options(true);
+            let is_registered = |item: &pas_core::protocol::ExternalConversation| {
+                sessions.iter().any(|s| {
+                    let same_conv = s.conversation_id.as_deref() == Some(item.id.as_str());
+                    let same_account = match (&s.account_id, &item.account_id) {
+                        (Some(a), Some(b)) => a == b,
+                        (None, _) | (Some(_), None) => true,
+                    };
+                    same_conv && same_account
+                })
+            };
             let cutoff = crate::external::now_unix() - i64::from(p.days) * 86400;
-            items.retain(|i| i.modified_at >= cutoff && !registered.contains(&i.id));
+            items.retain(|i| i.modified_at >= cutoff && !is_registered(i));
             items.sort_by(|a, b| b.modified_at.cmp(&a.modified_at).then_with(|| a.id.cmp(&b.id)));
             items.truncate(p.limit);
             Ok(serde_json::to_value(items).unwrap_or_else(|_| json!([])))
         }
-        METHOD_EXTERNAL_RESUME => {
-            #[derive(serde::Deserialize)]
-            struct Params { agent: pas_core::protocol::AgentKind, id: String, #[serde(default)] force: bool }
-            let p: Params = parse_params(req.params)?;
-            let accounts = accounts::list_accounts(mgr.store()).map_err(store_error_to_rpc)?;
-            let projects = mgr.store().list_projects().map_err(store_error_to_rpc)?;
-            let item = crate::external::list_all(&accounts, &projects).into_iter().find(|i| i.agent == p.agent && i.id == p.id).ok_or_else(|| RpcError { code: ERR_INVALID_PARAMS, message: "No encontré esa conversación afuera de pas.".into() })?;
-            if !item.cwd.is_dir() { return Err(RpcError { code: ERR_INVALID_PARAMS, message: format!("La carpeta {} ya no existe; no puedo retomarla ahí.", item.cwd.display()) }); }
-            if !p.force && crate::external::is_recent(item.modified_at) { return Err(RpcError { code: ERR_INVALID_PARAMS, message: "Parece que esta conversación sigue abierta en otra terminal. Cerrala ahí antes de seguirla en pas.".into() }); }
-            let command = match p.agent { pas_core::protocol::AgentKind::Claude => vec!["claude".into(), "--resume".into(), p.id.clone()], pas_core::protocol::AgentKind::Codex => vec!["codex".into(), "resume".into(), p.id.clone()], pas_core::protocol::AgentKind::Agy => vec!["agy".into(), "--conversation".into(), p.id.clone()] };
-            let session = mgr.create(pas_core::protocol::CreateParams { command, cwd: item.cwd, title: Some(item.title), env: std::collections::BTreeMap::new(), cols: 120, rows: 40, project_id: item.project_id, account_id: item.account_id, mode: pas_core::protocol::Mode::Terminal, worktree: None, parent_id: None, auto_close: false })?;
-            session.set_conversation_id(p.id);
-            Ok(serde_json::to_value(pas_core::protocol::CreateResult { id: session.info().id }).unwrap_or_else(|_| json!({})))
+        METHOD_EXTERNAL_RESUME | METHOD_CONVERSATION_ADOPT => {
+            let p: ExternalResumeParams = parse_params(req.params)?;
+            let result = crate::adoption::adopt_external(&mgr, p)?;
+            ok_json(result)
         }
         METHOD_CLAUDE_CONVERSATIONS => {
             let params: ClaudeConversationsParams = parse_params(req.params)?;
@@ -1099,6 +1101,10 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
         METHOD_QUOTA_REFRESH => {
             let refreshed = mgr.refresh_quotas().await;
             ok_json(json!({ "refreshed": refreshed }))
+        }
+        METHOD_QUOTA_REFRESH_NOW => {
+            let result = mgr.refresh_quotas_now().await;
+            ok_json(result)
         }
         METHOD_GUI_FOCUS => {
             let params: GuiFocusParams = parse_params(req.params)?;
@@ -1290,9 +1296,15 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
         }
         METHOD_WORKTREE_BRANCHES => {
             let params: WorktreeBranchesParams = parse_params(req.params)?;
-            let res = worktree::list_branches(mgr.store(), &params.project_id)
+            let res = worktree::list_branches(mgr.store(), &params.project_id, mgr.worktrees_dir().as_deref())
                 .map_err(worktree::worktree_error_to_rpc)?;
             ok_json(res)
+        }
+        METHOD_WORKTREE_FETCH => {
+            let params: WorktreeFetchParams = parse_params(req.params)?;
+            let ok = worktree::fetch_project_remote(mgr.store(), &params.project_id, &params.remote)
+                .map_err(worktree::worktree_error_to_rpc)?;
+            ok_json(json!({ "ok": ok }))
         }
         METHOD_WORKTREE_CREATE => {
             let params: WorktreeCreateParams = parse_params(req.params)?;

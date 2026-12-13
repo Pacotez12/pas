@@ -19,7 +19,8 @@ use pas_core::protocol::{
     EVENT_SESSION_CREATED, EVENT_SESSION_FOCUS_REQUEST, EVENT_SESSION_REMOVED, EVENT_SESSION_STATE,
     GuiFocusParams, KeybindingsReadResult, Mode, NotesChangedEvent, NotesCreateParams,
     NotesUpdateParams, Notification, NotifyStatusResult, PlaceRef, QuickInfo, QuickOpenResult,
-    QuotaReportParams, RpcError, SessionCreatedEvent, SessionFocusRequestEvent, SessionInfo,
+    QuotaAccountError, QuotaRefreshNowResult, QuotaReportParams, RpcError, SessionCreatedEvent,
+    SessionFocusRequestEvent, SessionInfo,
     SessionKind, SessionRemovedEvent, SessionState, SessionStateEvent, SetupConfig, SetupGetParams,
     SetupGetResult, SetupRetryParams, SetupSaveParams, SetupSessionParams, SetupSource, SetupState,
     SetupTrustParams, SetupTrustRequired, WorktreeCreateParams, WorktreeState,
@@ -140,9 +141,12 @@ pub struct Manager {
     acp_env: AcpEnv,
     quotas: Arc<QuotaTracker>,
     quota_service: Arc<QuotaService>,
+    quota_refresh_now_service: Arc<QuotaService>,
     quota_wake: Arc<tokio::sync::Notify>,
     claude_usage_url: RwLock<String>,
     claude_usage_backoff: Mutex<HashMap<String, ClaudeUsageBackoff>>,
+    agy_usage_bin: RwLock<PathBuf>,
+    agy_usage_timeout: RwLock<Duration>,
     config: Config,
     notifier: Arc<dyn Notifier>,
     notify_gate: Arc<Mutex<NotifyGate>>,
@@ -165,6 +169,7 @@ pub struct Manager {
     recurring_runner: RecurringRunner,
     ssh: Arc<crate::ssh::SshManager>,
     search_index: Mutex<Option<Arc<crate::search::index::SearchIndex>>>,
+    adoption_lock: Mutex<()>,
     self_weak: Weak<Self>,
 }
 
@@ -408,9 +413,12 @@ impl Manager {
                 acp_env,
                 quotas,
                 quota_service: Arc::new(QuotaService::new()),
+                quota_refresh_now_service: Arc::new(QuotaService::new()),
                 quota_wake: Arc::new(tokio::sync::Notify::new()),
                 claude_usage_url: RwLock::new(CLAUDE_USAGE_URL.to_string()),
                 claude_usage_backoff: Mutex::new(HashMap::new()),
+                agy_usage_bin: RwLock::new(PathBuf::from("agy")),
+                agy_usage_timeout: RwLock::new(quota::AGY_USAGE_TIMEOUT),
                 config,
                 notifier,
                 notify_gate,
@@ -433,6 +441,7 @@ impl Manager {
                 recurring_runner,
                 ssh,
                 search_index: Mutex::new(None),
+                adoption_lock: Mutex::new(()),
                 self_weak: weak.clone(),
             }
         });
@@ -694,6 +703,20 @@ impl Manager {
                     .scheduled_mark_missed(&row.id, "La sesión estaba cerrada.");
                 continue;
             };
+            let quota_account = serde_json::from_str::<serde_json::Value>(&row.trigger_json)
+                .ok()
+                .and_then(|trigger| trigger.get("quota_reset").cloned())
+                .and_then(|reset| reset.get("account_id").and_then(serde_json::Value::as_str).map(str::to_owned))
+                .or_else(|| session.info().account_id.clone());
+            let quota = quota_account.as_deref().and_then(|id| self.quotas.get(id));
+            if crate::scheduled::quota_reset_still_exhausted(&row.trigger_json, quota.as_ref(), now) {
+                let _ = self.store.scheduled_mark_missed(
+                    &row.id,
+                    "La cuota sigue agotada. Revisá el agente y reprogramá el mensaje.",
+                );
+                self.scheduled_changed(&row.id);
+                continue;
+            }
             let status = match session.state() {
                 SessionState::Idle => crate::scheduled::SessionStatus::Idle,
                 SessionState::Starting | SessionState::Running | SessionState::Waiting => {
@@ -1262,9 +1285,11 @@ impl Manager {
             .into_iter()
             .map(|acc| {
                 let quota = self.quotas.get(&acc.id);
+                let updated_at = quota.as_ref().map(|q| q.updated_at);
                 AccountQuota {
                     account_id: acc.id,
                     quota,
+                    updated_at,
                 }
             })
             .collect())
@@ -1294,8 +1319,12 @@ impl Manager {
             return;
         };
         let now = quota::now_unix_secs();
+        let refresh_now = Instant::now();
         for acc in accounts {
             if acc.agent != AgentKind::Codex {
+                continue;
+            }
+            if !self.quota_service.refresh_account_allowed(&acc.id, refresh_now.into()) {
                 continue;
             }
             let update = self
@@ -1303,12 +1332,25 @@ impl Manager {
                 .poll_codex_account(&acc.id, &acc.config_dir, now);
             self.persist_quotas();
             self.emit_quota_update(update);
+            self.quota_service.record_success(&acc.id);
         }
     }
 
     pub fn set_claude_usage_url(&self, url: &str) {
         if let Ok(mut current) = self.claude_usage_url.write() {
             *current = url.to_string();
+        }
+    }
+
+    pub fn set_agy_usage_bin(&self, bin: impl AsRef<Path>) {
+        if let Ok(mut current) = self.agy_usage_bin.write() {
+            *current = bin.as_ref().to_path_buf();
+        }
+    }
+
+    pub fn set_agy_usage_timeout(&self, timeout: Duration) {
+        if let Ok(mut current) = self.agy_usage_timeout.write() {
+            *current = timeout;
         }
     }
 
@@ -1324,6 +1366,9 @@ impl Manager {
             Err(_) => return,
         };
         for account in accounts.into_iter().filter(|account| account.agent == AgentKind::Claude) {
+            if !self.quota_service.refresh_account_allowed(&account.id, now.into()) {
+                continue;
+            }
             let credentials = account.config_dir.join(".credentials.json");
             let mtime = fs::metadata(&credentials).and_then(|metadata| metadata.modified()).ok();
             let blocked = self.claude_usage_backoff.lock().ok().and_then(|backoffs| {
@@ -1356,6 +1401,7 @@ impl Manager {
                         let update = self.quotas.record(&account.id, parsed);
                         self.persist_quotas();
                         self.emit_quota_update(update);
+                        self.quota_service.record_success(&account.id);
                         if let Ok(mut backoffs) = self.claude_usage_backoff.lock() {
                             backoffs.remove(&account.id);
                         }
@@ -1366,6 +1412,7 @@ impl Manager {
                 Ok(response) if response.status().as_u16() == 429 => {
                     let header = response.headers().get("retry-after").and_then(|value| value.to_str().ok());
                     let delay = parse_retry_after(header, self.clock.now_unix()).unwrap_or(CLAUDE_DEFAULT_RETRY_AFTER);
+                    self.quota_service.record_retry_after(&account.id, now.into(), delay, "retry-after");
                     let retry_at = now.checked_add(delay).or_else(|| now.checked_add(CLAUDE_DEFAULT_RETRY_AFTER));
                     if let Ok(mut backoffs) = self.claude_usage_backoff.lock() {
                         backoffs.insert(account.id.clone(), ClaudeUsageBackoff {
@@ -1388,6 +1435,7 @@ impl Manager {
                     }
                 }
                 _ => {
+                    self.quota_service.record_failure(&account.id, now.into());
                     self.record_claude_failure_backoff(&account.id, now);
                 }
             }
@@ -1508,6 +1556,87 @@ impl Manager {
                 tokio::task::block_in_place(|| self.poll_codex_quotas());
             })
             .await
+    }
+
+    async fn poll_agy_quotas(&self) -> Vec<QuotaAccountError> {
+        let Ok(accounts) = self.store.list_accounts() else {
+            return Vec::new();
+        };
+        let agy_accounts: Vec<_> = accounts
+            .into_iter()
+            .filter(|account| account.agent == AgentKind::Agy)
+            .collect();
+        if agy_accounts.is_empty() {
+            return Vec::new();
+        }
+        let bin = self
+            .agy_usage_bin
+            .read()
+            .map(|b| b.clone())
+            .unwrap_or_else(|_| PathBuf::from("agy"));
+        let timeout = self
+            .agy_usage_timeout
+            .read()
+            .map(|t| *t)
+            .unwrap_or(quota::AGY_USAGE_TIMEOUT);
+
+        let mut set = tokio::task::JoinSet::new();
+        for account in agy_accounts {
+            let bin = bin.clone();
+            let now_unix = self.clock.now_unix();
+            set.spawn(async move {
+                let res = quota::fetch_agy_usage(&bin, &account.config_dir, now_unix, timeout).await;
+                (account, res)
+            });
+        }
+
+        let mut errors = Vec::new();
+        while let Some(joined) = set.join_next().await {
+            let Ok((account, res)) = joined else {
+                continue;
+            };
+            match res {
+                Ok(parsed) => {
+                    let update = self.quotas.record(&account.id, parsed);
+                    self.persist_quotas();
+                    self.emit_quota_update(update);
+                }
+                Err(message) => {
+                    tracing::warn!(account = %account.id, error = %message, "falló consulta de uso de agy");
+                    errors.push(QuotaAccountError {
+                        account_id: account.id,
+                        account_name: account.name,
+                        message,
+                    });
+                }
+            }
+        }
+        errors
+    }
+
+    pub async fn refresh_quotas_now(&self) -> QuotaRefreshNowResult {
+        let errors_slot = Arc::new(Mutex::new(Vec::<QuotaAccountError>::new()));
+        let errors_slot_ref = Arc::clone(&errors_slot);
+        let refreshed = self
+            .quota_refresh_now_service
+            .refresh(tokio::time::Instant::now(), || async move {
+                let (_, agy_errors) =
+                    tokio::join!(self.poll_claude_quotas(), self.poll_agy_quotas());
+                if let Ok(mut guard) = errors_slot_ref.lock() {
+                    *guard = agy_errors;
+                }
+            })
+            .await;
+        let errors = errors_slot
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default();
+        let quotas = self.list_quotas().unwrap_or_default();
+        QuotaRefreshNowResult {
+            refreshed,
+            quotas,
+            errors,
+        }
     }
 
     fn resolve_quota_account(&self, params: &QuotaReportParams) -> Option<String> {
@@ -1944,6 +2073,48 @@ impl Manager {
         Ok(json!({ "session_id": outcome.session_id }))
     }
 
+    pub fn lock_adoption(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.adoption_lock.lock().expect("adoption lock poisoned")
+    }
+
+    pub fn emit_focus_request(&self, id: &str) {
+        let _ = self.events_tx.send(Notification::new(
+            EVENT_SESSION_FOCUS_REQUEST,
+            json!(SessionFocusRequestEvent { id: id.to_string() }),
+        ));
+    }
+
+    pub fn persist_session_now(&self, session: &Session) {
+        self.persist_session(session);
+    }
+
+    pub fn find_conversation_owner(
+        &self,
+        key: &pas_core::protocol::ConversationKey,
+    ) -> Option<Arc<Session>> {
+        self.find_conversation_owner_excluding(key, None)
+    }
+
+    pub fn find_conversation_owner_excluding(
+        &self,
+        key: &pas_core::protocol::ConversationKey,
+        exclude_id: Option<&str>,
+    ) -> Option<Arc<Session>> {
+        let sessions = self.sessions.read().expect("sessions lock poisoned");
+        let mut matches: Vec<Arc<Session>> = sessions
+            .values()
+            .filter(|s| exclude_id != Some(s.info().id.as_str()))
+            .filter(|s| crate::adoption::session_owns_conversation(s, key))
+            .cloned()
+            .collect();
+        matches.sort_by_key(|s| {
+            let info = s.info();
+            let interrupted = u8::from(matches!(info.state, SessionState::Interrupted));
+            (interrupted, info.created_at, info.id)
+        });
+        matches.into_iter().next()
+    }
+
     pub fn store(&self) -> &Store {
         &self.store
     }
@@ -2115,6 +2286,7 @@ impl Manager {
                     base: wt_req.base,
                     agent: agent_name,
                     title: Some(base_title.clone()),
+                    remote: None,
                 },
             )
             .map_err(worktree::worktree_error_to_rpc)?;
@@ -2291,6 +2463,12 @@ impl Manager {
         };
         if let Some(agent) = agent_kind {
             session.set_agent(agent);
+        }
+        if session.info().conversation_id.is_none()
+            && let Some(conv_id) =
+                crate::adoption::extract_resume_conversation_id(&session.info().command, agent_kind)
+        {
+            session.set_conversation_id(conv_id);
         }
         session.set_depth(depth);
         sessions.insert(id.clone(), Arc::clone(&session));
@@ -2602,6 +2780,9 @@ impl Manager {
     pub fn to_chat(&self, id_or_title: &str) -> Result<Arc<Session>, RpcError> {
         let terminal = self.get(id_or_title)?;
         let info = terminal.info();
+        if info.mode == Mode::Chat {
+            return Ok(terminal);
+        }
         let conversation_id = info.conversation_id.clone().filter(|id| !id.trim().is_empty()).ok_or_else(|| RpcError {
             code: ERR_INVALID_PARAMS,
             message: "Todavía no sé qué conversación tiene esta terminal; mandale un mensaje al agente y probá de nuevo.".into(),
@@ -2613,6 +2794,21 @@ impl Manager {
         let Some(agent) = agent else {
             return Err(RpcError { code: ERR_INVALID_PARAMS, message: "No pude identificar el agente de esta terminal; seguí en la terminal.".into() });
         };
+        let key = pas_core::protocol::ConversationKey {
+            agent,
+            account_id: info.account_id.clone(),
+            conversation_id: conversation_id.clone(),
+        };
+        if let Some(existing) = self.find_conversation_owner_excluding(&key, Some(&info.id)) {
+            if existing.info().mode == Mode::Chat {
+                terminal.kill();
+                return Ok(existing);
+            }
+            return Err(RpcError {
+                code: ERR_INVALID_PARAMS,
+                message: "Ya hay otra sesión abierta en pas para esta conversación. Cerrala antes de pasar esta terminal a chat.".into(),
+            });
+        }
         let mut env = std::collections::BTreeMap::new();
         env.insert("PAS_LOAD_CONVERSATION_ID".into(), conversation_id.clone());
         let chat = self.create(CreateParams {
@@ -2621,7 +2817,9 @@ impl Manager {
             mode: Mode::Chat, worktree: None, parent_id: None, auto_close: false,
         })?;
         chat.rename_by_user(info.title.clone());
+        chat.set_agent(agent);
         chat.set_conversation_id(conversation_id);
+        self.persist_session(&chat);
         terminal.kill();
         Ok(chat)
     }
