@@ -85,6 +85,16 @@ pub fn tag_remote_event(host: &str, payload: Value) -> Value {
     }
 }
 
+pub fn split_remote_request(params: Value) -> (Option<String>, Value) {
+    let Value::Object(mut object) = params else {
+        return (None, params);
+    };
+    let host = object
+        .remove("remote_host")
+        .and_then(|value| value.as_str().map(ToOwned::to_owned));
+    (host, Value::Object(object))
+}
+
 pub fn reconnect_requests(subscribed: &[String]) -> Vec<(String, Value)> {
     let mut requests = vec![(METHOD_SESSION_SUBSCRIBE_ALL.to_string(), json!({}))];
     requests.extend(
@@ -141,6 +151,8 @@ pub struct Bridge {
     socket_path: PathBuf,
     rpc_client: Mutex<Option<Client>>,
     remote_clients: Mutex<std::collections::HashMap<String, Client>>,
+    remote_sockets: std::sync::Mutex<std::collections::HashMap<String, PathBuf>>,
+    sink: Arc<dyn EventSink>,
     sub_tx: mpsc::UnboundedSender<SubCmd>,
     event_task: std::sync::Mutex<Option<JoinHandle<()>>>,
 }
@@ -150,11 +162,17 @@ impl Bridge {
         let (sub_tx, sub_rx) = mpsc::unbounded_channel();
         let handle = tokio::runtime::Handle::try_current()
             .unwrap_or_else(|_| tauri::async_runtime::handle().inner().clone());
-        let event_task = handle.spawn(run_event_loop(socket_path.clone(), sink, sub_rx));
+        let event_task = handle.spawn(run_event_loop(
+            socket_path.clone(),
+            Arc::clone(&sink),
+            sub_rx,
+        ));
         Self {
             socket_path,
             rpc_client: Mutex::new(None),
             remote_clients: Mutex::new(std::collections::HashMap::new()),
+            remote_sockets: std::sync::Mutex::new(std::collections::HashMap::new()),
+            sink,
             sub_tx,
             event_task: std::sync::Mutex::new(Some(event_task)),
         }
@@ -174,7 +192,15 @@ impl Bridge {
         let Some(host) = host else {
             return self.call(method, params).await;
         };
-        let path = socket_path.ok_or_else(|| {
+        let path = socket_path
+            .map(PathBuf::from)
+            .or_else(|| {
+                self.remote_sockets
+                    .lock()
+                    .ok()
+                    .and_then(|sockets| sockets.get(host).cloned())
+            })
+            .ok_or_else(|| {
             CoreError::Io(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "Falta el socket del host remoto. Volvé a conectar el host.",
@@ -182,7 +208,7 @@ impl Bridge {
         })?;
         let mut clients = self.remote_clients.lock().await;
         if !clients.contains_key(host) {
-            clients.insert(host.to_string(), Client::connect_socket(path).await?);
+            clients.insert(host.to_string(), Client::connect_socket(&path).await?);
         }
         clients
             .get_mut(host)
@@ -197,8 +223,40 @@ impl Bridge {
         socket_path: PathBuf,
         sink: Arc<dyn EventSink>,
     ) {
+        if let Ok(mut sockets) = self.remote_sockets.lock() {
+            sockets.insert(host.clone(), socket_path.clone());
+        }
         let handle = tokio::runtime::Handle::current();
         handle.spawn(run_remote_event_loop(socket_path, sink, host));
+    }
+
+    pub async fn call_remote_json(
+        &self,
+        host: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, CoreError> {
+        self.call_json_for_host(Some(host), None, method, params)
+            .await
+    }
+
+    pub async fn remote_connect(&self, host: &str) -> Result<Value, CoreError> {
+        let result: Value = self.call("ssh.remote_connect", json!({ "id": host })).await?;
+        let socket = result
+            .get("socket_path")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                CoreError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "pasd no devolvió el socket remoto. Volvé a conectar el host.",
+                ))
+            })?;
+        self.register_remote_host(
+            host.to_string(),
+            PathBuf::from(socket),
+            Arc::clone(&self.sink),
+        );
+        Ok(result)
     }
 
     async fn call<P: Serialize + Clone, R: DeserializeOwned>(
@@ -977,6 +1035,15 @@ mod contract_tests {
     #[test]
     fn remote_events_tagged_with_host() {
         assert_eq!(tag_remote_event("lab", json!({"x": 1}))["host"], "lab");
+    }
+    #[test]
+    fn remote_request_removes_routing_metadata() {
+        let (host, params) = split_remote_request(json!({
+            "remote_host": "lab",
+            "path": "/srv/app"
+        }));
+        assert_eq!(host.as_deref(), Some("lab"));
+        assert_eq!(params, json!({ "path": "/srv/app" }));
     }
     #[test]
     fn reconnect_resubscribes_and_gets_current_state() {

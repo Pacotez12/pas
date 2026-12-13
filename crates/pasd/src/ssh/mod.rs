@@ -1,6 +1,7 @@
 pub mod askpass;
 pub mod hosts;
 pub mod master;
+pub mod remote_agents;
 pub mod remote_install;
 pub mod remote_link;
 pub mod terminal;
@@ -19,6 +20,7 @@ use pas_core::protocol::{
     SshTunnelAddParams, SshTunnelConfig, SshTunnelState, SshTunnelView,
 };
 use serde_json::json;
+use tokio::process::Command as TokioCommand;
 use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinHandle;
 
@@ -98,6 +100,7 @@ struct HostRuntime {
     tunnel_states: HashMap<String, SshTunnelState>,
     terminal_session_ids: Vec<String>,
     pre_connect_log: Vec<String>,
+    remote_forward: Option<tokio::process::Child>,
 }
 
 impl Default for HostRuntime {
@@ -112,6 +115,7 @@ impl Default for HostRuntime {
             tunnel_states: HashMap::new(),
             terminal_session_ids: Vec::new(),
             pre_connect_log: Vec::new(),
+            remote_forward: None,
         }
     }
 }
@@ -220,6 +224,80 @@ impl SshManager {
             rt.socket_path.clone().ok_or(SshError::NotConnected)?
         };
         Ok((host, sock, self.env()))
+    }
+
+    pub async fn remote_install(&self, host_id: &str) -> Result<(), SshError> {
+        let (host, socket, env) = self.get_connected_target(host_id)?;
+        let pasd = remote_agents::local_remote_binary("pasd")?;
+        let pas = remote_agents::local_remote_binary("pas")?;
+        tokio::task::block_in_place(|| {
+            let mut executor = remote_install::SshRemoteInstallExecutor::new(&host, &socket, &env);
+            remote_install::install_with_executor(
+                &mut executor,
+                remote_agents::REMOTE_VERSION,
+                &pasd,
+                &pas,
+            )
+        })
+    }
+
+    pub async fn remote_connect(self: &Arc<Self>, host_id: &str) -> Result<PathBuf, SshError> {
+        let _ = self.connect(host_id, true)?;
+        let deadline = Instant::now() + Duration::from_secs(90);
+        let (host, master_socket, env) = loop {
+            if let Ok(target) = self.get_connected_target(host_id) {
+                break target;
+            }
+            if Instant::now() >= deadline {
+                return Err(SshError::NotConnected);
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        };
+        let home = remote_home(&host, &master_socket, &env).await?;
+        let plan = remote_agents::build_remote_connection_plan(
+            host_id,
+            remote_agents::REMOTE_VERSION,
+            &env.runtime_dir
+                .clone()
+                .unwrap_or(default_runtime_ssh_dir()?),
+            &home,
+        )?;
+        let start = remote_link::build_remote_start_command(&plan.version_dir, &plan.remote_socket);
+        run_control_command(&host, &master_socket, &env, start).await?;
+        wait_remote_socket(&host, &master_socket, &env, &plan.remote_socket).await?;
+
+        if let Some(parent) = plan.local_socket.parent() {
+            master::ensure_runtime_dir_0700(parent)?;
+        }
+        let previous_forward = {
+            let mut map = self.runtimes.lock().expect("runtimes lock poisoned");
+            map.entry(host_id.to_string())
+                .or_default()
+                .remote_forward
+                .take()
+        };
+        if let Some(mut previous_forward) = previous_forward {
+            let _ = previous_forward.kill().await;
+        }
+        let _ = fs::remove_file(&plan.local_socket);
+        let args = remote_link::build_socket_forward_args(
+            &host,
+            &master_socket,
+            &plan.local_socket,
+            &plan.remote_socket,
+            &env,
+        );
+        let child = TokioCommand::new("ssh")
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| SshError::Other(format!("No pude abrir el forward remoto: {e}")))?;
+        wait_for_local_socket(&plan.local_socket).await?;
+        let mut map = self.runtimes.lock().expect("runtimes lock poisoned");
+        map.entry(host_id.to_string()).or_default().remote_forward = Some(child);
+        Ok(plan.local_socket)
     }
 
     pub fn register_terminal_session(&self, host_id: &str, session_id: &str) {
@@ -903,7 +981,7 @@ impl SshManager {
             .map_err(|_| SshError::HostNotFound)?;
         let env = self.env();
 
-        let (task, sig, pid, socket_path) = {
+        let (task, sig, pid, socket_path, mut remote_forward) = {
             let mut map = self.runtimes.lock().expect("runtimes lock poisoned");
             let rt = map.entry(id.to_string()).or_default();
             rt.generation += 1;
@@ -916,6 +994,7 @@ impl SshManager {
                 rt.disconnect_signal.take(),
                 rt.master_pid.take(),
                 rt.socket_path.take(),
+                rt.remote_forward.take(),
             )
         };
 
@@ -930,6 +1009,9 @@ impl SshManager {
         }
         if let Some(h) = task {
             let _ = tokio::time::timeout(Duration::from_secs(2), h).await;
+        }
+        if let Some(child) = remote_forward.as_mut() {
+            let _ = child.kill().await;
         }
         if let Some(ref sock) = socket_path {
             let _ = fs::remove_file(sock);
@@ -987,6 +1069,89 @@ impl SshManager {
         }
         self.emit(EVENT_SSH_TUNNELS, json!({ "host_id": host_id }));
     }
+}
+
+async fn run_control_command(
+    host: &StoredSshHost,
+    master_socket: &Path,
+    env: &SshRuntimeEnv,
+    command: String,
+) -> Result<std::process::Output, SshError> {
+    let mut args = master::build_control_args(host, master_socket, env, &[]);
+    args.push(command);
+    TokioCommand::new("ssh")
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await
+        .map_err(|e| SshError::Other(format!("No pude ejecutar el comando remoto: {e}")))
+}
+
+async fn remote_home(
+    host: &StoredSshHost,
+    master_socket: &Path,
+    env: &SshRuntimeEnv,
+) -> Result<PathBuf, SshError> {
+    let output = run_control_command(
+        host,
+        master_socket,
+        env,
+        remote_link::build_remote_home_command().into(),
+    )
+    .await?;
+    if !output.status.success() {
+        return Err(SshError::Other(format!(
+            "No pude ubicar HOME en el servidor: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    let home = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let path = PathBuf::from(home);
+    if !path.is_absolute() {
+        return Err(SshError::Other(
+            "El servidor devolvió un HOME inválido.".into(),
+        ));
+    }
+    Ok(path)
+}
+
+async fn wait_remote_socket(
+    host: &StoredSshHost,
+    master_socket: &Path,
+    env: &SshRuntimeEnv,
+    socket: &Path,
+) -> Result<(), SshError> {
+    let command = format!("test -S {}", shell_quote(&socket.display().to_string()));
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline {
+        if run_control_command(host, master_socket, env, command.clone())
+            .await
+            .is_ok_and(|output| output.status.success())
+        {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    Err(SshError::Other(
+        "pasd remoto no creó su socket. Revisá la instalación y volvé a intentar.".into(),
+    ))
+}
+
+async fn wait_for_local_socket(socket: &Path) -> Result<(), SshError> {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline {
+        if socket.exists() {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    Err(SshError::Other(
+        "El forward remoto no creó el socket local. Volvé a conectar el host.".into(),
+    ))
+}
+
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\\', "'\\\\'").replace('\'', "'\\''"))
 }
 
 fn build_host_view(row: StoredSshHost, rt: Option<&HostRuntime>) -> SshHostView {

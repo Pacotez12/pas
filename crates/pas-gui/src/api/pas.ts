@@ -1164,6 +1164,10 @@ export const api = {
       method: "ssh.open_vscode",
       params: { host, path },
     }),
+  sshRemoteConnect: (hostId: string) =>
+    invoke<Record<string, unknown>>("ssh_remote_connect", { hostId }),
+  remoteRpc: <T = unknown>(host: string, method: string, params: Record<string, unknown> = {}) =>
+    invoke<T>("pas_remote_rpc", { host, method, params }),
   onSshPrompt: (cb: (ev: SshPromptEvent) => void): Promise<UnlistenFn> =>
     listen<SshPromptEvent>("pas://ssh_prompt", (e) => cb(e.payload)),
   onSshState: (cb: (ev: SshStateEvent) => void): Promise<UnlistenFn> =>

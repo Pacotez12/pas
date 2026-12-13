@@ -165,6 +165,8 @@ pub fn run() {
             commands::checkpoint_note,
             commands::session_send,
             commands::pas_rpc,
+            commands::ssh_remote_connect,
+            commands::pas_remote_rpc,
             commands::pr_request,
             commands::diff_get,
             commands::notes_list,

@@ -39,8 +39,12 @@ pub struct SshRuntimeEnv {
 
 impl Default for SshRuntimeEnv {
     fn default() -> Self {
+        let ssh_config_path = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .map(|home| home.join(".ssh/config"))
+            .filter(|path| path.is_file());
         Self {
-            ssh_config_path: None,
+            ssh_config_path,
             known_hosts_path: None,
             runtime_dir: None,
             askpass_bin: None,

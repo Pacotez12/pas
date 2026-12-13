@@ -1077,6 +1077,30 @@ pub async fn pas_rpc(
 }
 
 #[tauri::command]
+pub async fn ssh_remote_connect(
+    bridge: State<'_, Bridge>,
+    host_id: String,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .remote_connect(&host_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn pas_remote_rpc(
+    bridge: State<'_, Bridge>,
+    host: String,
+    method: String,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .call_remote_json(&host, &method, params)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn pr_request(
     bridge: State<'_, Bridge>,
     method: String,

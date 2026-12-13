@@ -1679,6 +1679,52 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
                     .map_err(ssh_error_to_rpc)?,
             )
         }
+        "ssh.remote_install" => {
+            let params: IdParams = parse_params(req.params)?;
+            mgr.ssh()
+                .remote_install(&params.id)
+                .await
+                .map_err(ssh_error_to_rpc)?;
+            Ok(json!({ "version": env!("CARGO_PKG_VERSION") }))
+        }
+        "ssh.remote_connect" => {
+            let params: IdParams = parse_params(req.params)?;
+            let socket = mgr
+                .ssh()
+                .remote_connect(&params.id)
+                .await
+                .map_err(ssh_error_to_rpc)?;
+            Ok(json!({
+                "socket_path": socket,
+                "version": env!("CARGO_PKG_VERSION")
+            }))
+        }
+        "agents.remote" => {
+            let output = tokio::process::Command::new("sh")
+                .args(["-c", crate::ssh::remote_agents::build_agent_probe_command()])
+                .output()
+                .await
+                .map_err(|error| RpcError {
+                    code: ERR_INVALID_PARAMS,
+                    message: format!(
+                        "No pude revisar los agentes del servidor: {error}. Revisá el PATH remoto."
+                    ),
+                })?;
+            if !output.status.success() {
+                return Err(RpcError {
+                    code: ERR_INVALID_PARAMS,
+                    message: "No pude revisar los agentes del servidor. Revisá el PATH remoto y volvé a intentar.".into(),
+                });
+            }
+            let availability = crate::ssh::remote_agents::parse_agent_probe_output(
+                &String::from_utf8_lossy(&output.stdout),
+            );
+            Ok(json!({
+                "claude": availability.claude,
+                "codex": availability.codex,
+                "agy": availability.agy
+            }))
+        }
         METHOD_SSH_DISCONNECT => {
             let params: IdParams = parse_params(req.params)?;
             ok_json(
