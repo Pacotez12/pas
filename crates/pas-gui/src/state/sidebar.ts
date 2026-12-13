@@ -95,6 +95,24 @@ export function sessionChangedAtMs(session: SessionInfo): number {
   return session.created_at * 1000;
 }
 
+export function finishedTodaySessions(
+  sessions: readonly SessionInfo[],
+  nowMs = Date.now(),
+): SessionInfo[] {
+  const today = new Date(nowMs);
+  return groupByState(sessions).done.filter((session) => {
+    const changedAt = sessionChangedAtMs(session);
+    const changed = new Date(
+      changedAt > 0 && changedAt < 1_000_000_000_000 ? changedAt * 1000 : changedAt,
+    );
+    return (
+      changed.getFullYear() === today.getFullYear() &&
+      changed.getMonth() === today.getMonth() &&
+      changed.getDate() === today.getDate()
+    );
+  });
+}
+
 export function applySessionStateEvent(
   session: SessionInfo,
   ev: SessionStateEvent,

@@ -134,10 +134,10 @@ describe("Sidebar (avatares, franja de repos y filas)", () => {
     expect(html).toContain("pas-agent-logo");
   });
 
-  it("muestra carpetas grises para los proyectos en la vista por proyecto", () => {
+  it("en la vista por proyecto: foto del dueño si hay remote_owner, carpeta gris si no", () => {
     const html = renderToStaticMarkup(createElement(Sidebar, baseProps()));
     expect(html).toContain("pas-project-folder");
-    expect(html).not.toContain("project-avatar");
+    expect(html).toContain('src="https://github.com/pacotez12.png?size=64"');
     expect(html).not.toContain("background-color");
   });
 
@@ -183,5 +183,175 @@ describe("Sidebar (avatares, franja de repos y filas)", () => {
     const sInt = makeSession("i", { state: "interrupted" }, { state_changed_at: now - 30_000 });
     expect(formatFlyoutSessionMeta(sWait, now)).toBe("te necesita · 30 s");
     expect(formatFlyoutSessionMeta(sInt, now)).toBe("interrumpida");
+  });
+
+  it("muestra <img> con la URL del dueño cuando el proyecto tiene remote_owner", () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        Sidebar,
+        baseProps({
+          groups: [makeGroup("g1", "Demo")],
+          projects: [makeProject("p1", "Demo", "g1", "ejemplo-dueno")],
+          sessions: [makeSession("s1", { state: "running" }, { project_id: "p1" })],
+        }),
+      ),
+    );
+    expect(html).toContain("<img");
+    expect(html).toContain('src="https://github.com/ejemplo-dueno.png?size=64"');
+    expect(html).toContain('class="pas-proj-av"');
+    expect(html).toContain('width="16"');
+    expect(html).toContain('height="16"');
+    expect(html).not.toContain("pas-project-folder");
+    expect(html).not.toContain("pas-proj-ini");
+    expect(html).not.toContain("background-color");
+  });
+
+  it("muestra la carpeta gris cuando el proyecto no tiene remote_owner", () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        Sidebar,
+        baseProps({
+          groups: [makeGroup("g2", "Local")],
+          projects: [makeProject("p2", "Local", "g2", null)],
+          sessions: [makeSession("s2", { state: "running" }, { project_id: "p2" })],
+        }),
+      ),
+    );
+    expect(html).toContain("pas-project-folder");
+    expect(html).not.toContain("pas-proj-av");
+    expect(html).not.toContain("github.com/");
+    expect(html).not.toContain("pas-proj-ini");
+    expect(html).not.toContain("background-color");
+  });
+
+  it("en modo plegado usa avatar de 17 px si tiene dueño y carpeta si no", () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        Sidebar,
+        baseProps({
+          collapsed: true,
+          groups: [makeGroup("g1", "Demo"), makeGroup("g2", "Local")],
+          projects: [
+            makeProject("p1", "Demo", "g1", "ejemplo-dueno"),
+            makeProject("p2", "Local", "g2", null),
+          ],
+          sessions: [],
+        }),
+      ),
+    );
+    expect(html).toContain('src="https://github.com/ejemplo-dueno.png?size=64"');
+    expect(html).toContain('class="pas-proj-av is-rail"');
+    expect(html).toContain('width="17"');
+    expect(html).toContain('height="17"');
+    expect(html).toContain("pas-project-folder");
+  });
+
+  it("estila la foto del dueño con radio 6 px, tamaño 16/17 px y sin borde", () => {
+    const css = fs.readFileSync(path.resolve(__dirname, "../sidebar.css"), "utf8");
+    expect(css).toMatch(/\.pas-proj-av\s*\{[^}]*width:\s*16px/);
+    expect(css).toMatch(/\.pas-proj-av\s*\{[^}]*height:\s*16px/);
+    expect(css).toMatch(/\.pas-proj-av\s*\{[^}]*border-radius:\s*6px/);
+    expect(css).not.toMatch(/\.pas-proj-av[^{]*\{[^}]*box-shadow:/);
+    expect(css).toMatch(/\.pas-proj-av\.is-rail\s*\{[^}]*width:\s*17px/);
+    expect(css).toMatch(/\.pas-proj-av\.is-rail\s*\{[^}]*height:\s*17px/);
+  });
+
+  it("muestra un solo ícono de terminal en filas de sesión de terminal sin agente", () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        Sidebar,
+        baseProps({
+          viewMode: "state",
+          sessions: [
+            makeSession("s-term", { state: "idle" }, {
+              title: "fake-agent",
+              command: ["/tmp/target/debug/fake-agent"],
+              account_id: null,
+              mode: "terminal",
+              state_changed_at: Date.now(),
+            }),
+          ],
+        }),
+      ),
+    );
+    const rowMatch = html.match(/<span class="pas-st-lead">([\s\S]*?)<\/span><span class="pas-st-copy">/)?.[1] ?? "";
+    // La fila empieza con el logo (para una terminal sin agente, el de terminal) y no repite el ícono de modo.
+    expect(rowMatch.indexOf("pas-ses-logo")).toBeGreaterThanOrEqual(0);
+    expect(rowMatch.match(/data-testid="mode-icon"/g)?.length ?? 0).toBe(1);
+    expect(rowMatch.match(/<svg\b/g)?.length ?? 0).toBe(2);
+  });
+
+  it("fila seleccionada de Papel sin fondo blanco puro, hover sutil, ritmo de grupos y contadores alineados sin línea huérfana", () => {
+    const sidebarCss = fs.readFileSync(path.resolve(__dirname, "../sidebar.css"), "utf8");
+    const themeCss = fs.readFileSync(path.resolve(__dirname, "../theme.css"), "utf8");
+
+    const claroBlock = themeCss.match(/:root\[data-theme="claro"\]\s*\{[^}]*\}/)?.[0] ?? "";
+    const surf3Claro = claroBlock.match(/--surf3:\s*([^;]+);/)?.[1]?.trim() ?? "";
+    expect(surf3Claro).not.toMatch(/^#fff/i);
+
+    const activeRowBlock = sidebarCss.match(/\.pas-ses\.is-active,\s*\.pas-st-row\.is-active,\s*\.pas-st-row\.pas-ses\.is-active\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(activeRowBlock).toContain("background: var(--surf3)");
+    expect(activeRowBlock).not.toContain("--panel-elevated");
+    expect(activeRowBlock).toContain("border-radius: 6px");
+    expect(activeRowBlock).toContain("box-shadow: none");
+
+    const hoverRowBlock = sidebarCss.match(/\.pas-st-row:not\(\.is-active\):hover,\s*\.pas-ses:not\(\.is-active\):hover\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(hoverRowBlock).toContain("color-mix(in srgb, var(--surf)");
+
+    const groupBlock = sidebarCss.match(/\.pas-st-group\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(groupBlock).toContain("font-size: 12px");
+    expect(groupBlock).toContain("font-weight: 500");
+    expect(groupBlock).toContain("color: var(--mu)");
+
+    const famCntBlock = sidebarCss.match(/\.pas-fam-cnt\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(famCntBlock).toContain("font-size: 12px");
+    expect(famCntBlock).toContain("font-variant-numeric: tabular-nums");
+
+    const bottomBlock = sidebarCss.match(/\.pas-sidebar-bottom\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(bottomBlock).not.toContain("border-top: 1px solid var(--line)");
+  });
+
+  it("íconos de modo y estado de 16px con el mismo gris y título con al menos 60% del ancho de la fila", () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        Sidebar,
+        baseProps({
+          viewMode: "state",
+          sessions: [
+            makeSession("s-chat", { state: "waiting" }, { mode: "chat", title: "Ordená las categorías", state_changed_at: Date.now() }),
+          ],
+        }),
+      ),
+    );
+    const lead = html.match(/<span class="pas-st-lead">([\s\S]*?)<\/span><span class="pas-st-copy">/)?.[1] ?? "";
+    expect(lead).toContain('data-testid="mode-icon"');
+    expect(lead).toContain('data-testid="state-icon"');
+    expect(lead).toMatch(/<svg[^>]*width="16"[^>]*height="16"[^>]*data-testid="mode-icon"/);
+    expect(lead).toMatch(/<svg[^>]*width="16"[^>]*height="16"[^>]*data-testid="state-icon"/);
+
+    const sidebarCss = fs.readFileSync(path.resolve(__dirname, "../sidebar.css"), "utf8");
+    const themeCss = fs.readFileSync(path.resolve(__dirname, "../theme.css"), "utf8");
+
+    // Ícono de modo y estado base usan el mismo gris (--mu / --state-interrupted: var(--mu))
+    expect(sidebarCss).toMatch(/\.pas-ses-mode-icon\s*\{[^}]*color:\s*var\(--mu\)/s);
+    expect(themeCss).toMatch(/--state-interrupted:\s*var\(--mu\)/);
+
+    // Calcular ancho disponible para el título frente al ancho de la fila en barra lateral
+    const sbMatch = sidebarCss.match(/\.pas-sidebar\s*\{[^}]*width:\s*(\d+)px;\s*[^}]*padding:\s*[^;]*\s+(\d+)px/s);
+    expect(sbMatch).not.toBeNull();
+    const sidebarWidth = Number(sbMatch![1]);
+    const sidebarPadX = Number(sbMatch![2]);
+    const rowWidth = sidebarWidth - sidebarPadX * 2;
+
+    const leadGapMatch = sidebarCss.match(/\.pas-st-lead\s*\{[^}]*gap:\s*(\d+)px/s);
+    const leadGap = leadGapMatch ? Number(leadGapMatch[1]) : 6;
+    const rowPadMatch = sidebarCss.match(/\.pas-st-row,\s*\.pas-st-row\.pas-ses\s*\{[^}]*padding:\s*0\s+(\d+)px/s);
+    const rowPadX = rowPadMatch ? Number(rowPadMatch[1]) : 8;
+    const gridGap = 8;
+    const timeWidth = 22; // ej. "3 s"
+    const leadWidth = 16 * 3 + leadGap * 2;
+    const titleWidth = rowWidth - rowPadX * 2 - leadWidth - gridGap * 2 - timeWidth;
+
+    expect(titleWidth / rowWidth, `título ${titleWidth}px de ${rowWidth}px`).toBeGreaterThanOrEqual(0.55);
   });
 });

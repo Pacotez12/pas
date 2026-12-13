@@ -49,6 +49,7 @@ import "../sidebar.css";
 import {
   formatCountdown,
   formatSince,
+  finishedTodaySessions,
   groupByState,
   orderSessionsWithChildren,
   sessionAgentDisplayName,
@@ -61,11 +62,7 @@ import {
   type SidebarViewMode,
   formatQuotaTooltipLine,
 } from "../state/sidebar";
-import {
-  ownerAvatarUrl,
-  projectColor,
-  projectInitials,
-} from "../state/projectAvatar";
+import { ownerAvatarUrl } from "../state/projectAvatar";
 import { quotaPillLabel } from "../state/accounts";
 import { AgentLogo } from "./AgentLogo";
 import { SessionStateIndicator, StateIcon } from "./SessionStateIndicator";
@@ -76,7 +73,15 @@ import {
   sshStateLabel,
   type SshHostView,
 } from "../state/ssh";
-import { quotaRing } from "../state/sidebar";
+import {
+  isQuotaOverThreshold,
+  pickQuotaWindow,
+  quotaWindowLevel,
+  remainingPercentOf,
+  resolveQuotaAppearance,
+  usedPercentOf,
+  type QuotaAppearancePrefs,
+} from "../state/quotaDisplay";
 
 interface SidebarProps {
   groups: GroupInfo[];
@@ -85,6 +90,7 @@ interface SidebarProps {
   accounts: AccountInfo[];
   accountsById: Map<string, AccountInfo>;
   quotasByAccountId: Map<string, Quota | null>;
+  quotaPrefs?: Partial<QuotaAppearancePrefs>;
   lastActivityBySessionId: Map<string, string>;
   activeSessionId: string | null;
   viewMode: SidebarViewMode;
@@ -115,6 +121,7 @@ interface SidebarProps {
   onUnpinProject: (projectId: string) => void;
   onRemoveProject: (project: ProjectInfo) => void;
   onOpenWorktrees: (project: ProjectInfo) => void;
+  onOpenWorktree?: (project: ProjectInfo) => void;
   onOpenPorts?: (project: ProjectInfo) => void;
   onOpenSetup?: (project: ProjectInfo) => void;
   onRenameGroup: (group: GroupInfo) => void;
@@ -237,24 +244,24 @@ export function formatFlyoutSessionMeta(session: SessionInfo, now: number): stri
 
 function ProjectAvatar({
   project,
-  size = "sm",
+  size = 16,
 }: {
   project: ProjectInfo;
-  size?: "sm" | "rail" | "flyout";
+  size?: 16 | 17;
 }) {
   const avatarUrl = ownerAvatarUrl(project.remote_owner);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const showImg = Boolean(avatarUrl && failedUrl !== avatarUrl);
-  const sizeClass =
-    size === "rail" ? " is-rail" : size === "flyout" ? " is-flyout" : "";
 
   if (showImg && avatarUrl) {
     return (
       <img
-        data-testid={size === "sm" ? "project-avatar" : undefined}
-        className={`pas-proj-av${sizeClass}`}
+        data-testid={size === 16 ? "project-avatar" : undefined}
+        className={`pas-proj-av${size === 17 ? " is-rail" : ""}`}
         src={avatarUrl}
         alt=""
+        width={size}
+        height={size}
         loading="lazy"
         referrerPolicy="no-referrer"
         onError={() => setFailedUrl(avatarUrl)}
@@ -263,14 +270,11 @@ function ProjectAvatar({
   }
 
   return (
-    <span
-      data-testid={size === "sm" ? "project-avatar" : undefined}
-      className={`pas-proj-ini${sizeClass}`}
-      style={{ backgroundColor: projectColor(project.id) }}
+    <FolderOpen
+      className="pas-project-folder"
+      size={size}
       aria-hidden="true"
-    >
-      {projectInitials(project.name)}
-    </span>
+    />
   );
 }
 
@@ -281,6 +285,7 @@ export function Sidebar({
   accounts,
   accountsById,
   quotasByAccountId,
+  quotaPrefs: quotaPrefsProp,
   lastActivityBySessionId,
   activeSessionId,
   viewMode,
@@ -311,6 +316,7 @@ export function Sidebar({
   onUnpinProject,
   onRemoveProject,
   onOpenWorktrees,
+  onOpenWorktree,
   onOpenPorts,
   onOpenSetup,
   onRenameGroup,
@@ -377,8 +383,41 @@ export function Sidebar({
   const previousRowRectsRef = useRef<Map<string, number> | null>(null);
   const flipAnimationsRef = useRef<Map<string, Animation>>(new Map());
   const firstRowsLayoutRef = useRef(true);
-  void accounts;
-  void quotasByAccountId;
+  const quotaPrefs = resolveQuotaAppearance(quotaPrefsProp);
+
+  function renderQuotaTooltip(account: AccountInfo, quota: Quota | null | undefined) {
+    return (
+      <span className="pas-quota-pop" data-testid="quota-pop" role="tooltip">
+        <span className="pas-quota-pop-title">{quotaPillLabel(account)}</span>
+        {account.identity?.email && <span className="pas-quota-pop-email">{account.identity.email}</span>}
+        {account.identity?.plan && <span>{account.identity.plan}</span>}
+        <span>{formatQuotaTooltipLine("Sesión de 5 h", quota?.five_h, now)}</span>
+        <span>{formatQuotaTooltipLine("Semana", quota?.week, now)}</span>
+      </span>
+    );
+  }
+
+  function quotaAccountDisplayName(account: AccountInfo): string {
+    if (account.agent === "agy" && account.name.trim().toLowerCase() === "predeterminada") {
+      return "agy";
+    }
+    return account.name;
+  }
+
+  function levelClassFor(level: "normal" | "warn" | "err"): string {
+    return level === "err" ? "is-err" : level === "warn" ? "is-warn" : "";
+  }
+
+  function visibleQuotaAccountsForStyle() {
+    if (quotaPrefs.quota_style === "anillos") return [];
+    if (quotaPrefs.quota_style === "avisos") {
+      return accounts.filter((account) => {
+        const picked = pickQuotaWindow(quotasByAccountId.get(account.id), quotaPrefs.quota_window);
+        return picked ? isQuotaOverThreshold(usedPercentOf(picked.window), quotaPrefs.quota_warn_percent) : false;
+      });
+    }
+    return accounts;
+  }
 
   const hasActiveTimers = sessions.some(
     (s) => s.state.state === "waiting" || s.state.state === "running",
@@ -411,16 +450,6 @@ export function Sidebar({
       for (const animation of flipAnimationsRef.current.values()) animation.cancel();
       flipAnimationsRef.current.clear();
       return;
-    }
-
-    if (previous) {
-      for (const id of rows.keys()) {
-        if (previous.has(id)) continue;
-        const row = sidebar.querySelector<HTMLElement>(`.pas-ses[data-session-id="${CSS.escape(id)}"]`);
-        if (!row) continue;
-        row.classList.add("is-flip-new");
-        window.setTimeout(() => row.classList.remove("is-flip-new"), 200);
-      }
     }
 
     for (const [id, animation] of flipAnimationsRef.current) {
@@ -599,13 +628,9 @@ export function Sidebar({
   const projectsById = new Map(projects.map((p) => [p.id, p]));
   const sessionsById = new Map(sessions.map((s) => [s.id, s]));
   const stateGroups = groupByState(sessions);
-  const today = new Date(now);
-  const isToday = (session: SessionInfo) => {
-    const changed = new Date(sessionChangedAtMs(session));
-    return changed.getFullYear() === today.getFullYear() && changed.getMonth() === today.getMonth() && changed.getDate() === today.getDate();
-  };
-  const doneToday = stateGroups.done.filter(isToday);
-  const doneEarlier = stateGroups.done.filter((session) => !isToday(session));
+  const doneToday = finishedTodaySessions(sessions, now);
+  const doneTodayIds = new Set(doneToday.map((session) => session.id));
+  const doneEarlier = stateGroups.done.filter((session) => !doneTodayIds.has(session.id));
   const shownSessionCount =
     stateGroups.needs.length +
     stateGroups.starting.length +
@@ -679,10 +704,19 @@ export function Sidebar({
           }}
         >
           <span className="pas-st-lead">
-            <span className="pas-ses-logo pas-agent-logo" aria-hidden="true">
-              <AgentLogo agent={logoKind} size={15} />
-            </span>
-            {session.mode === "chat" ? <ChatCircle data-testid="mode-icon" data-mode="chat" size={14} aria-hidden="true" /> : <TerminalWindow data-testid="mode-icon" data-mode="terminal" size={14} aria-hidden="true" />}
+            {/* Una terminal sin agente: el ícono de terminal es a la vez logo e ícono de modo (uno solo). */}
+            {logoKind === "command" && session.mode !== "chat" ? (
+              <span className="pas-ses-logo pas-agent-logo" aria-hidden="true">
+                <TerminalWindow className="pas-ses-mode-icon" data-testid="mode-icon" data-mode="terminal" size={16} aria-hidden="true" />
+              </span>
+            ) : (
+              <>
+                <span className="pas-ses-logo pas-agent-logo" aria-hidden="true">
+                  <AgentLogo agent={logoKind} size={16} />
+                </span>
+                {session.mode === "chat" ? <ChatCircle className="pas-ses-mode-icon" data-testid="mode-icon" data-mode="chat" size={16} aria-hidden="true" /> : <TerminalWindow className="pas-ses-mode-icon" data-testid="mode-icon" data-mode="terminal" size={16} aria-hidden="true" />}
+              </>
+            )}
             <SessionStateIndicator session={session} />
           </span>
           <span className="pas-st-copy">
@@ -759,6 +793,11 @@ export function Sidebar({
       ? `${es.sidebar.expandSidebar} (${toggleSidebarShortcut})`
       : es.sidebar.expandSidebar;
 
+    const railQuotaAccounts =
+      quotaPrefs.quota_show_collapsed && quotaPrefs.quota_style !== "anillos"
+        ? visibleQuotaAccountsForStyle()
+        : [];
+
     return (
       <aside ref={railRef} className="pas-sidebar is-collapsed">
         <img src={pasMarkUrl} alt="" className="pas-brand-mark is-rail" />
@@ -773,26 +812,7 @@ export function Sidebar({
         >
           <SidebarSimple size={16} aria-hidden="true" />
         </button>
-        <button
-          type="button"
-          className={`pas-brand-gear is-rail${settingsViewOpen ? " is-active" : ""}`}
-          title="Ajustes"
-          aria-label="Ajustes"
-          aria-pressed={settingsViewOpen}
-          onClick={onOpenSettings}
-        >
-          <GearSix size={16} weight={settingsViewOpen ? "fill" : "regular"} aria-hidden="true" />
-        </button>
 
-        <button
-          type="button"
-          className="pas-rail-btn is-primary pas-new-btn"
-          aria-label={es.sidebar.newSession}
-          title={`${es.sidebar.newSession} (${es.sidebar.newSessionShortcut})`}
-          onClick={onNewSession}
-        >
-          <Plus size={16} aria-hidden="true" />
-        </button>
         <button
           type="button"
           className="pas-rail-btn"
@@ -803,6 +823,18 @@ export function Sidebar({
         >
           <MagnifyingGlass size={16} weight={paletteOpen ? "fill" : "regular"} aria-hidden="true" />
         </button>
+        <button
+          type="button"
+          className="pas-rail-btn"
+          aria-label={es.sidebar.newSession}
+          title={`${es.sidebar.newSession} (${es.sidebar.newSessionShortcut})`}
+          onClick={onNewSession}
+        >
+          <NotePencil size={16} aria-hidden="true" />
+        </button>
+
+        <hr className="pas-rail-sep" />
+
         <button
           type="button"
           className={`pas-rail-btn${overviewOpen ? " is-active" : ""}`}
@@ -820,14 +852,14 @@ export function Sidebar({
         </button>
         <button
           type="button"
-          className={`pas-rail-btn${accountsViewOpen ? " is-active" : ""}`}
-          aria-label={es.accounts.title}
-          aria-pressed={accountsViewOpen}
-          data-testid="sidebar-accounts-nav"
-          title={es.accounts.title}
-          onClick={onOpenAccounts}
+          className={`pas-rail-btn${usageViewOpen ? " is-active" : ""}`}
+          aria-label="Uso"
+          aria-pressed={usageViewOpen}
+          data-testid="sidebar-usage-nav"
+          title="Uso"
+          onClick={onOpenUsage}
         >
-          <UserCircle size={16} weight={accountsViewOpen ? "fill" : "regular"} aria-hidden="true" />
+          <ChartBar size={16} weight={usageViewOpen ? "fill" : "regular"} aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -842,14 +874,14 @@ export function Sidebar({
         </button>
         <button
           type="button"
-          className={`pas-rail-btn${usageViewOpen ? " is-active" : ""}`}
-          aria-label="Uso"
-          aria-pressed={usageViewOpen}
-          data-testid="sidebar-usage-nav"
-          title="Uso"
-          onClick={onOpenUsage}
+          className={`pas-rail-btn${accountsViewOpen ? " is-active" : ""}`}
+          aria-label={es.accounts.title}
+          aria-pressed={accountsViewOpen}
+          data-testid="sidebar-accounts-nav"
+          title={es.accounts.title}
+          onClick={onOpenAccounts}
         >
-          <ChartBar size={16} weight={usageViewOpen ? "fill" : "regular"} aria-hidden="true" />
+          <UserCircle size={16} weight={accountsViewOpen ? "fill" : "regular"} aria-hidden="true" />
         </button>
         {onOpenExtensions && (
           <button
@@ -887,7 +919,7 @@ export function Sidebar({
                 onBlur={handleFlyoutBlur}
                 onClick={(e) => openFlyoutFor(project.id, e.currentTarget)}
               >
-                <FolderOpen className="pas-project-folder" size={17} aria-hidden="true" />
+                <ProjectAvatar project={project} size={17} />
                 {urgencyClass && (
                   <i className={`pas-rail-dot ${urgencyClass}`} aria-hidden="true" />
                 )}
@@ -900,6 +932,61 @@ export function Sidebar({
             );
           })}
         </div>
+
+        {railQuotaAccounts.length > 0 && (
+          <div className="pas-rail-quotas" data-testid="rail-quota-list">
+            {railQuotaAccounts.map((account) => {
+              const quota = quotasByAccountId.get(account.id);
+              const picked = pickQuotaWindow(quota, quotaPrefs.quota_window);
+              const usedPct = picked ? usedPercentOf(picked.window) : null;
+              const displayPct =
+                picked && quotaPrefs.quota_style === "restante"
+                  ? remainingPercentOf(picked.window)
+                  : usedPct;
+              const level =
+                usedPct !== null
+                  ? quotaWindowLevel(usedPct, quotaPrefs.quota_warn_percent)
+                  : "normal";
+              const logoAgent = account.agent === "agy" ? "antigravity" : account.agent;
+              return (
+                <button
+                  key={account.id}
+                  type="button"
+                  className="pas-rail-quota"
+                  data-testid="quota-item"
+                  data-account-id={account.id}
+                  onClick={onOpenAccounts}
+                  onMouseEnter={() => setQuotaPopAccountId(account.id)}
+                  onFocus={() => setQuotaPopAccountId(account.id)}
+                  onMouseLeave={() => setQuotaPopAccountId(null)}
+                  onBlur={() => setQuotaPopAccountId(null)}
+                  aria-label={
+                    displayPct !== null
+                      ? `${account.name}: ${displayPct} %`
+                      : `${account.name}: ${es.quota.noData}`
+                  }
+                >
+                  <AgentLogo agent={logoAgent} size={12} />
+                  <b className={levelClassFor(level)}>
+                    {displayPct !== null ? String(displayPct) : "—"}
+                  </b>
+                  {quotaPopAccountId === account.id && renderQuotaTooltip(account, quota)}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <button
+          type="button"
+          className={`pas-brand-gear is-rail is-bottom${settingsViewOpen ? " is-active" : ""}`}
+          title="Ajustes"
+          aria-label="Ajustes"
+          aria-pressed={settingsViewOpen}
+          onClick={onOpenSettings}
+        >
+          <GearSix size={16} weight={settingsViewOpen ? "fill" : "regular"} aria-hidden="true" />
+        </button>
 
         {flyout && flyoutProject && (
           <div
@@ -918,7 +1005,7 @@ export function Sidebar({
             onBlur={handleFlyoutBlur}
           >
             <div className="pas-rail-flyout-hd">
-              <FolderOpen className="pas-project-folder" size={16} aria-hidden="true" />
+              <ProjectAvatar project={flyoutProject} size={16} />
               <span>{flyoutProject.name}</span>
             </div>
             {flyoutSessions.length === 0 ? (
@@ -956,7 +1043,7 @@ export function Sidebar({
                         {sessionDisplayTitle(session.title)}
                       </span>
                       <small className="pas-rail-flyout-meta">
-                        {logoKind && <AgentLogo agent={logoKind} size={11} />}
+                        {logoKind && <AgentLogo agent={logoKind} size={12} />}
                         <span>{meta}</span>
                       </small>
                     </button>
@@ -1039,15 +1126,8 @@ export function Sidebar({
         <Repeat size={16} weight={recurringViewOpen ? "fill" : "regular"} aria-hidden="true" />
         <span>Recurrentes</span>
         {recurringActiveCount > 0 && (
-          <span
-            style={{
-              marginLeft: "auto",
-              color: "var(--mu)",
-              fontSize: "11.5px",
-              fontVariantNumeric: "tabular-nums",
-            }}
-          >
-            {recurringActiveCount}
+          <span className="pas-nav-cnt">
+            <span>{recurringActiveCount}</span>
           </span>
         )}
       </button>
@@ -1163,7 +1243,7 @@ export function Sidebar({
                   const first = sessionsByProject.get(project.id)?.[0];
                   if (first) onSelectSession(first.id);
                 }}>
-                  <FolderOpen className="pas-project-folder" size={16} aria-hidden="true" />
+                  <ProjectAvatar project={project} size={16} />
                   <span className="pas-rep-name">{project.name}</span>
                   <span className="pas-fam-cnt">{sessionsByProject.get(project.id)?.length ?? 0}</span>
                 </button>
@@ -1255,7 +1335,7 @@ export function Sidebar({
                 ) : (
                   <CaretDown size={12} />
                 )}
-                {singleProject && <FolderOpen className="pas-project-folder" size={16} aria-hidden="true" />}
+                {singleProject && <ProjectAvatar project={singleProject} size={16} />}
                 <span className="pas-fam-name">{group.name}</span>
                 <span className="pas-fam-cnt">
                   {es.sidebar.repoCount(groupProjects.length)}
@@ -1311,7 +1391,7 @@ export function Sidebar({
                         ) : (
                           <CaretDown size={12} />
                         )}
-                        <FolderOpen className="pas-project-folder" size={16} aria-hidden="true" />
+                        <ProjectAvatar project={project} size={16} />
                         <span className="pas-rep-name">{project.name}</span>
                         {showBase && <small>{base}</small>}
                         {isRepoClosed && repoSessions.length > 0 && (
@@ -1401,7 +1481,7 @@ export function Sidebar({
                       onClick={() => onSelectSshHost?.(host)}
                     >
                       <span className="pas-ssh-ico" aria-hidden="true">
-                        {iconKind && <StateIcon state={iconState} hasWorked size={14} />}
+                        {iconKind && <StateIcon state={iconState} hasWorked size={16} />}
                       </span>
                       <span className="pas-ssh-copy">
                         <span className="pas-ssh-name">{host.name}</span>
@@ -1420,7 +1500,7 @@ export function Sidebar({
                             onOpenSshTerminal(host);
                           }}
                         >
-                          <TerminalWindow size={14} aria-hidden="true" />
+                          <TerminalWindow size={16} aria-hidden="true" />
                         </button>
                       )}
                       {(isConn || isWorking) && onDisconnectSshHost ? (
@@ -1478,7 +1558,7 @@ export function Sidebar({
                         className={`pas-ssh-sub${subActive ? " is-active" : ""}`}
                         onClick={() => onSelectSession(sid)}
                       >
-                        <TerminalWindow size={14} aria-hidden="true" />
+                        <TerminalWindow size={16} aria-hidden="true" />
                         <span className="pas-ssh-sub-title">
                           {sess ? sessionDisplayTitle(sess.title) : "Terminal SSH"}
                         </span>
@@ -1493,45 +1573,139 @@ export function Sidebar({
         )}
       </div>
 
-      <div className="pas-sidebar-bottom">
-        {accounts.length > 0 && (
-          <div className="pas-quota-list" data-testid="quota-list">
-            {accounts.map((account) => {
-            const ring = quotaRing(quotasByAccountId.get(account.id), 80);
-            const logoAgent = account.agent === "agy" ? "antigravity" : account.agent;
-            const label = ring.percent === null ? "—" : `${ring.percent} %`;
-            return (
-              <button key={account.id} type="button" className="pas-quota-item" data-testid="quota-item" data-account-id={account.id}
-                onClick={onOpenAccounts} onMouseEnter={() => setQuotaPopAccountId(account.id)} onFocus={() => setQuotaPopAccountId(account.id)} onMouseLeave={() => setQuotaPopAccountId(null)} onBlur={() => setQuotaPopAccountId(null)} aria-label={`${account.name}: ${label}`}>
-                <AgentLogo agent={logoAgent} size={16} />
-                <span>{account.name}</span>
-                <b className={ring.level === "warn" ? "is-warn" : ring.level === "err" ? "is-err" : ""}>{label}</b>
-                {quotaPopAccountId === account.id && (
-                  <span className="pas-quota-pop" data-testid="quota-pop" role="tooltip">
-                    <span className="pas-quota-pop-title">{quotaPillLabel(account)}</span>
-                    {account.identity?.email && <span className="pas-quota-pop-email">{account.identity.email}</span>}
-                    {account.identity?.plan && <span>{account.identity.plan}</span>}
-                    <span>{formatQuotaTooltipLine("Sesión de 5 h", quotasByAccountId.get(account.id)?.five_h)}</span>
-                    <span>{formatQuotaTooltipLine("Semana", quotasByAccountId.get(account.id)?.week)}</span>
-                  </span>
-                )}
-              </button>
-            );
-            })}
-          </div>
-        )}
+      {(() => {
+        const footerAccounts = visibleQuotaAccountsForStyle();
+        const isDetalle = quotaPrefs.quota_style === "detalle";
+        return (
+          <div className={`pas-sidebar-bottom${isDetalle ? " is-detalle" : ""}${footerAccounts.length > 0 ? " has-quotas" : ""}`}>
+            {footerAccounts.length > 0 && (
+              <div
+                className={`pas-quota-list${isDetalle ? " is-detalle" : ""}`}
+                data-testid="quota-list"
+              >
+                {footerAccounts.map((account) => {
+                  const quota = quotasByAccountId.get(account.id);
+                  const logoAgent = account.agent === "agy" ? "antigravity" : account.agent;
+                  const picked = pickQuotaWindow(quota, quotaPrefs.quota_window);
+                  const usedPct = picked ? usedPercentOf(picked.window) : null;
+                  const level =
+                    usedPct !== null
+                      ? quotaWindowLevel(usedPct, quotaPrefs.quota_warn_percent)
+                      : "normal";
+                  const lc = levelClassFor(level);
 
-        <button
-          type="button"
-          className={`pas-sidebar-settings${settingsViewOpen ? " is-active" : ""}`}
-          aria-label="Ajustes"
-          aria-pressed={settingsViewOpen}
-          onClick={onOpenSettings}
-        >
-          <GearSix size={16} weight={settingsViewOpen ? "fill" : "regular"} aria-hidden="true" />
-          <span>Ajustes</span>
-        </button>
-      </div>
+                  if (quotaPrefs.quota_style === "barras") {
+                    const p5 = quota?.five_h ? usedPercentOf(quota.five_h) : null;
+                    const p7 = quota?.week ? usedPercentOf(quota.week) : null;
+                    const l5 = p5 !== null ? levelClassFor(quotaWindowLevel(p5, quotaPrefs.quota_warn_percent)) : "";
+                    const l7 = p7 !== null ? levelClassFor(quotaWindowLevel(p7, quotaPrefs.quota_warn_percent)) : "";
+                    const ariaText = `${account.name} · Sesión de 5 h: ${p5 !== null ? `${p5} %` : "—"} · 7 días: ${p7 !== null ? `${p7} %` : "—"}`;
+                    return (
+                      <button
+                        key={account.id}
+                        type="button"
+                        className="pas-quota-item is-barras"
+                        data-testid="quota-item"
+                        data-account-id={account.id}
+                        onClick={onOpenAccounts}
+                        onMouseEnter={() => setQuotaPopAccountId(account.id)}
+                        onFocus={() => setQuotaPopAccountId(account.id)}
+                        onMouseLeave={() => setQuotaPopAccountId(null)}
+                        onBlur={() => setQuotaPopAccountId(null)}
+                        aria-label={ariaText}
+                      >
+                        <AgentLogo agent={logoAgent} size={14} />
+                        <span className="pas-quota-name">{account.name}</span>
+                        <span className="pas-quota-bars" aria-hidden="true">
+                          <s><i className={l5} style={{ width: `${p5 ?? 0}%` }} /></s>
+                          <s><i className={l7} style={{ width: `${p7 ?? 0}%` }} /></s>
+                        </span>
+                        {quotaPopAccountId === account.id && renderQuotaTooltip(account, quota)}
+                      </button>
+                    );
+                  }
+
+                  if (isDetalle) {
+                    const p5 = quota?.five_h ? usedPercentOf(quota.five_h) : null;
+                    const p7 = quota?.week ? usedPercentOf(quota.week) : null;
+                    const l5 = p5 !== null ? levelClassFor(quotaWindowLevel(p5, quotaPrefs.quota_warn_percent)) : "";
+                    const l7 = p7 !== null ? levelClassFor(quotaWindowLevel(p7, quotaPrefs.quota_warn_percent)) : "";
+                    return (
+                      <button
+                        key={account.id}
+                        type="button"
+                        className="pas-quota-item is-detalle"
+                        data-testid="quota-item"
+                        data-account-id={account.id}
+                        onClick={onOpenAccounts}
+                        onMouseEnter={() => setQuotaPopAccountId(account.id)}
+                        onFocus={() => setQuotaPopAccountId(account.id)}
+                        onMouseLeave={() => setQuotaPopAccountId(null)}
+                        onBlur={() => setQuotaPopAccountId(null)}
+                        aria-label={`${account.name}: 5 h ${p5 ?? "—"} %, 7 d ${p7 ?? "—"} %`}
+                      >
+                        <AgentLogo agent={logoAgent} size={14} />
+                        <span className="pas-quota-name is-visible">{quotaAccountDisplayName(account)}</span>
+                        <i className="pas-quota-win">5 h</i>
+                        <b className={l5}>{p5 !== null ? `${p5} %` : "—"}</b>
+                        <i className="pas-quota-win">7 d</i>
+                        <b className={l7}>{p7 !== null ? `${p7} %` : "—"}</b>
+                        {quotaPopAccountId === account.id && renderQuotaTooltip(account, quota)}
+                      </button>
+                    );
+                  }
+
+                  const isRestante = quotaPrefs.quota_style === "restante";
+                  const shownPct =
+                    picked && isRestante ? remainingPercentOf(picked.window) : usedPct;
+                  const label = shownPct === null ? "—" : `${shownPct} %`;
+                  const suffix =
+                    shownPct === null
+                      ? null
+                      : isRestante
+                        ? "libre"
+                        : picked?.kind === "5h"
+                          ? "5 h"
+                          : "7 d";
+
+                  return (
+                    <button
+                      key={account.id}
+                      type="button"
+                      className="pas-quota-item"
+                      data-testid="quota-item"
+                      data-account-id={account.id}
+                      onClick={onOpenAccounts}
+                      onMouseEnter={() => setQuotaPopAccountId(account.id)}
+                      onFocus={() => setQuotaPopAccountId(account.id)}
+                      onMouseLeave={() => setQuotaPopAccountId(null)}
+                      onBlur={() => setQuotaPopAccountId(null)}
+                      aria-label={suffix ? `${account.name}: ${label} (${suffix})` : `${account.name}: ${label}`}
+                    >
+                      <AgentLogo agent={logoAgent} size={14} />
+                      <span className="pas-quota-name">{account.name}</span>
+                      <b className={lc}>{label}</b>
+                      {suffix && <i className="pas-quota-win">{suffix}</i>}
+                      {quotaPopAccountId === account.id && renderQuotaTooltip(account, quota)}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <button
+              type="button"
+              className={`pas-sidebar-settings${settingsViewOpen ? " is-active" : ""}`}
+              aria-label="Ajustes"
+              aria-pressed={settingsViewOpen}
+              onClick={onOpenSettings}
+            >
+              <GearSix size={16} weight={settingsViewOpen ? "fill" : "regular"} aria-hidden="true" />
+              <span>Ajustes</span>
+            </button>
+          </div>
+        );
+      })()}
 
       {repoMenu && repoMenuPos && (
         <div
@@ -1628,6 +1802,10 @@ export function Sidebar({
             <span>{es.contextMenu.newSessionIn(repoMenu.project.name)}</span>
           </button>
 
+          {onOpenWorktree && <button type="button" role="menuitem" className="pas-menu-item" onClick={() => { const target = repoMenu.project; setRepoMenu(null); onOpenWorktree(target); }}>
+            <span>{es.contextMenu.openWorktree}</span>
+          </button>}
+
           <button
             type="button"
             role="menuitem"
@@ -1644,6 +1822,7 @@ export function Sidebar({
             <GitMerge size={16} className="pas-menu-ico" />
             <span>{es.contextMenu.worktrees}</span>
           </button>
+
 
           {onOpenPorts && (
             <button

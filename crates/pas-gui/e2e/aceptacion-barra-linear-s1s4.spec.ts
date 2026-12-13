@@ -22,7 +22,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { describe, it } from "vitest";
-import { E2EContext, addProjectViaUi, answerTrustIfAsked, openFakeAgentSessionViaUi } from "./helpers";
+import { E2EContext, addProjectViaUi, answerTrustIfAsked, openFakeAgentSessionViaUi, setQuotaStyle } from "./helpers";
 
 type B = WebdriverIO.Browser;
 function rpc(socketPath: string, method: string, params: unknown): Promise<any> {
@@ -53,6 +53,7 @@ describe("Barra lateral Linear S1-S4", () => {
       await addProjectViaUi(b, repo);
       for (let i = 0; i < 2; i++) { await openFakeAgentSessionViaUi(b, {}); await answerTrustIfAsked(b); }
       await b.pause(1_500);
+      await setQuotaStyle(b, "justa");
       const ids = (await b.execute(() => Array.from(new Set(Array.from(document.querySelectorAll(".pas-sidebar [data-session-id]")).map((e) => e.getAttribute("data-session-id")!))))) as string[];
       await rpc(ctx.socketPath, "session.hook", { id: ids[0], agent: "claude", event: "PermissionRequest", conversation_id: "c1" });
       await rpc(ctx.socketPath, "session.hook", { id: ids[1], agent: "claude", event: "UserPromptSubmit", conversation_id: "c2" });

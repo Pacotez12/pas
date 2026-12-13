@@ -51,13 +51,16 @@ describe("Barra lateral", () => {
       await openFakeAgentSessionViaUi(b);
       await answerTrustIfAsked(b);
 
-      // Vista por proyecto (2026-12-08, mockup barra-linear aprobado: carpeta gris en vez de avatar).
+      // Vista por proyecto (2026-12-13: vuelve la foto del dueño; sin dueño o si la foto no carga, carpeta gris).
       await setSidebarMode(b, "project");
-      await b.waitUntil(async () => (await b.$$(".pas-sidebar .pas-project-folder")).length >= 2, {
-        timeout: 5_000,
-        timeoutMsg: "las filas de proyecto no tienen carpeta",
-      });
-      expect((await b.$$('.pas-sidebar [data-testid="project-avatar"]')).length, "sin avatar de proyecto").toBe(0);
+      await b.waitUntil(async () => {
+        const folders = (await b.$$(".pas-sidebar .pas-project-folder")).length;
+        const avatars = (await b.$$('.pas-sidebar [data-testid="project-avatar"]')).length;
+        return folders >= 1 && folders + avatars >= 2;
+      }, { timeout: 5_000, timeoutMsg: "las filas de proyecto no tienen foto ni carpeta" });
+      for (const img of Array.from(await b.$$('.pas-sidebar img[data-testid="project-avatar"]'))) {
+        expect((await img.getAttribute("src")).toLowerCase()).toContain("github.com/example-org.png");
+      }
 
       // Filas (Tarea 4).
       expect(await css(b, ".pas-ses.is-active", "background-image"), "2026-12-08 rumbo Linear: fila activa neutra, sin degradado").not.toContain("linear-gradient");
@@ -66,7 +69,7 @@ describe("Barra lateral", () => {
         const el = document.querySelector(".pas-ses:not(.is-active):not(.is-compact)") as HTMLElement | null;
         return el ? { h: Math.round(el.getBoundingClientRect().height), r: getComputedStyle(el).borderRadius } : null;
       })) as { h: number; r: string } | null;
-      expect(normal.h).toBe(28); // 2026-12-08 rumbo Linear §2: filas de 28 px
+      expect(normal.h).toBe(30); // 2026-12-13 legibilidad a 1×: filas de 30 px (antes 28)
 
       // Ctrl+B: franja con repos.
       await b.execute(() => (document.activeElement as HTMLElement | null)?.blur()); // foco fuera de la terminal: ahí Ctrl+B es del shell

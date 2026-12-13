@@ -67,7 +67,8 @@ describe("Rumbo Linear: barra lateral densa", () => {
 
       // 1. Alto y un renglón.
       for (const r of m) {
-        if (Math.abs(r.h - 28) > 1) problems.push(`fila ${r.id.slice(0, 8)} mide ${r.h} px (se esperaba 28)`);
+        // 30 px desde la legibilidad a 1× (2026-12-13).
+        if (Math.abs(r.h - 30) > 1) problems.push(`fila ${r.id.slice(0, 8)} mide ${r.h} px (se esperaba 30)`);
         if (r.sub > 0) problems.push(`fila ${r.id.slice(0, 8)} tiene subtítulo visible`);
       }
       // 2. Columnas.
