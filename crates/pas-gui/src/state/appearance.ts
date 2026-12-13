@@ -16,6 +16,11 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   font_size: "normal",
   density: "comoda",
   app_icon: "dorado",
+  quota_style: "anillos",
+  quota_window: "justa",
+  quota_warn_percent: 80,
+  quota_show_collapsed: true,
+  quota_show_status_bar: false,
 };
 
 export const FONT_SIZE_PX: Record<AppearanceFontSize, number> = {
@@ -37,7 +42,7 @@ export interface ThemeOptionMeta {
 export const THEME_OPTIONS: readonly ThemeOptionMeta[] = [
   {
     id: "noche",
-    preview: { bg: "#08090c", side: "#0c0d11", mu: "#868b95", acc: DEFAULT_ACCENT },
+    preview: { bg: "#08090c", side: "#0c0d11", mu: "#8f949f", acc: DEFAULT_ACCENT },
   },
   {
     id: "grafito",
@@ -158,6 +163,10 @@ export function applyAppearance(
     root.classList.add("theme-transition-disabled");
 
     root.dataset.theme = effectiveTheme;
+    root.dataset.themeMode =
+      effectiveTheme === "claro" || (effectiveTheme === "personalizado" && settings.custom_theme?.mode === "light")
+        ? "light"
+        : "dark";
     root.dataset.density = settings.density;
     if (settings.theme === "personalizado" && settings.custom_theme) {
       for (const [token, value] of Object.entries(generateTheme(settings.custom_theme))) {
@@ -202,7 +211,9 @@ export function applyAppearance(
 
 export function defaultCustomTheme(): ThemeParams { return { ...THEME_PRESETS.noche }; }
 
-export function readTerminalThemeTokens(): {
+export function readTerminalThemeTokens(options?: {
+  backgroundToken?: "--bg" | "--term-bg";
+}): {
   background: string;
   foreground: string;
   cursor: string;
@@ -221,7 +232,12 @@ export function readTerminalThemeTokens(): {
     };
   }
   const style = window.getComputedStyle(document.documentElement);
-  const bg = style.getPropertyValue("--term-bg").trim() || style.getPropertyValue("--bg").trim() || "#050916";
+  const bgToken = options?.backgroundToken ?? "--term-bg";
+  const bg =
+    style.getPropertyValue(bgToken).trim() ||
+    style.getPropertyValue("--term-bg").trim() ||
+    style.getPropertyValue("--bg").trim() ||
+    "#050916";
   const fg = style.getPropertyValue("--term-fg").trim() || style.getPropertyValue("--tx").trim() || "#c8c8d2";
   const sel = style.getPropertyValue("--term-sel").trim() || "rgba(242, 207, 120, 0.22)";
   return {

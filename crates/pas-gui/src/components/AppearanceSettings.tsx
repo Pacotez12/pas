@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { Check, FileText, Palette, SlidersHorizontal } from "@phosphor-icons/react";
+import { Check, FileText, Gauge, Palette, SlidersHorizontal } from "@phosphor-icons/react";
 import {
   api,
   type AppIconVariant,
@@ -7,6 +7,9 @@ import {
   type AppearanceFontSize,
   type AppearanceSettings as AppearanceSettingsValue,
   type AppearanceTheme,
+  type QuotaStyle,
+  type QuotaWarnThreshold,
+  type QuotaWindowPref,
 } from "../api/pas";
 import { es } from "../i18n/es";
 import { AppIconPicker } from "./AppIconPicker";
@@ -22,7 +25,19 @@ import {
   resolveEffectiveTheme,
   defaultCustomTheme,
 } from "../state/appearance";
+import { resolveQuotaAppearance } from "../state/quotaDisplay";
 import { THEME_PRESETS, generateTheme, type ThemeParams } from "../state/themeGen";
+
+const QUOTA_STYLE_OPTIONS: readonly QuotaStyle[] = [
+  "justa",
+  "restante",
+  "barras",
+  "detalle",
+  "avisos",
+  "anillos",
+];
+const QUOTA_WINDOW_OPTIONS: readonly QuotaWindowPref[] = ["justa", "5h", "7d"];
+const QUOTA_WARN_OPTIONS: readonly QuotaWarnThreshold[] = [70, 80, 90];
 
 interface AppearanceSettingsProps {
   initialSettings?: AppearanceSettingsValue;
@@ -117,6 +132,16 @@ export function AppearanceSettings({ initialSettings, onChanged }: AppearanceSet
   }
 
   const effectiveTheme = resolveEffectiveTheme(settings, getSystemPrefersDark());
+  const quotaPrefs = resolveQuotaAppearance(settings);
+  const previewUsed = quotaPrefs.quota_window === "5h" ? 8 : 50;
+  const previewValue =
+    quotaPrefs.quota_style === "restante" ? 100 - previewUsed : previewUsed;
+  const previewSuffix =
+    quotaPrefs.quota_style === "restante"
+      ? "libre"
+      : quotaPrefs.quota_window === "5h"
+        ? "5 h"
+        : "7 d";
 
   return (
     <section className="pas-set-col" data-testid="settings-appearance">
@@ -298,6 +323,188 @@ export function AppearanceSettings({ initialSettings, onChanged }: AppearanceSet
       </div>
 
       <AppIconPicker value={settings.app_icon} onApply={selectAppIcon} />
+
+      <div className="pas-set-pan" data-testid="appearance-quota-panel">
+        <h4>
+          <Gauge size={16} aria-hidden="true" /> {es.appearance.quotaGroup}
+        </h4>
+        <p className="pas-set-hint">{es.appearance.quotaGroupDesc}</p>
+        <div className="pas-set-kv">
+          <div className="pas-set-row is-start">
+            <div className="pas-set-row-copy">
+              <b>{es.appearance.quotaStyleTitle}</b>
+              <span>{es.appearance.quotaStyleDesc}</span>
+            </div>
+            <div className="pas-quota-style-col">
+              <div
+                className="pas-seg-ctrl pas-quota-seg"
+                role="radiogroup"
+                aria-label={es.appearance.quotaStyleTitle}
+              >
+                {QUOTA_STYLE_OPTIONS.map((style) => {
+                  const selected = quotaPrefs.quota_style === style;
+                  return (
+                    <button
+                      key={style}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      className={`pas-seg-opt${selected ? " is-selected" : ""}`}
+                      onClick={() => commit({ quota_style: style })}
+                    >
+                      {es.appearance.quotaStyles[style]}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="pas-quota-preview" aria-hidden="true">
+                {quotaPrefs.quota_style === "barras" ? (
+                  <>
+                    <span className="pas-qp-item">
+                      <b>agy</b>
+                      <span className="pas-qp-bars">
+                        <s><i style={{ width: "8%" }} /></s>
+                        <s><i style={{ width: "41%" }} /></s>
+                      </span>
+                    </span>
+                    <span className="pas-qp-item">
+                      <b>Claude</b>
+                      <span className="pas-qp-bars">
+                        <s><i style={{ width: "19%" }} /></s>
+                        <s><i style={{ width: "50%" }} /></s>
+                      </span>
+                    </span>
+                  </>
+                ) : quotaPrefs.quota_style === "detalle" ? (
+                  <>
+                    <span className="pas-qp-item">
+                      <b>agy</b> <i>5 h</i> <span>8 %</span> <i>7 d</i> <span>41 %</span>
+                    </span>
+                    <span className="pas-qp-item">
+                      <b>Claude</b> <i>5 h</i> <span>19 %</span> <i>7 d</i> <span>50 %</span>
+                    </span>
+                  </>
+                ) : quotaPrefs.quota_style === "avisos" ? (
+                  <span className="pas-qp-item is-muted">
+                    Cuotas bien (avisa desde {quotaPrefs.quota_warn_percent} %)
+                  </span>
+                ) : quotaPrefs.quota_style === "anillos" ? (
+                  <>
+                    <span className="pas-qp-ring">73%</span>
+                    <span className="pas-qp-ring is-ok">21%</span>
+                    <span className="pas-qp-ring is-mid">52%</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="pas-qp-item">
+                      <b>agy</b> <span>8 %</span> <i>{quotaPrefs.quota_style === "restante" ? "libre" : "5 h"}</i>
+                    </span>
+                    <span className="pas-qp-item">
+                      <b>Claude</b> <span>{previewValue} %</span> <i>{previewSuffix}</i>
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="pas-set-row">
+            <div className="pas-set-row-copy">
+              <b>{es.appearance.quotaWindowTitle}</b>
+              <span>{es.appearance.quotaWindowDesc}</span>
+            </div>
+            <div
+              className="pas-seg-ctrl"
+              role="radiogroup"
+              aria-label={es.appearance.quotaWindowTitle}
+            >
+              {QUOTA_WINDOW_OPTIONS.map((win) => {
+                const selected = quotaPrefs.quota_window === win;
+                return (
+                  <button
+                    key={win}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    className={`pas-seg-opt${selected ? " is-selected" : ""}`}
+                    onClick={() => commit({ quota_window: win })}
+                  >
+                    {es.appearance.quotaWindows[win]}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="pas-set-row">
+            <div className="pas-set-row-copy">
+              <b>{es.appearance.quotaWarnTitle}</b>
+              <span>{es.appearance.quotaWarnDesc}</span>
+            </div>
+            <div
+              className="pas-seg-ctrl"
+              role="radiogroup"
+              aria-label={es.appearance.quotaWarnTitle}
+            >
+              {QUOTA_WARN_OPTIONS.map((pct) => {
+                const selected = quotaPrefs.quota_warn_percent === pct;
+                return (
+                  <button
+                    key={pct}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    className={`pas-seg-opt${selected ? " is-selected" : ""}`}
+                    onClick={() => commit({ quota_warn_percent: pct })}
+                  >
+                    {`${pct} %`}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="pas-set-row">
+            <div className="pas-set-row-copy">
+              <b>{es.appearance.quotaCollapsedTitle}</b>
+              <span>{es.appearance.quotaCollapsedDesc}</span>
+            </div>
+            <div className="pas-set-switch-wrap">
+              <button
+                type="button"
+                role="switch"
+                aria-label={es.appearance.quotaCollapsedTitle}
+                aria-checked={quotaPrefs.quota_show_collapsed}
+                className={`pas-set-tgl${quotaPrefs.quota_show_collapsed ? " is-on" : ""}`}
+                onClick={() =>
+                  commit({ quota_show_collapsed: !quotaPrefs.quota_show_collapsed })
+                }
+              />
+              <span>{es.appearance.quotaCollapsedAction}</span>
+            </div>
+          </div>
+
+          <div className="pas-set-row">
+            <div className="pas-set-row-copy">
+              <b>{es.appearance.quotaStatusBarTitle}</b>
+              <span>{es.appearance.quotaStatusBarDesc}</span>
+            </div>
+            <div className="pas-set-switch-wrap">
+              <button
+                type="button"
+                role="switch"
+                aria-label={es.appearance.quotaStatusBarTitle}
+                aria-checked={quotaPrefs.quota_show_status_bar}
+                className={`pas-set-tgl${quotaPrefs.quota_show_status_bar ? " is-on" : ""}`}
+                onClick={() =>
+                  commit({ quota_show_status_bar: !quotaPrefs.quota_show_status_bar })
+                }
+              />
+              <span>{es.appearance.quotaStatusBarAction}</span>
+            </div>
+          </div>
+        </div>
+      </div>
 
       {error && (
         <p className="pas-set-warn-line" role="alert">
