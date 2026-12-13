@@ -99,6 +99,10 @@ pub const METHOD_CHECKPOINT_PLAN: &str = "checkpoint.plan";
 pub const METHOD_CHECKPOINT_RESTORE: &str = "checkpoint.restore";
 pub const METHOD_CHECKPOINT_NOTE: &str = "checkpoint.note";
 pub const METHOD_DIFF_GET: &str = "diff.get";
+pub const METHOD_REPO_GH_ACCOUNTS: &str = "repo.gh_accounts";
+pub const METHOD_REPO_GH_REPOS: &str = "repo.gh_repos";
+pub const METHOD_REPO_INSPECT: &str = "repo.inspect";
+pub const METHOD_REPO_ASSOCIATE: &str = "repo.associate";
 pub const METHOD_NOTES_LIST: &str = "notes.list";
 pub const METHOD_NOTES_CREATE: &str = "notes.create";
 pub const METHOD_NOTES_UPDATE: &str = "notes.update";
@@ -188,6 +192,7 @@ pub const ERR_EDITOR_NOT_FOUND: i32 = 1029;
 pub const ERR_OPEN_FAILED: i32 = 1030;
 pub const ERR_DEPTH_LIMIT: i32 = 1031;
 pub const ERR_NO_CHECKPOINTS: i32 = 1032;
+pub const ERR_ORIGIN_EXISTS: i32 = 1033;
 pub const ERR_SESSION_ACCOUNT_MISSING: i32 = -32010;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -544,6 +549,72 @@ pub struct ProjectInfo {
     pub group_pinned: bool,
     #[serde(default)]
     pub remote_owner: Option<String>,
+    #[serde(default)]
+    pub has_origin: bool,
+    #[serde(default)]
+    pub nested_in_repo: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GhAccount {
+    pub login: String,
+    pub host: String,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GhRepo {
+    pub name_with_owner: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub is_private: bool,
+    #[serde(default)]
+    pub pushed_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoGhReposParams {
+    pub account: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RepoFolderState {
+    Empty,
+    HasFiles,
+    HasOrigin,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoInspectResult {
+    pub project_id: String,
+    pub path: PathBuf,
+    pub folder_state: RepoFolderState,
+    #[serde(default)]
+    pub origin_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoAssociateParams {
+    pub project_id: String,
+    pub repo: String,
+    #[serde(default)]
+    pub replace_origin: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RepoAssociateMode {
+    Cloned,
+    Connected,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoAssociateResult {
+    pub project: ProjectInfo,
+    pub mode: RepoAssociateMode,
+    pub origin_url: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

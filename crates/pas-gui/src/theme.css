@@ -7060,3 +7060,122 @@ html.pas-reduced-motion .pas-qedge-pop {
   background: color-mix(in srgb, var(--acc-ink) 22%, transparent);
   color: var(--acc-ink);
 }
+
+/* Diálogo Asociar a repo */
+.pas-assoc-card .pas-wt-dialog-note {
+  margin: 4px 0 12px;
+}
+
+.pas-assoc-account-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.pas-assoc-lbl {
+  color: var(--mu);
+  font-size: var(--fs-sm);
+  min-width: 50px;
+}
+
+.pas-assoc-account {
+  color: var(--tx);
+}
+
+.pas-assoc-help {
+  color: var(--mu);
+  font-size: var(--fs-sm);
+}
+
+.pas-assoc-help code,
+.pas-assoc-note code,
+.pas-assoc-dest-copy code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  color: var(--tx);
+}
+
+.pas-assoc-row {
+  gap: 10px;
+  transition: background-color 120ms var(--ease-out);
+}
+
+.pas-assoc-lock {
+  flex: none;
+  color: var(--mu);
+}
+
+.pas-assoc-desc {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mu);
+  font-size: var(--fs-sm);
+}
+
+.pas-assoc-priv {
+  flex: none;
+  color: var(--mu);
+  font-size: var(--fs-sm);
+}
+
+.pas-assoc-time {
+  flex: none;
+  color: var(--mu);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.pas-assoc-dest-copy {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+  line-height: 1.4;
+}
+
+.pas-assoc-note {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--surf2);
+  color: var(--mu);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.pas-assoc-card .pas-dialog-actions .pas-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pas-assoc-card .pas-dialog-actions kbd {
+  margin-left: 2px;
+  color: color-mix(in srgb, currentColor 65%, transparent);
+  font-size: var(--fs-xs);
+  font-family: var(--font-mono);
+}
+
+.pas-assoc-card .pas-dialog-actions .pas-btn.is-primary kbd {
+  min-height: 0;
+  padding: 2px 5px;
+  border: 0;
+  box-shadow: none;
+  line-height: 1;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--acc-ink) 22%, transparent);
+  color: var(--acc-ink);
+}
+
+@keyframes pas-assoc-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.pas-assoc-spin {
+  animation: pas-assoc-spin 700ms linear infinite;
+}

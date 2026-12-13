@@ -512,6 +512,36 @@ export interface ProjectInfo {
   group_id: string;
   group_pinned: boolean;
   remote_owner?: string | null;
+  has_origin?: boolean;
+  nested_in_repo?: boolean;
+}
+
+export interface GhAccount {
+  login: string;
+  host: string;
+  active: boolean;
+}
+
+export interface GhRepo {
+  name_with_owner: string;
+  description: string;
+  is_private: boolean;
+  pushed_at: string;
+}
+
+export type RepoFolderState = "empty" | "has_files" | "has_origin";
+
+export interface RepoInspectResult {
+  project_id: string;
+  path: string;
+  folder_state: RepoFolderState;
+  origin_url: string | null;
+}
+
+export interface RepoAssociateResult {
+  project: ProjectInfo;
+  mode: "cloned" | "connected";
+  origin_url: string;
 }
 
 export interface GroupInfo {
@@ -735,6 +765,21 @@ export const api = {
   moveProject: (id: string, groupId: string) =>
     invoke<ProjectInfo>("move_project", { id, groupId }),
   unpinProject: (id: string) => invoke<ProjectInfo>("unpin_project", { id }),
+  repoGhAccounts: () => invoke<GhAccount[]>("repo_gh_accounts"),
+  repoGhRepos: (account: string) =>
+    invoke<GhRepo[]>("repo_gh_repos", { account }),
+  repoInspect: (id: string) =>
+    invoke<RepoInspectResult>("repo_inspect", { id }),
+  repoAssociate: (params: {
+    projectId: string;
+    repo: string;
+    replaceOrigin?: boolean;
+  }) =>
+    invoke<RepoAssociateResult>("repo_associate", {
+      projectId: params.projectId,
+      repo: params.repo,
+      replaceOrigin: params.replaceOrigin ?? false,
+    }),
 
   listGroups: () => invoke<GroupInfo[]>("list_groups"),
   createGroup: (name: string) => invoke<GroupInfo>("create_group", { name }),

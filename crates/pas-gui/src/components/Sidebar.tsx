@@ -65,6 +65,8 @@ import {
 import { ownerAvatarUrl } from "../state/projectAvatar";
 import { quotaPillLabel } from "../state/accounts";
 import { AgentLogo } from "./AgentLogo";
+import { GithubMark } from "./AssociateRepoDialog";
+import { canAssociateRepo } from "../state/associateRepo";
 import { SessionStateIndicator, StateIcon } from "./SessionStateIndicator";
 import { flipDeltas, playFlip, prefersReducedMotion } from "../state/motion";
 import {
@@ -122,6 +124,7 @@ interface SidebarProps {
   onRemoveProject: (project: ProjectInfo) => void;
   onOpenWorktrees: (project: ProjectInfo) => void;
   onOpenWorktree?: (project: ProjectInfo) => void;
+  onAssociateRepo?: (project: ProjectInfo) => void;
   onOpenPorts?: (project: ProjectInfo) => void;
   onOpenSetup?: (project: ProjectInfo) => void;
   onRenameGroup: (group: GroupInfo) => void;
@@ -278,6 +281,223 @@ function ProjectAvatar({
   );
 }
 
+interface RepoContextMenuProps {
+  project: ProjectInfo;
+  pos: { left: number; top: number };
+  showMoveSubmenu: boolean;
+  onHoverItem: () => void;
+  onToggleMoveSubmenu: (open?: boolean) => void;
+  onOpenPath: (target: OpenTarget) => void;
+  onCopyPath: () => void;
+  onNewSession: () => void;
+  onOpenWorktree?: () => void;
+  onOpenWorktrees: () => void;
+  onAssociateRepo?: () => void;
+  onOpenPorts?: () => void;
+  onOpenSetup?: () => void;
+  onRename: () => void;
+  onUnpin: () => void;
+  onRemove: () => void;
+}
+
+export function RepoContextMenu({
+  project,
+  pos,
+  showMoveSubmenu,
+  onHoverItem,
+  onToggleMoveSubmenu,
+  onOpenPath,
+  onCopyPath,
+  onNewSession,
+  onOpenWorktree,
+  onOpenWorktrees,
+  onAssociateRepo,
+  onOpenPorts,
+  onOpenSetup,
+  onRename,
+  onUnpin,
+  onRemove,
+}: RepoContextMenuProps) {
+  const showAssociate = canAssociateRepo(project);
+  return (
+    <div
+      className="pas-menu pas-project-menu"
+      role="menu"
+      style={{ left: pos.left, top: pos.top }}
+      onMouseDown={(e) => e.stopPropagation()}
+    >
+      <button
+        type="button"
+        role="menuitem"
+        className="pas-menu-item"
+        onMouseEnter={onHoverItem}
+        onClick={() => onOpenPath("editor")}
+      >
+        <Code size={16} className="pas-menu-ico" />
+        <span>{es.contextMenu.openInEditor}</span>
+        <kbd className="pas-menu-kbd">{es.contextMenu.openInEditorShortcut}</kbd>
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        className="pas-menu-item"
+        onMouseEnter={onHoverItem}
+        onClick={() => onOpenPath("files")}
+      >
+        <FolderOpen size={16} className="pas-menu-ico" />
+        <span>{es.contextMenu.openInFiles}</span>
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        className="pas-menu-item"
+        onMouseEnter={onHoverItem}
+        onClick={() => onOpenPath("terminal")}
+      >
+        <Terminal size={16} className="pas-menu-ico" />
+        <span>{es.contextMenu.openInTerminal}</span>
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        className="pas-menu-item"
+        onMouseEnter={onHoverItem}
+        onClick={onCopyPath}
+      >
+        <Copy size={16} className="pas-menu-ico" />
+        <span>{es.contextMenu.copyPath}</span>
+      </button>
+
+      <div className="pas-menu-sep" />
+
+      <button
+        type="button"
+        role="menuitem"
+        className="pas-menu-item"
+        onMouseEnter={onHoverItem}
+        onClick={onNewSession}
+      >
+        <Plus size={16} className="pas-menu-ico" />
+        <span>{es.contextMenu.newSessionIn(project.name)}</span>
+      </button>
+
+      {onOpenWorktree && (
+        <button
+          type="button"
+          role="menuitem"
+          className="pas-menu-item"
+          onClick={onOpenWorktree}
+        >
+          <span>{es.contextMenu.openWorktree}</span>
+        </button>
+      )}
+
+      <button
+        type="button"
+        role="menuitem"
+        className="pas-menu-item"
+        onMouseEnter={onHoverItem}
+        onClick={onOpenWorktrees}
+      >
+        <GitMerge size={16} className="pas-menu-ico" />
+        <span>{es.contextMenu.worktrees}</span>
+      </button>
+
+      {showAssociate && (
+        <button
+          type="button"
+          role="menuitem"
+          className="pas-menu-item"
+          onMouseEnter={onHoverItem}
+          onClick={() => onAssociateRepo?.()}
+        >
+          <span className="pas-menu-ico">
+            <GithubMark size={15} />
+          </span>
+          <span>{es.contextMenu.associateRepo}</span>
+        </button>
+      )}
+
+      {onOpenPorts && (
+        <button
+          type="button"
+          role="menuitem"
+          className="pas-menu-item"
+          onMouseEnter={onHoverItem}
+          onClick={onOpenPorts}
+        >
+          <SquaresFour size={16} className="pas-menu-ico" />
+          <span>{es.contextMenu.ports}</span>
+        </button>
+      )}
+
+      {onOpenSetup && (
+        <button
+          type="button"
+          role="menuitem"
+          className="pas-menu-item"
+          onMouseEnter={onHoverItem}
+          onClick={onOpenSetup}
+        >
+          <Wrench size={16} className="pas-menu-ico" />
+          <span>Preparar worktrees…</span>
+        </button>
+      )}
+
+      <button
+        type="button"
+        role="menuitem"
+        className="pas-menu-item"
+        onMouseEnter={onHoverItem}
+        onClick={onRename}
+      >
+        <PencilSimple size={16} className="pas-menu-ico" />
+        <span>{es.contextMenu.rename}</span>
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        className={`pas-menu-item${showMoveSubmenu ? " is-active" : ""}`}
+        onMouseEnter={() => onToggleMoveSubmenu(true)}
+        onClick={() => onToggleMoveSubmenu()}
+      >
+        <FolderOpen size={16} className="pas-menu-ico" />
+        <span>{es.contextMenu.moveToGroup}</span>
+        <CaretRight size={16} style={{ marginLeft: "auto", color: "var(--mu)" }} />
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        className={`pas-menu-item${!project.group_pinned ? " is-muted" : ""}`}
+        disabled={!project.group_pinned}
+        onMouseEnter={onHoverItem}
+        onClick={onUnpin}
+      >
+        <ArrowUUpLeft size={16} className="pas-menu-ico" />
+        <span>{es.contextMenu.returnToAutoGroup}</span>
+      </button>
+
+      <div className="pas-menu-sep" />
+
+      <button
+        type="button"
+        role="menuitem"
+        className="pas-menu-item is-danger"
+        onMouseEnter={onHoverItem}
+        onClick={onRemove}
+      >
+        <Trash size={16} className="pas-menu-ico" />
+        <span>{es.contextMenu.removeFromPas}</span>
+      </button>
+    </div>
+  );
+}
+
 export function Sidebar({
   groups,
   projects,
@@ -317,6 +537,7 @@ export function Sidebar({
   onRemoveProject,
   onOpenWorktrees,
   onOpenWorktree,
+  onAssociateRepo,
   onOpenPorts,
   onOpenSetup,
   onRenameGroup,
@@ -606,7 +827,12 @@ export function Sidebar({
   }
 
   const repoMenuPos = repoMenu
-    ? clampMenuPosition(repoMenu.x, repoMenu.y, 260, 340)
+    ? clampMenuPosition(
+        repoMenu.x,
+        repoMenu.y,
+        260,
+        canAssociateRepo(repoMenu.project) ? 370 : 340,
+      )
     : null;
   const submenuPos =
     repoMenu && repoMenuPos && repoMenu.showMoveSubmenu
@@ -1708,232 +1934,91 @@ export function Sidebar({
       })()}
 
       {repoMenu && repoMenuPos && (
-        <div
-          className="pas-menu pas-project-menu"
-          role="menu"
-          style={{ left: repoMenuPos.left, top: repoMenuPos.top }}
-          onMouseDown={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            role="menuitem"
-            className="pas-menu-item"
-            onMouseEnter={() =>
-              setRepoMenu((cur) => (cur ? { ...cur, showMoveSubmenu: false } : null))
-            }
-            onClick={() => {
-              const target = repoMenu.project;
-              setRepoMenu(null);
-              onOpenProjectPath(target, "editor");
-            }}
-          >
-            <Code size={16} className="pas-menu-ico" />
-            <span>{es.contextMenu.openInEditor}</span>
-            <kbd className="pas-menu-kbd">{es.contextMenu.openInEditorShortcut}</kbd>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            className="pas-menu-item"
-            onMouseEnter={() =>
-              setRepoMenu((cur) => (cur ? { ...cur, showMoveSubmenu: false } : null))
-            }
-            onClick={() => {
-              const target = repoMenu.project;
-              setRepoMenu(null);
-              onOpenProjectPath(target, "files");
-            }}
-          >
-            <FolderOpen size={16} className="pas-menu-ico" />
-            <span>{es.contextMenu.openInFiles}</span>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            className="pas-menu-item"
-            onMouseEnter={() =>
-              setRepoMenu((cur) => (cur ? { ...cur, showMoveSubmenu: false } : null))
-            }
-            onClick={() => {
-              const target = repoMenu.project;
-              setRepoMenu(null);
-              onOpenProjectPath(target, "terminal");
-            }}
-          >
-            <Terminal size={16} className="pas-menu-ico" />
-            <span>{es.contextMenu.openInTerminal}</span>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            className="pas-menu-item"
-            onMouseEnter={() =>
-              setRepoMenu((cur) => (cur ? { ...cur, showMoveSubmenu: false } : null))
-            }
-            onClick={() => {
-              const target = repoMenu.project;
-              setRepoMenu(null);
-              onCopyPath(target.path);
-            }}
-          >
-            <Copy size={16} className="pas-menu-ico" />
-            <span>{es.contextMenu.copyPath}</span>
-          </button>
-
-          <div className="pas-menu-sep" />
-
-          <button
-            type="button"
-            role="menuitem"
-            className="pas-menu-item"
-            onMouseEnter={() =>
-              setRepoMenu((cur) => (cur ? { ...cur, showMoveSubmenu: false } : null))
-            }
-            onClick={() => {
-              const target = repoMenu.project;
-              setRepoMenu(null);
-              onNewSessionForProject(target);
-            }}
-          >
-            <Plus size={16} className="pas-menu-ico" />
-            <span>{es.contextMenu.newSessionIn(repoMenu.project.name)}</span>
-          </button>
-
-          {onOpenWorktree && <button type="button" role="menuitem" className="pas-menu-item" onClick={() => { const target = repoMenu.project; setRepoMenu(null); onOpenWorktree(target); }}>
-            <span>{es.contextMenu.openWorktree}</span>
-          </button>}
-
-          <button
-            type="button"
-            role="menuitem"
-            className="pas-menu-item"
-            onMouseEnter={() =>
-              setRepoMenu((cur) => (cur ? { ...cur, showMoveSubmenu: false } : null))
-            }
-            onClick={() => {
-              const target = repoMenu.project;
-              setRepoMenu(null);
-              onOpenWorktrees(target);
-            }}
-          >
-            <GitMerge size={16} className="pas-menu-ico" />
-            <span>{es.contextMenu.worktrees}</span>
-          </button>
-
-
-          {onOpenPorts && (
-            <button
-              type="button"
-              role="menuitem"
-              className="pas-menu-item"
-              onMouseEnter={() =>
-                setRepoMenu((cur) => (cur ? { ...cur, showMoveSubmenu: false } : null))
-              }
-              onClick={() => {
-                const target = repoMenu.project;
-                setRepoMenu(null);
-                onOpenPorts(target);
-              }}
-            >
-              <SquaresFour size={16} className="pas-menu-ico" />
-              <span>{es.contextMenu.ports}</span>
-            </button>
-          )}
-
-          {onOpenSetup && (
-            <button
-              type="button"
-              role="menuitem"
-              className="pas-menu-item"
-              onMouseEnter={() =>
-                setRepoMenu((cur) => (cur ? { ...cur, showMoveSubmenu: false } : null))
-              }
-              onClick={() => {
-                const target = repoMenu.project;
-                setRepoMenu(null);
-                onOpenSetup(target);
-              }}
-            >
-              <Wrench size={16} className="pas-menu-ico" />
-              <span>Preparar worktrees…</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            role="menuitem"
-            className="pas-menu-item"
-            onMouseEnter={() =>
-              setRepoMenu((cur) => (cur ? { ...cur, showMoveSubmenu: false } : null))
-            }
-            onClick={() => {
-              const target = repoMenu.project;
-              setRepoMenu(null);
-              onRenameProject(target);
-            }}
-          >
-            <PencilSimple size={16} className="pas-menu-ico" />
-            <span>{es.contextMenu.rename}</span>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            className={`pas-menu-item${repoMenu.showMoveSubmenu ? " is-active" : ""}`}
-            onMouseEnter={() =>
-              setRepoMenu((cur) => (cur ? { ...cur, showMoveSubmenu: true } : null))
-            }
-            onClick={() =>
-              setRepoMenu((cur) =>
-                cur ? { ...cur, showMoveSubmenu: !cur.showMoveSubmenu } : null,
-              )
-            }
-          >
-            <FolderOpen size={16} className="pas-menu-ico" />
-            <span>{es.contextMenu.moveToGroup}</span>
-            <CaretRight size={16} style={{ marginLeft: "auto", color: "var(--mu)" }} />
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            className={`pas-menu-item${!repoMenu.project.group_pinned ? " is-muted" : ""}`}
-            disabled={!repoMenu.project.group_pinned}
-            onMouseEnter={() =>
-              setRepoMenu((cur) => (cur ? { ...cur, showMoveSubmenu: false } : null))
-            }
-            onClick={() => {
-              const id = repoMenu.project.id;
-              setRepoMenu(null);
-              onUnpinProject(id);
-            }}
-          >
-            <ArrowUUpLeft size={16} className="pas-menu-ico" />
-            <span>{es.contextMenu.returnToAutoGroup}</span>
-          </button>
-
-          <div className="pas-menu-sep" />
-
-          <button
-            type="button"
-            role="menuitem"
-            className="pas-menu-item is-danger"
-            onMouseEnter={() =>
-              setRepoMenu((cur) => (cur ? { ...cur, showMoveSubmenu: false } : null))
-            }
-            onClick={() => {
-              const target = repoMenu.project;
-              setRepoMenu(null);
-              onRemoveProject(target);
-            }}
-          >
-            <Trash size={16} className="pas-menu-ico" />
-            <span>{es.contextMenu.removeFromPas}</span>
-          </button>
-        </div>
+        <RepoContextMenu
+          project={repoMenu.project}
+          pos={repoMenuPos}
+          showMoveSubmenu={repoMenu.showMoveSubmenu}
+          onHoverItem={() =>
+            setRepoMenu((cur) => (cur ? { ...cur, showMoveSubmenu: false } : null))
+          }
+          onToggleMoveSubmenu={(open) =>
+            setRepoMenu((cur) =>
+              cur
+                ? {
+                    ...cur,
+                    showMoveSubmenu: open ?? !cur.showMoveSubmenu,
+                  }
+                : null,
+            )
+          }
+          onOpenPath={(openTarget) => {
+            const target = repoMenu.project;
+            setRepoMenu(null);
+            onOpenProjectPath(target, openTarget);
+          }}
+          onCopyPath={() => {
+            const target = repoMenu.project;
+            setRepoMenu(null);
+            onCopyPath(target.path);
+          }}
+          onNewSession={() => {
+            const target = repoMenu.project;
+            setRepoMenu(null);
+            onNewSessionForProject(target);
+          }}
+          onOpenWorktree={
+            onOpenWorktree
+              ? () => {
+                  const target = repoMenu.project;
+                  setRepoMenu(null);
+                  onOpenWorktree(target);
+                }
+              : undefined
+          }
+          onOpenWorktrees={() => {
+            const target = repoMenu.project;
+            setRepoMenu(null);
+            onOpenWorktrees(target);
+          }}
+          onAssociateRepo={() => {
+            const target = repoMenu.project;
+            setRepoMenu(null);
+            onAssociateRepo?.(target);
+          }}
+          onOpenPorts={
+            onOpenPorts
+              ? () => {
+                  const target = repoMenu.project;
+                  setRepoMenu(null);
+                  onOpenPorts(target);
+                }
+              : undefined
+          }
+          onOpenSetup={
+            onOpenSetup
+              ? () => {
+                  const target = repoMenu.project;
+                  setRepoMenu(null);
+                  onOpenSetup(target);
+                }
+              : undefined
+          }
+          onRename={() => {
+            const target = repoMenu.project;
+            setRepoMenu(null);
+            onRenameProject(target);
+          }}
+          onUnpin={() => {
+            const id = repoMenu.project.id;
+            setRepoMenu(null);
+            onUnpinProject(id);
+          }}
+          onRemove={() => {
+            const target = repoMenu.project;
+            setRepoMenu(null);
+            onRemoveProject(target);
+          }}
+        />
       )}
 
       {repoMenu && submenuPos && (

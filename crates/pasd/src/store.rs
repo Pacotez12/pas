@@ -12,8 +12,8 @@ use crate::checkpoint::CheckpointRef;
 
 use crate::hooks_install::FileSnapshot;
 use crate::remote::{
-    github_owner_from_remote_key, read_origin_github_owner, read_origin_remote_key,
-    repo_name_from_remote_key,
+    github_owner_from_remote_key, has_origin_remote, is_nested_in_parent_repo,
+    read_origin_github_owner, read_origin_remote_key, repo_name_from_remote_key,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -225,6 +225,8 @@ impl Store {
                     .unwrap_or_else(|| "proyecto".into())
             });
 
+        let has_origin = has_origin_remote(&canonical);
+        let nested_in_repo = is_nested_in_parent_repo(&canonical);
         let remote_key = read_origin_remote_key(&canonical);
         let remote_owner = remote_key.as_deref().and_then(github_owner_from_remote_key);
         let path_str = canonical.to_string_lossy().into_owned();
@@ -264,6 +266,8 @@ impl Store {
             group_id,
             group_pinned: false,
             remote_owner,
+            has_origin,
+            nested_in_repo,
         })
     }
 
@@ -283,7 +287,7 @@ impl Store {
             list
         };
         for project in &mut projects {
-            project.remote_owner = read_origin_github_owner(&project.path);
+            hydrate_project_git(project);
         }
         Ok(projects)
     }
@@ -299,7 +303,7 @@ impl Store {
             .optional()?
             .ok_or_else(|| StoreError::ProjectNotFound { id: id.to_string() })?
         };
-        project.remote_owner = read_origin_github_owner(&project.path);
+        hydrate_project_git(&mut project);
         Ok(project)
     }
 
@@ -366,7 +370,7 @@ impl Store {
             tx.commit()?;
             project
         };
-        project.remote_owner = read_origin_github_owner(&project.path);
+        hydrate_project_git(&mut project);
         Ok(project)
     }
 
@@ -402,7 +406,7 @@ impl Store {
             tx.commit()?;
             updated
         };
-        updated.remote_owner = read_origin_github_owner(&updated.path);
+        hydrate_project_git(&mut updated);
         Ok(updated)
     }
 
@@ -422,6 +426,8 @@ impl Store {
             }
         };
 
+        let has_origin = has_origin_remote(&project_path);
+        let nested_in_repo = is_nested_in_parent_repo(&project_path);
         let remote_key = read_origin_remote_key(&project_path);
         let remote_owner = remote_key.as_deref().and_then(github_owner_from_remote_key);
 
@@ -471,7 +477,18 @@ impl Store {
             updated
         };
         updated.remote_owner = remote_owner;
+        updated.has_origin = has_origin;
+        updated.nested_in_repo = nested_in_repo;
         Ok(updated)
+    }
+
+    /// Actualiza el grupo automático de un proyecto si no está fijado manualmente tras asociar un remoto.
+    pub fn sync_project_remote_group(&self, id: &str) -> Result<ProjectInfo, StoreError> {
+        let current = self.get_project(id)?;
+        if current.group_pinned {
+            return Ok(current);
+        }
+        self.unpin_project(id)
     }
 
     pub fn list_groups(&self) -> Result<Vec<GroupInfo>, StoreError> {
@@ -1552,7 +1569,15 @@ fn map_project_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectInfo> {
         group_id: row.get(3)?,
         group_pinned: pinned != 0,
         remote_owner: None,
+        has_origin: false,
+        nested_in_repo: false,
     })
+}
+
+fn hydrate_project_git(project: &mut ProjectInfo) {
+    project.remote_owner = read_origin_github_owner(&project.path);
+    project.has_origin = has_origin_remote(&project.path);
+    project.nested_in_repo = is_nested_in_parent_repo(&project.path);
 }
 
 fn map_group_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<GroupInfo> {

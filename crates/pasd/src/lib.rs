@@ -27,6 +27,7 @@ pub mod proctree;
 pub mod quota;
 pub mod recurring;
 pub mod remote;
+pub mod repo_associate;
 pub mod rpc;
 pub mod send_profile;
 pub mod server;

@@ -243,6 +243,8 @@ fn stage2_types_roundtrip() {
         group_id: "g1".into(),
         group_pinned: false,
         remote_owner: None,
+        has_origin: false,
+        nested_in_repo: false,
     };
     assert_eq!(
         serde_json::from_str::<ProjectInfo>(&serde_json::to_string(&proj).unwrap()).unwrap(),

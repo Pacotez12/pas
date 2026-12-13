@@ -24,6 +24,7 @@ import {
   type WorktreeStatus,
 } from "./api/pas";
 import { AccountsView } from "./components/AccountsView";
+import { AssociateRepoDialog } from "./components/AssociateRepoDialog";
 import { CommandPalette } from "./components/CommandPalette";
 import {
   NewSessionDialog,
@@ -305,6 +306,7 @@ export function App() {
   >(() => new Map());
   const [worktreesLoading, setWorktreesLoading] = useState(false);
   const [openWorktreeProject, setOpenWorktreeProject] = useState<ProjectInfo | null>(null);
+  const [associateRepoProject, setAssociateRepoProject] = useState<ProjectInfo | null>(null);
   const [openWorktreeBranches, setOpenWorktreeBranches] = useState<WorktreeBranch[]>([]);
   const [openWorktreeRoot, setOpenWorktreeRoot] = useState<string | null>(null);
   const [openWorktreeLoading, setOpenWorktreeLoading] = useState(false);
@@ -1854,6 +1856,7 @@ export function App() {
             void handleOpenWorktrees(project);
           }}
           onOpenWorktree={(project) => { void handleOpenWorktreeDialog(project); }}
+          onAssociateRepo={(project) => setAssociateRepoProject(project)}
           onOpenPorts={(project) => {
             setPortsSettingsProjectId(project.id);
             void refreshProjectWorktrees(project.id).catch(() => {});
@@ -2350,6 +2353,17 @@ export function App() {
         onOpen={handleOpenSelectedWorktree}
         accounts={accounts}
         worktreesRoot={openWorktreeRoot}
+      />
+
+      <AssociateRepoDialog
+        project={associateRepoProject}
+        onClose={() => {
+          setAssociateRepoProject(null);
+          setExtraFocusTick((n) => n + 1);
+        }}
+        onAssociated={async () => {
+          await refreshProjectsAndGroups();
+        }}
       />
 
       <PortsSettings

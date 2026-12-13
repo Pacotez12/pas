@@ -32,7 +32,8 @@ use pas_core::protocol::{
     METHOD_RECURRING_CREATE, METHOD_RECURRING_DELETE, METHOD_RECURRING_LIST,
     METHOD_RECURRING_PREVIEW, METHOD_RECURRING_RUN_NOW, METHOD_RECURRING_SET_ENABLED,
     METHOD_RECURRING_SKIP_NEXT, METHOD_RECURRING_TRY, METHOD_RECURRING_UPDATE,
-    METHOD_RECURRING_WEEK, METHOD_SESSION_CREATE, METHOD_SESSION_HOOK, METHOD_SESSION_INPUT,
+    METHOD_RECURRING_WEEK, METHOD_REPO_ASSOCIATE, METHOD_REPO_GH_ACCOUNTS, METHOD_REPO_GH_REPOS,
+    METHOD_REPO_INSPECT, METHOD_SESSION_CREATE, METHOD_SESSION_HOOK, METHOD_SESSION_INPUT,
     METHOD_SESSION_KEEP, METHOD_SESSION_KILL, METHOD_SESSION_LIST, METHOD_SESSION_READ,
     METHOD_SESSION_REMOVE, METHOD_SESSION_RENAME, METHOD_SESSION_RESIZE, METHOD_SESSION_RESUME,
     METHOD_SESSION_SEND, METHOD_SESSION_SNAPSHOT, METHOD_SESSION_TO_CHAT, METHOD_SESSION_WAIT,
@@ -51,14 +52,15 @@ use pas_core::protocol::{
     NotesUpdateParams, OpenExistsParams, OpenPathParams, PingResult, PortsGetParams,
     PortsSetParams, PortsUnwatchParams, PortsWatchParams, ProjectAddParams, ProjectMoveParams,
     ProjectRenameParams, QuickListParams, QuickPlaceParams, QuotaRefreshStateParams,
-    QuotaReportParams, ReadParams, ReadResult, Request, ResizeParams, Response, ResumeParams,
-    RpcError, SendParams, SendResult, SessionRenameParams, SetupGetParams, SetupRetryParams,
-    SetupSaveParams, SetupSessionParams, SetupTrustParams, SnapshotResult, SshAnswerParams,
-    SshAskpassParams, SshAskpassResult, SshHostAddParams, SshHostUpdateParams, SshOpenVscodeParams,
-    SshTerminalOpenParams, SshTunnelAddParams, SshTunnelIdParams, SshUploadParams,
-    TerminalImportApplyParams, UsageQueryParams, UsageRescanParams, WaitParams,
-    WorkerControlParams, WorktreeBranchesParams, WorktreeCreateParams, WorktreeFetchParams,
-    WorktreeListParams, WorktreeRemoveParams, WorktreeSuggestBranchParams,
+    QuotaReportParams, ReadParams, ReadResult, RepoAssociateParams, RepoGhReposParams, Request,
+    ResizeParams, Response, ResumeParams, RpcError, SendParams, SendResult, SessionRenameParams,
+    SetupGetParams, SetupRetryParams, SetupSaveParams, SetupSessionParams, SetupTrustParams,
+    SnapshotResult, SshAnswerParams, SshAskpassParams, SshAskpassResult, SshHostAddParams,
+    SshHostUpdateParams, SshOpenVscodeParams, SshTerminalOpenParams, SshTunnelAddParams,
+    SshTunnelIdParams, SshUploadParams, TerminalImportApplyParams, UsageQueryParams,
+    UsageRescanParams, WaitParams, WorkerControlParams, WorktreeBranchesParams,
+    WorktreeCreateParams, WorktreeFetchParams, WorktreeListParams, WorktreeRemoveParams,
+    WorktreeSuggestBranchParams,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -1043,6 +1045,95 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
                 .unpin_project(&params.id)
                 .map_err(store_error_to_rpc)?;
             ok_json(project)
+        }
+        METHOD_REPO_GH_ACCOUNTS => {
+            let cwd = mgr
+                .open_env()
+                .home_dir
+                .clone()
+                .unwrap_or_else(|| std::path::PathBuf::from("."));
+            let accounts = tokio::task::spawn_blocking(move || {
+                crate::repo_associate::list_gh_accounts(&crate::pr::gh::SystemGh, &cwd)
+            })
+            .await
+            .map_err(|_| RpcError {
+                code: -32603,
+                message: "No pude consultar las cuentas de GitHub. Volvé a intentar.".into(),
+            })?
+            .map_err(crate::repo_associate::RepoAssociateError::into_rpc_error)?;
+            ok_json(accounts)
+        }
+        METHOD_REPO_GH_REPOS => {
+            let params: RepoGhReposParams = parse_params(req.params)?;
+            let cwd = mgr
+                .open_env()
+                .home_dir
+                .clone()
+                .unwrap_or_else(|| std::path::PathBuf::from("."));
+            let repos = tokio::task::spawn_blocking(move || {
+                crate::repo_associate::list_gh_repos(
+                    &crate::pr::gh::SystemGh,
+                    &cwd,
+                    &params.account,
+                )
+            })
+            .await
+            .map_err(|_| RpcError {
+                code: -32603,
+                message: "No pude listar los repositorios de GitHub. Volvé a intentar.".into(),
+            })?
+            .map_err(crate::repo_associate::RepoAssociateError::into_rpc_error)?;
+            ok_json(repos)
+        }
+        METHOD_REPO_INSPECT => {
+            let params: IdParams = parse_params(req.params)?;
+            let project = mgr
+                .store()
+                .get_project(&params.id)
+                .map_err(store_error_to_rpc)?;
+            let result = tokio::task::spawn_blocking(move || {
+                crate::repo_associate::inspect_project_path(&project)
+            })
+            .await
+            .map_err(|_| RpcError {
+                code: -32603,
+                message: "No pude inspeccionar la carpeta del proyecto. Volvé a intentar.".into(),
+            })?
+            .map_err(crate::repo_associate::RepoAssociateError::into_rpc_error)?;
+            ok_json(result)
+        }
+        METHOD_REPO_ASSOCIATE => {
+            let params: RepoAssociateParams = parse_params(req.params)?;
+            crate::repo_associate::validate_name_with_owner(&params.repo)
+                .map_err(crate::repo_associate::RepoAssociateError::into_rpc_error)?;
+            let project = mgr
+                .store()
+                .get_project(&params.project_id)
+                .map_err(store_error_to_rpc)?;
+            let project_id = project.id.clone();
+            let (mode, origin_url) = tokio::task::spawn_blocking(move || {
+                crate::repo_associate::associate_project_path(
+                    &project,
+                    &crate::pr::gh::SystemGh,
+                    &params.repo,
+                    params.replace_origin,
+                )
+            })
+            .await
+            .map_err(|_| RpcError {
+                code: -32603,
+                message: "No pude asociar el repositorio. Volvé a intentar.".into(),
+            })?
+            .map_err(crate::repo_associate::RepoAssociateError::into_rpc_error)?;
+            let updated = mgr
+                .store()
+                .sync_project_remote_group(&project_id)
+                .map_err(store_error_to_rpc)?;
+            ok_json(pas_core::protocol::RepoAssociateResult {
+                project: updated,
+                mode,
+                origin_url,
+            })
         }
         METHOD_GROUP_LIST => {
             let groups = mgr.store().list_groups().map_err(store_error_to_rpc)?;

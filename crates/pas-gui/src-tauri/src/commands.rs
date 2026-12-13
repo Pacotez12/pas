@@ -64,6 +64,56 @@ pub async fn unpin_project(bridge: State<'_, Bridge>, id: String) -> Result<Proj
 }
 
 #[tauri::command]
+pub async fn repo_gh_accounts(bridge: State<'_, Bridge>) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json("repo.gh_accounts", serde_json::json!({}))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn repo_gh_repos(
+    bridge: State<'_, Bridge>,
+    account: String,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json("repo.gh_repos", serde_json::json!({ "account": account }))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn repo_inspect(
+    bridge: State<'_, Bridge>,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json("repo.inspect", serde_json::json!({ "id": id }))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn repo_associate(
+    bridge: State<'_, Bridge>,
+    project_id: String,
+    repo: String,
+    replace_origin: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    bridge
+        .call_json(
+            "repo.associate",
+            serde_json::json!({
+                "project_id": project_id,
+                "repo": repo,
+                "replace_origin": replace_origin.unwrap_or(false),
+            }),
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn list_groups(bridge: State<'_, Bridge>) -> Result<Vec<GroupInfo>, String> {
     bridge.list_groups().await.map_err(|e| e.to_string())
 }

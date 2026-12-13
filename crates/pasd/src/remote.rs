@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Normaliza una URL de remoto git para que ssh y https den la misma clave:
@@ -57,8 +57,8 @@ fn strip_numeric_port(host_port: &str) -> &str {
     host_port
 }
 
-/// Lee el remoto `origin` de un repositorio git y devuelve su `remote_key` normalizada.
-pub fn read_origin_remote_key(path: &Path) -> Option<String> {
+/// Lee la URL cruda del remoto `origin` de un repositorio git.
+pub fn read_origin_url(path: &Path) -> Option<String> {
     let output = Command::new("git")
         .arg("-C")
         .arg(path)
@@ -68,7 +68,43 @@ pub fn read_origin_remote_key(path: &Path) -> Option<String> {
     if !output.status.success() {
         return None;
     }
-    let url = String::from_utf8_lossy(&output.stdout);
+    let url = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (!url.is_empty()).then_some(url)
+}
+
+/// Devuelve la raíz del repositorio git que contiene a `path`, si existe.
+pub fn git_toplevel(path: &Path) -> Option<PathBuf> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let raw = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (!raw.is_empty()).then(|| PathBuf::from(raw))
+}
+
+/// Indica si `path` está dentro de un repositorio git padre (no es su raíz).
+pub fn is_nested_in_parent_repo(path: &Path) -> bool {
+    let Some(toplevel) = git_toplevel(path) else {
+        return false;
+    };
+    let top_canon = std::fs::canonicalize(&toplevel).unwrap_or(toplevel);
+    let path_canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    top_canon != path_canon
+}
+
+/// Indica si la carpeta es un repo git con remoto `origin` configurado.
+pub fn has_origin_remote(path: &Path) -> bool {
+    read_origin_url(path).is_some()
+}
+
+/// Lee el remoto `origin` de un repositorio git y devuelve su `remote_key` normalizada.
+pub fn read_origin_remote_key(path: &Path) -> Option<String> {
+    let url = read_origin_url(path)?;
     remote_key(&url)
 }
 
