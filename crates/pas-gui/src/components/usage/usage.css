@@ -15,3 +15,7 @@
 .usage-segment button{height:26px;padding:0 10px}
 .usage-filters select{box-sizing:border-box;height:32px;padding-top:0;padding-bottom:0}
 .usage-refresh{box-sizing:border-box;height:32px;width:32px;display:grid;place-items:center;padding:0}
+/* La grilla de dos columnas necesita ~720px del área de Uso (no de la ventana): con la barra lateral abierta en 960 no entra. */
+.usage-view{container-type:inline-size}
+@container (max-width:720px){.usage-grid{grid-template-columns:minmax(0,1fr)}.usage-side{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+@container (max-width:560px){.usage-side{display:flex}}

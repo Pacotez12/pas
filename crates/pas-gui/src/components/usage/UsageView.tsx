@@ -238,7 +238,7 @@ function UsageTable({
           <small>{es.usage.panels.byAgentAndAccount}</small>
         </div>
       </div>
-      <div className="usage-table-wrap">
+      <div className="usage-table-wrap" data-scroll-x>
         <table>
           <thead>
             <tr>

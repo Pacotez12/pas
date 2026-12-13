@@ -165,6 +165,8 @@ describe("gráfico por día con 30 días", () => {
     expect(css.match(/\.usage-chart\{[^}]*\}/)?.[0]).toContain("min-width:0");
     // El mapa de horas tampoco puede forzar 24 columnas de ancho fijo.
     expect(css).toContain("repeat(24,minmax(0,1fr))");
+    // Las dos columnas dependen del ancho del área de Uso, no de la ventana.
+    expect(css).toMatch(/\.usage-view\{container-type:inline-size\}/);
   });
 
   it("con más de 14 días rotula solo cada 5 días con el número del día, contando desde el último", async () => {
