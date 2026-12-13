@@ -1,6 +1,7 @@
 pub mod askpass;
 pub mod hosts;
 pub mod master;
+pub mod remote_install;
 pub mod terminal;
 pub mod tunnels;
 pub mod upload;
@@ -13,8 +14,8 @@ use std::time::{Duration, Instant};
 
 use pas_core::protocol::{
     ERR_INVALID_PARAMS, EVENT_SSH_PROMPT, EVENT_SSH_STATE, EVENT_SSH_TUNNELS, Notification,
-    RpcError, SshHostAddParams, SshHostState, SshHostUpdateParams, SshHostView,
-    SshStateEvent, SshTunnelAddParams, SshTunnelConfig, SshTunnelState, SshTunnelView,
+    RpcError, SshHostAddParams, SshHostState, SshHostUpdateParams, SshHostView, SshStateEvent,
+    SshTunnelAddParams, SshTunnelConfig, SshTunnelState, SshTunnelView,
 };
 use serde_json::json;
 use tokio::sync::{Notify, broadcast};
@@ -25,9 +26,8 @@ use crate::store::{Store, StoredSshHost};
 
 use self::askpass::{AskpassContext, AskpassReply, PromptBroker};
 use self::master::{
-    AttemptOutcome, SshRuntimeEnv, default_runtime_ssh_dir, exit_master,
-    known_hosts_target, run_pre_connect_command, run_ssh_keygen_remove, socket_path_for_host,
-    start_master_attempt,
+    AttemptOutcome, SshRuntimeEnv, default_runtime_ssh_dir, exit_master, known_hosts_target,
+    run_pre_connect_command, run_ssh_keygen_remove, socket_path_for_host, start_master_attempt,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -41,7 +41,9 @@ pub enum SshError {
     #[error("Host SSH inválido: {0}")]
     InvalidHost(String),
 
-    #[error("El comando de antes de conectar falló (código {code}): {last_line}. Revisalo en los ajustes del host.")]
+    #[error(
+        "El comando de antes de conectar falló (código {code}): {last_line}. Revisalo en los ajustes del host."
+    )]
     PreConnectFailed { code: i32, last_line: String },
 
     #[error("El comando de antes de conectar superó los 60 s. Revisalo en los ajustes del host.")]
@@ -241,13 +243,21 @@ impl SshManager {
     }
 
     pub fn tunnel_add(&self, params: SshTunnelAddParams) -> Result<SshTunnelView, SshError> {
-        tunnels::validate_tunnel_config(params.local_port, &params.remote_host, params.remote_port)?;
+        tunnels::validate_tunnel_config(
+            params.local_port,
+            &params.remote_host,
+            params.remote_port,
+        )?;
         let mut host = self
             .store
             .ssh_host_get(&params.host_id)
             .map_err(|_| SshError::HostNotFound)?;
 
-        if host.tunnels.iter().any(|t| t.local_port == params.local_port) {
+        if host
+            .tunnels
+            .iter()
+            .any(|t| t.local_port == params.local_port)
+        {
             return Err(SshError::BusyLocalPort {
                 port: params.local_port,
             });
@@ -538,9 +548,10 @@ impl SshManager {
         prompt: &str,
         has_gui: bool,
     ) -> Result<Option<String>, SshError> {
-        let ctx = self.broker.resolve_token(token).ok_or_else(|| {
-            SshError::Other("Sesión askpass desconocida o expirada.".into())
-        })?;
+        let ctx = self
+            .broker
+            .resolve_token(token)
+            .ok_or_else(|| SshError::Other("Sesión askpass desconocida o expirada.".into()))?;
         let events_tx = self.events_tx.clone();
         let rx = self.broker.request(
             &ctx.host_id,
@@ -798,7 +809,8 @@ impl SshManager {
                             changed_stderr,
                             self.has_gui(),
                             move |ev| {
-                                let _ = events_tx.send(Notification::new(EVENT_SSH_PROMPT, json!(ev)));
+                                let _ =
+                                    events_tx.send(Notification::new(EVENT_SSH_PROMPT, json!(ev)));
                             },
                         );
                         let confirmed = match rx_res {
@@ -816,10 +828,8 @@ impl SshManager {
                         self.broker.end_attempt(&attempt_id);
                         if confirmed {
                             if let Some(target) = known_hosts_target(&host, changed_stderr)
-                                && let Err(err) = run_ssh_keygen_remove(
-                                    &target,
-                                    env.known_hosts_path.as_deref(),
-                                )
+                                && let Err(err) =
+                                    run_ssh_keygen_remove(&target, env.known_hosts_path.as_deref())
                             {
                                 self.set_state(
                                     &host_id,
@@ -1003,7 +1013,9 @@ fn build_host_view(row: StoredSshHost, rt: Option<&HostRuntime>) -> SshHostView 
             }
         })
         .collect();
-    let terminal_session_ids = rt.map(|r| r.terminal_session_ids.clone()).unwrap_or_default();
+    let terminal_session_ids = rt
+        .map(|r| r.terminal_session_ids.clone())
+        .unwrap_or_default();
     SshHostView {
         id: row.id,
         name: row.name,
