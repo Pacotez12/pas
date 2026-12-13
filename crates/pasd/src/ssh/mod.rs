@@ -182,6 +182,21 @@ impl SshManager {
         );
     }
 
+    /// Cambia el estado solo si el ciclo de conexión `generation` sigue vigente.
+    /// Un ciclo viejo (el usuario desconectó o reconectó) no puede pisar el estado.
+    fn set_state_if_current(&self, generation: u64, host_id: &str, state: SshHostState) -> bool {
+        {
+            let mut map = self.runtimes.lock().expect("runtimes lock poisoned");
+            let rt = map.entry(host_id.to_string()).or_default();
+            if rt.generation != generation {
+                return false;
+            }
+            rt.state = state.clone();
+        }
+        self.emit_state(host_id, &state);
+        true
+    }
+
     fn set_state(&self, host_id: &str, state: SshHostState) {
         {
             let mut map = self.runtimes.lock().expect("runtimes lock poisoned");
@@ -699,7 +714,7 @@ impl SshManager {
                 prev.abort();
             }
             if let Some(prev_sig) = rt.disconnect_signal.take() {
-                prev_sig.notify_waiters();
+                prev_sig.notify_one();
             }
             rt.generation += 1;
             generation = rt.generation;
@@ -777,7 +792,8 @@ impl SshManager {
                         }
                     }
                     Err(err) => {
-                        self.set_state(
+                        self.set_state_if_current(
+                            generation,
                             &host_id,
                             SshHostState::Error {
                                 message: err.to_string(),
@@ -940,7 +956,8 @@ impl SshManager {
                                 && let Err(err) =
                                     run_ssh_keygen_remove(&target, env.known_hosts_path.as_deref())
                             {
-                                self.set_state(
+                                self.set_state_if_current(
+                                    generation,
                                     &host_id,
                                     SshHostState::Error {
                                         message: err.to_string(),
@@ -950,7 +967,8 @@ impl SshManager {
                             }
                             continue;
                         } else {
-                            self.set_state(
+                            self.set_state_if_current(
+                                generation,
                                 &host_id,
                                 SshHostState::Error {
                                     message: "La clave del host cambió. Conexión cancelada.".into(),
@@ -963,14 +981,15 @@ impl SshManager {
                     self.broker.end_attempt(&attempt_id);
 
                     if !retryable {
-                        self.set_state(&host_id, state);
+                        self.set_state_if_current(generation, &host_id, state);
                         return;
                     }
                 }
             }
 
             if ladder_attempt >= env.reconnect_delays.len() {
-                self.set_state(
+                self.set_state_if_current(
+                    generation,
                     &host_id,
                     SshHostState::ReconnectFailed {
                         message: "No se pudo reconectar después de 10 intentos.".into(),
@@ -981,13 +1000,16 @@ impl SshManager {
 
             let delay_secs = env.reconnect_delays[ladder_attempt];
             ladder_attempt += 1;
-            self.set_state(
+            if !self.set_state_if_current(
+                generation,
                 &host_id,
                 SshHostState::Reconnecting {
                     attempt: ladder_attempt as u32,
                     retry_in_secs: delay_secs,
                 },
-            );
+            ) {
+                return;
+            }
 
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(delay_secs)) => {}
@@ -1029,7 +1051,8 @@ impl SshManager {
         };
 
         if let Some(s) = sig {
-            s.notify_waiters();
+            // notify_one deja el aviso guardado si el ciclo está en medio de un intento.
+            s.notify_one();
         }
         if let Some(ref sock) = socket_path {
             exit_master(&host, sock, &env);

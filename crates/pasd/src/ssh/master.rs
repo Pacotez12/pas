@@ -768,6 +768,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stale_connection_loop_cannot_overwrite_state_after_disconnect() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let host = store
+            .ssh_host_add_manual(Some("stale"), "127.0.0.1", "nobody", 22, None)
+            .unwrap();
+        let mgr = SshManager::with_env(store, SshRuntimeEnv::default());
+        // Un ciclo de conexión viejo (generación 0) termina su intento después de que
+        // el usuario desconectó (generación 1): no puede volver a "reconectando".
+        mgr.disconnect(&host.id).await.unwrap();
+        let applied = mgr.set_state_if_current(
+            0,
+            &host.id,
+            SshHostState::Reconnecting {
+                attempt: 1,
+                retry_in_secs: 5,
+            },
+        );
+        assert!(!applied);
+        assert_eq!(
+            mgr.get_view(&host.id).unwrap().state,
+            SshHostState::Disconnected
+        );
+    }
+
+    #[tokio::test]
     async fn disconnect_stops_retries() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let dead_port = listener.local_addr().unwrap().port();
