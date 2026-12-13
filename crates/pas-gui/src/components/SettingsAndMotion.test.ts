@@ -97,16 +97,15 @@ describe("Tarea 6 · Ajustes: centrado, encabezado, tarjetas, segmentados, filas
   const sidebarCss = readCss("sidebar.css");
   const pageChromeCss = readCss("components/pageChrome.css");
 
-  it("centra el panel de contenido (~480px) en el espacio visible descontando la columna de anillos", () => {
+  it("nav pegada a la izquierda a toda altura y contenido centrado en el espacio que queda (pedido 2026-12-13)", () => {
     const grid = lastRuleBody(themeCss, ".pas-set-grid");
-    expect(grid).toMatch(/margin-inline\s*:\s*auto/);
-    expect(grid).toContain("480px");
-
+    expect(grid).toMatch(/grid-template-columns:\s*220px\s+minmax\(0,\s*1fr\)/);
+    expect(grid).not.toMatch(/margin-inline\s*:\s*auto/);
+    const nav = lastRuleBody(themeCss, ".pas-set-nav");
+    expect(nav).toMatch(/border-right:\s*1px solid var\(--line\)/);
     const col = lastRuleBody(themeCss, ".pas-set-col");
-    expect(col).toMatch(/max-width\s*:\s*480px/);
-
-    const quotaEdge = lastRuleBody(themeCss, ".pas-main.has-quota-edge");
-    expect(quotaEdge).toMatch(/padding-right\s*:\s*74px/);
+    expect(col).toMatch(/--set-col-max:\s*640px/);
+    expect(col).toMatch(/overflow-y:\s*auto/);
   });
 
   it("usa el estilo de PageHeader en SettingsHeader y el mismo radio, borde y padding de Cuentas en .pas-set-pan", () => {
@@ -212,11 +211,8 @@ describe("Tarea 6 · Ajustes: centrado, encabezado, tarjetas, segmentados, filas
   });
 
   it("mantiene un ancho máximo común y cómodo para todas las secciones de Ajustes", () => {
-    const grid = lastRuleBody(themeCss, ".pas-set-grid");
     const col = lastRuleBody(themeCss, ".pas-set-col");
-    expect(grid).toMatch(/grid-template-columns:\s*190px\s+minmax\(0,\s*480px\)/);
-    expect(grid).toMatch(/max-width:\s*890px/);
-    expect(col).toMatch(/max-width:\s*480px/);
+    expect(col).toMatch(/padding:\s*21px max\(32px,\s*calc\(\(100% - var\(--set-col-max\)\) \/ 2\)\) 40px/);
   });
 
   it("Git reutiliza el control de input y checkbox de Ajustes", () => {
