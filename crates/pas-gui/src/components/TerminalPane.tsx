@@ -59,6 +59,7 @@ import {
   type WorktreeStripBusy,
 } from "./WorktreeExitedStrip";
 import { AgentLogo } from "./AgentLogo";
+import { InterruptedSessionBand } from "./InterruptedSessionBand";
 import type { SshHostView } from "../state/ssh";
 
 interface TerminalPaneProps {
@@ -714,19 +715,14 @@ export function TerminalPane({
         onConvertToChat={onConvertToChat}
       />
       {isInterrupted && (
-        <div className="pas-interrupted-band" data-testid="interrupted-band" role="status">
-          <div className="pas-interrupted-copy">
-            <b>{es.pane.interruptedMessage}</b>
-            <span>{es.pane.interruptedDetail}{session?.history_truncated ? " Historial recortado." : ""}</span>
-          </div>
-          <button type="button" className="pas-btn pas-btn-sm is-ghost" onClick={() => void onCloseInterrupted?.()}>
-            {es.pane.closeExited}
-          </button>
-          <button type="button" className="pas-btn pas-btn-sm is-primary" onClick={() => void Promise.resolve(onResumeInterrupted?.()).catch((err) => {
+        <InterruptedSessionBand
+          historyTruncated={session?.history_truncated}
+          actionLabel={session?.conversation_id ? es.pane.continueConversation : es.pane.openAgain}
+          onClose={() => void onCloseInterrupted?.()}
+          onAction={() => void Promise.resolve(onResumeInterrupted?.()).catch((err) => {
             if (String(err).includes("-32010") || String(err).includes("ya no está")) setAccountPickerOpen(true);
-          })}>
-            {session?.conversation_id ? es.pane.continueConversation : es.pane.openAgain}
-          </button>
+          })}
+        >
           {accountPickerOpen && (
             <ResumeAccountPicker
               session={session}
@@ -741,7 +737,7 @@ export function TerminalPane({
               onOpenAccounts={onOpenAccounts}
             />
           )}
-        </div>
+        </InterruptedSessionBand>
       )}
       <PortsStrip
         listening={placePorts?.listening ?? []}

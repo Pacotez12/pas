@@ -17,6 +17,8 @@ import {
 } from "../state/appearance";
 import { createResizeScheduler } from "../state/resizeScheduler";
 import { buildTerminalOptions } from "../state/terminalOptions";
+import { es } from "../i18n/es";
+import { InterruptedSessionBand } from "./InterruptedSessionBand";
 
 interface QuickTerminalProps {
   session: SessionInfo;
@@ -127,7 +129,7 @@ export function QuickTerminal({
     const host = hostRef.current;
     if (!host) return;
     const tokenTheme = readTerminalThemeTokens();
-    const term = new Terminal(buildTerminalOptions(tokenTheme, null, { restored: false }));
+    const term = new Terminal(buildTerminalOptions(tokenTheme, null, { restored: Boolean(session.restored) }));
     const unicode11 = new Unicode11Addon();
     term.loadAddon(unicode11);
     term.unicode.activeVersion = "11";
@@ -161,7 +163,7 @@ export function QuickTerminal({
     const resize = () => resizeScheduler.schedule();
     const syncTheme = () => {
       const tokenTheme = readTerminalThemeTokens();
-      Object.assign(term.options, buildTerminalOptions(tokenTheme, null, { restored: false }));
+      Object.assign(term.options, buildTerminalOptions(tokenTheme, null, { restored: Boolean(session.restored) }));
     };
     window.addEventListener(APPEARANCE_CHANGED_EVENT, syncTheme);
     window.addEventListener("resize", resize);
@@ -176,7 +178,7 @@ export function QuickTerminal({
       termRef.current = null;
       previousFocusRef.current?.focus();
     };
-  }, [session.id]);
+  }, [session.id, session.restored]);
 
   const current = quickList.find((item) => item.session_id === session.id);
   const place = current?.place ?? session.place ?? {
@@ -224,6 +226,13 @@ export function QuickTerminal({
         </button>
       </div>
       <div ref={hostRef} className="pas-quick-terminal-screen">
+        {session.restored && (
+          <InterruptedSessionBand
+            historyTruncated={session.history_truncated}
+            actionLabel={es.pane.openAgain}
+            onAction={() => void onNew()}
+          />
+        )}
         {current?.state?.state === "exited" && (
           <div className="pas-quick-terminal-ended">
             La terminal terminó. <button type="button" onClick={() => void onNew()}>Abrir otra</button>
