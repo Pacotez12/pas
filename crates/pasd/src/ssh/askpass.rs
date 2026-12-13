@@ -170,17 +170,14 @@ impl PromptBroker {
         let kind = classify(prompt);
         let request_id = random_hex();
         let (tx, rx) = oneshot::channel();
-        self.pending
-            .lock()
-            .expect("pending lock poisoned")
-            .insert(
-                request_id.clone(),
-                PendingPrompt {
-                    attempt_id: attempt_id.to_string(),
-                    kind,
-                    tx,
-                },
-            );
+        self.pending.lock().expect("pending lock poisoned").insert(
+            request_id.clone(),
+            PendingPrompt {
+                attempt_id: attempt_id.to_string(),
+                kind,
+                tx,
+            },
+        );
 
         emit(SshPromptEvent {
             request_id,
@@ -211,17 +208,14 @@ impl PromptBroker {
         }
         let request_id = random_hex();
         let (tx, rx) = oneshot::channel();
-        self.pending
-            .lock()
-            .expect("pending lock poisoned")
-            .insert(
-                request_id.clone(),
-                PendingPrompt {
-                    attempt_id: attempt_id.to_string(),
-                    kind: PromptKind::HostKeyChanged,
-                    tx,
-                },
-            );
+        self.pending.lock().expect("pending lock poisoned").insert(
+            request_id.clone(),
+            PendingPrompt {
+                attempt_id: attempt_id.to_string(),
+                kind: PromptKind::HostKeyChanged,
+                tx,
+            },
+        );
 
         emit(SshPromptEvent {
             request_id,
@@ -248,8 +242,7 @@ impl PromptBroker {
                 SshError::Other("No hay ningún pedido SSH pendiente con ese id.".into())
             })?;
 
-        let is_cancel = cancel
-            || (text.is_none() && entry.kind != PromptKind::HostKeyChanged);
+        let is_cancel = cancel || (text.is_none() && entry.kind != PromptKind::HostKeyChanged);
 
         let reply = if is_cancel {
             self.cancelled_attempts
@@ -300,7 +293,10 @@ mod tests {
         let changed_prompt = "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\nHost key verification failed.\n";
         assert_eq!(classify(new_prompt), PromptKind::HostKeyNew);
         assert_eq!(classify(changed_prompt), PromptKind::HostKeyChanged);
-        assert_eq!(classify("alice@10.0.0.1's password: "), PromptKind::Password);
+        assert_eq!(
+            classify("alice@10.0.0.1's password: "),
+            PromptKind::Password
+        );
         assert_eq!(
             classify("Enter passphrase for key '/tmp/id_ed25519': "),
             PromptKind::Passphrase
@@ -336,14 +332,9 @@ mod tests {
         let broker = PromptBroker::new();
         let mut events = Vec::new();
         let rx = broker
-            .request(
-                "h1",
-                "srv",
-                "att-1",
-                "user@host's password: ",
-                true,
-                |ev| events.push(ev),
-            )
+            .request("h1", "srv", "att-1", "user@host's password: ", true, |ev| {
+                events.push(ev)
+            })
             .unwrap();
         let req_id = events[0].request_id.clone();
         broker

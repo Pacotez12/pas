@@ -57,7 +57,9 @@ pub fn build_remote_upload_script(
         || file_name == "."
         || file_name == ".."
         || file_name.contains('/')
-        || file_name.chars().any(|c| c == '\0' || c == '\n' || c == '\r')
+        || file_name
+            .chars()
+            .any(|c| c == '\0' || c == '\n' || c == '\r')
     {
         return Err(SshError::Other("Nombre de archivo inválido.".into()));
     }
@@ -167,7 +169,9 @@ pub async fn upload_file_with_chunk_hook(
                     }
                 }
                 if let Err(e) = stdin.write_all(&buf[..n]).await {
-                    read_err = Some(SshError::Other(format!("Error enviando datos por ssh: {e}")));
+                    read_err = Some(SshError::Other(format!(
+                        "Error enviando datos por ssh: {e}"
+                    )));
                     break;
                 }
                 bytes_sent += n as u64;
@@ -205,7 +209,9 @@ pub async fn upload_file_with_chunk_hook(
     if !out.status.success() {
         cleanup_remote_part(host, socket_path, env, &rm_cmd).await;
         let detail = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(SshError::Other(format!("Falló la subida por ssh: {detail}")));
+        return Err(SshError::Other(format!(
+            "Falló la subida por ssh: {detail}"
+        )));
     }
 
     let remote_size_str = String::from_utf8_lossy(&out.stdout);
@@ -343,7 +349,8 @@ mod tests {
             .unwrap();
         let mut env = sshd.runtime_env(&kh, dir.path().join("rt"));
         env.extra_ssh_options.push("-o".into());
-        env.extra_ssh_options.push("StrictHostKeyChecking=no".into());
+        env.extra_ssh_options
+            .push("StrictHostKeyChecking=no".into());
         let mgr = SshManager::with_env(store, env);
         mgr.connect(&host.id, false).unwrap();
         test_support::wait_for_connected(&mgr, &host.id).await;
@@ -378,7 +385,8 @@ mod tests {
             .unwrap();
         let mut env = sshd.runtime_env(&kh, dir.path().join("rt"));
         env.extra_ssh_options.push("-o".into());
-        env.extra_ssh_options.push("StrictHostKeyChecking=no".into());
+        env.extra_ssh_options
+            .push("StrictHostKeyChecking=no".into());
         let mgr = SshManager::with_env(store, env);
         mgr.connect(&host.id, false).unwrap();
         test_support::wait_for_connected(&mgr, &host.id).await;
@@ -424,7 +432,9 @@ mod tests {
         let mut hasher = Sha256::new();
         {
             let mut f = fs::File::create(&local_file).unwrap();
-            let block: Vec<u8> = (0..1024 * 1024).map(|i| ((i * 31 + 7) % 251) as u8).collect();
+            let block: Vec<u8> = (0..1024 * 1024)
+                .map(|i| ((i * 31 + 7) % 251) as u8)
+                .collect();
             for _ in 0..100 {
                 f.write_all(&block).unwrap();
                 hasher.update(&block);
@@ -439,7 +449,8 @@ mod tests {
             .unwrap();
         let mut env = sshd.runtime_env(&kh, dir.path().join("rt"));
         env.extra_ssh_options.push("-o".into());
-        env.extra_ssh_options.push("StrictHostKeyChecking=no".into());
+        env.extra_ssh_options
+            .push("StrictHostKeyChecking=no".into());
         let mgr = SshManager::with_env(store, env);
         mgr.connect(&host.id, false).unwrap();
         test_support::wait_for_connected(&mgr, &host.id).await;

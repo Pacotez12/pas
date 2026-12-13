@@ -42,7 +42,8 @@ mod tests {
         let mgr = Manager::with_store(200, store);
         let mut env = sshd.runtime_env(&kh, dir.path().join("rt"));
         env.extra_ssh_options.push("-o".into());
-        env.extra_ssh_options.push("StrictHostKeyChecking=no".into());
+        env.extra_ssh_options
+            .push("StrictHostKeyChecking=no".into());
         *mgr.ssh().env.write().unwrap() = env;
 
         mgr.ssh().connect(&host.id, false).unwrap();
@@ -79,7 +80,14 @@ mod tests {
             })
             .unwrap();
         assert_ne!(res.id, res2.id);
-        assert_eq!(mgr.ssh().get_view(&host.id).unwrap().terminal_session_ids.len(), 2);
+        assert_eq!(
+            mgr.ssh()
+                .get_view(&host.id)
+                .unwrap()
+                .terminal_session_ids
+                .len(),
+            2
+        );
 
         mgr.kill_all_async().await;
     }
@@ -97,7 +105,8 @@ mod tests {
         let mgr = Manager::with_store(200, store);
         let mut env = sshd.runtime_env(&kh, dir.path().join("rt"));
         env.extra_ssh_options.push("-o".into());
-        env.extra_ssh_options.push("StrictHostKeyChecking=no".into());
+        env.extra_ssh_options
+            .push("StrictHostKeyChecking=no".into());
         env.reconnect_delays = vec![10; 10];
         *mgr.ssh().env.write().unwrap() = env;
 

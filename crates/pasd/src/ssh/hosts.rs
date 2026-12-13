@@ -187,10 +187,7 @@ fn expand_include_pattern(base_dir: &Path, pattern: &str) -> Vec<PathBuf> {
         }
     }
 
-    current_paths
-        .into_iter()
-        .filter(|p| p.is_file())
-        .collect()
+    current_paths.into_iter().filter(|p| p.is_file()).collect()
 }
 
 fn glob_match(pattern: &str, text: &str) -> bool {
@@ -369,7 +366,9 @@ pub fn refresh_hosts_from_config(
     store: &Store,
     config_path: Option<&Path>,
 ) -> Result<Vec<StoredSshHost>, SshError> {
-    let resolved_path = config_path.map(Path::to_path_buf).or_else(default_ssh_config_path);
+    let resolved_path = config_path
+        .map(Path::to_path_buf)
+        .or_else(default_ssh_config_path);
     let aliases = resolved_path
         .as_deref()
         .filter(|p| p.exists())
@@ -466,7 +465,11 @@ mod tests {
     fn manual_host_not_overwritten_by_refresh() {
         let d = tempdir().unwrap();
         let cfg = d.path().join("config");
-        fs::write(&cfg, "Host srv\n  HostName 10.0.0.10\n  User cfguser\n  Port 22\n").unwrap();
+        fs::write(
+            &cfg,
+            "Host srv\n  HostName 10.0.0.10\n  User cfguser\n  Port 22\n",
+        )
+        .unwrap();
 
         let store = Store::open_in_memory().unwrap();
         let manual = store

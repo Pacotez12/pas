@@ -32,9 +32,13 @@ pub fn validate_tunnel_config(
     }
     let host = remote_host.trim();
     if host.is_empty()
-        || host.chars().any(|c| c.is_whitespace() || c.is_control() || c == ':')
+        || host
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == ':')
     {
-        return Err(SshError::Other("El host remoto del túnel no es válido.".into()));
+        return Err(SshError::Other(
+            "El host remoto del túnel no es válido.".into(),
+        ));
     }
     Ok(())
 }
@@ -150,9 +154,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use pas_core::protocol::{
-        SshHostState, SshTunnelAddParams, SshTunnelState,
-    };
+    use pas_core::protocol::{SshHostState, SshTunnelAddParams, SshTunnelState};
     use tempfile::tempdir;
 
     use super::*;
@@ -177,7 +179,8 @@ mod tests {
 
         let mut env = sshd.runtime_env(&kh, dir.path().join("rt"));
         env.extra_ssh_options.push("-o".into());
-        env.extra_ssh_options.push("StrictHostKeyChecking=no".into());
+        env.extra_ssh_options
+            .push("StrictHostKeyChecking=no".into());
 
         let mgr = SshManager::with_env(store, env);
         mgr.connect(&host.id, false).unwrap();
@@ -218,7 +221,8 @@ mod tests {
 
         let mut env = sshd.runtime_env(&kh, dir.path().join("rt"));
         env.extra_ssh_options.push("-o".into());
-        env.extra_ssh_options.push("StrictHostKeyChecking=no".into());
+        env.extra_ssh_options
+            .push("StrictHostKeyChecking=no".into());
         env.reconnect_delays = vec![0; 10];
 
         let mgr = SshManager::with_env(store, env);
@@ -267,7 +271,11 @@ mod tests {
         let t_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         while tokio::time::Instant::now() < t_deadline {
             let view = mgr.get_view(&host.id).unwrap();
-            if view.tunnels.iter().any(|t| t.id == tun.id && t.state == SshTunnelState::Active) {
+            if view
+                .tunnels
+                .iter()
+                .any(|t| t.id == tun.id && t.state == SshTunnelState::Active)
+            {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(30)).await;
@@ -291,7 +299,8 @@ mod tests {
 
         let mut env = sshd.runtime_env(&kh, dir.path().join("rt"));
         env.extra_ssh_options.push("-o".into());
-        env.extra_ssh_options.push("StrictHostKeyChecking=no".into());
+        env.extra_ssh_options
+            .push("StrictHostKeyChecking=no".into());
 
         let mgr = SshManager::with_env(store, env);
         mgr.connect(&host.id, false).unwrap();

@@ -61,9 +61,7 @@ pub fn default_runtime_ssh_dir() -> Result<PathBuf, SshError> {
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .ok_or_else(|| {
-            SshError::Other(
-                "No encontré XDG_RUNTIME_DIR para guardar el socket SSH.".into(),
-            )
+            SshError::Other("No encontré XDG_RUNTIME_DIR para guardar el socket SSH.".into())
         })?;
     Ok(base.join("pas").join("ssh"))
 }
@@ -139,10 +137,7 @@ pub fn build_control_args(
     env: &SshRuntimeEnv,
     extra: &[&str],
 ) -> Vec<String> {
-    let mut args = vec![
-        "-S".to_string(),
-        socket_path.to_string_lossy().into_owned(),
-    ];
+    let mut args = vec!["-S".to_string(), socket_path.to_string_lossy().into_owned()];
     append_common_ssh_options(host, env, &mut args);
     for a in extra {
         args.push((*a).to_string());
@@ -152,11 +147,7 @@ pub fn build_control_args(
     args
 }
 
-fn append_common_ssh_options(
-    host: &StoredSshHost,
-    env: &SshRuntimeEnv,
-    args: &mut Vec<String>,
-) {
+fn append_common_ssh_options(host: &StoredSshHost, env: &SshRuntimeEnv, args: &mut Vec<String>) {
     if let Some(ref cfg) = env.ssh_config_path {
         args.push("-F".to_string());
         args.push(cfg.to_string_lossy().into_owned());
@@ -185,9 +176,11 @@ pub async fn run_pre_connect_command(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| SshError::Other(format!("No pude ejecutar el comando de antes de conectar: {e}")))?;
+    let mut child = cmd.spawn().map_err(|e| {
+        SshError::Other(format!(
+            "No pude ejecutar el comando de antes de conectar: {e}"
+        ))
+    })?;
 
     let pid = child.id();
     let mut stdout = child.stdout.take();
@@ -270,7 +263,9 @@ pub fn known_hosts_target(host: &StoredSshHost, stderr: &str) -> Option<String> 
     };
     if candidate.is_empty()
         || candidate.starts_with('-')
-        || candidate.chars().any(|c| c.is_whitespace() || c.is_control())
+        || candidate
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
     {
         None
     } else {
@@ -296,9 +291,7 @@ pub fn run_ssh_keygen_remove(target: &str, known_hosts: Option<&Path>) -> Result
         .map_err(|e| SshError::Other(format!("No pude ejecutar ssh-keygen -R: {e}")))?;
     if !out.status.success() {
         let detail = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(SshError::Other(format!(
-            "ssh-keygen -R falló: {detail}"
-        )));
+        return Err(SshError::Other(format!("ssh-keygen -R falló: {detail}")));
     }
     Ok(())
 }
@@ -312,11 +305,7 @@ pub fn is_auth_failure_stderr(stderr: &str) -> bool {
         || lower.contains("host key verification failed")
 }
 
-pub fn check_master_running(
-    host: &StoredSshHost,
-    socket_path: &Path,
-    env: &SshRuntimeEnv,
-) -> bool {
+pub fn check_master_running(host: &StoredSshHost, socket_path: &Path, env: &SshRuntimeEnv) -> bool {
     if !socket_path.exists() {
         return false;
     }
@@ -424,7 +413,8 @@ pub async fn start_master_attempt(
             let stderr_text = stderr_task.await.unwrap_or_default();
             let _ = fs::remove_file(socket_path);
 
-            if super::askpass::classify(&stderr_text) == super::askpass::PromptKind::HostKeyChanged {
+            if super::askpass::classify(&stderr_text) == super::askpass::PromptKind::HostKeyChanged
+            {
                 return AttemptOutcome::Failed {
                     state: SshHostState::Error {
                         message: "La clave del host remoto cambió.".into(),
@@ -449,10 +439,7 @@ pub async fn start_master_attempt(
 
             if was_cancelled() || is_auth_failure_stderr(&stderr_text) {
                 return AttemptOutcome::Failed {
-                    state: super::askpass::classify_askpass_failure(
-                        was_cancelled(),
-                        &stderr_text,
-                    ),
+                    state: super::askpass::classify_askpass_failure(was_cancelled(), &stderr_text),
                     retryable: false,
                     host_key_changed_stderr: None,
                 };
@@ -463,9 +450,7 @@ pub async fn start_master_attempt(
                 .map(str::trim)
                 .rfind(|l| !l.is_empty())
                 .map(ToOwned::to_owned)
-                .unwrap_or_else(|| {
-                    format!("ssh salió con código {}", status.code().unwrap_or(-1))
-                });
+                .unwrap_or_else(|| format!("ssh salió con código {}", status.code().unwrap_or(-1)));
             return AttemptOutcome::Failed {
                 state: SshHostState::Error { message: detail },
                 retryable: true,
@@ -691,7 +676,8 @@ mod tests {
 
         let mut env = sshd.runtime_env(&kh, dir.path().join("rt"));
         env.extra_ssh_options.push("-o".into());
-        env.extra_ssh_options.push("StrictHostKeyChecking=no".into());
+        env.extra_ssh_options
+            .push("StrictHostKeyChecking=no".into());
         env.stable_reset_duration = Duration::from_millis(200);
         env.reconnect_delays = vec![0; 10];
 
@@ -841,7 +827,8 @@ mod tests {
 
         let mut env = sshd.runtime_env(&kh, dir.path().join("rt"));
         env.extra_ssh_options.push("-o".into());
-        env.extra_ssh_options.push("StrictHostKeyChecking=no".into());
+        env.extra_ssh_options
+            .push("StrictHostKeyChecking=no".into());
         env.reconnect_delays = vec![10; 10];
 
         let mgr = SshManager::with_env(store, env);
