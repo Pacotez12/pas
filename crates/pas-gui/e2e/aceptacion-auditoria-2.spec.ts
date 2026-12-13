@@ -79,7 +79,16 @@ describe("auditoría de interfaz ronda 2", () => {
 
       // 3. Agentes: si un agente no está instalado, no ofrece "Actualizar".
       await openSettings(b, "Agentes");
-      await b.waitUntil(async () => (await b.$(".pas-set-view").getText()).includes("Versiones"), { timeout: 10_000 });
+      await b.waitUntil(
+        async () => {
+          const t = await b.$(".pas-set-view").getText();
+          return (
+            t.includes("Los asistentes de IA que usa pas") &&
+            (t.includes("Versión ") || t.includes("No está instalado en esta computadora"))
+          );
+        },
+        { timeout: 10_000 },
+      );
       const filas = await b.execute(() => Array.from(document.querySelectorAll(".pas-set-view [data-agent-row]")).map((r) => ({
         txt: (r.textContent ?? ""), btns: Array.from(r.querySelectorAll("button")).map((x) => (x.textContent ?? "").trim()) }))) as { txt: string; btns: string[] }[];
       expect(filas.length, "faltan filas [data-agent-row] en Agentes").toBe(3);
