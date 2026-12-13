@@ -93,6 +93,8 @@ export type SessionState =
   | { state: "interrupted" }
   | { state: "exited"; code: number | null };
 
+export type PresenceState = "working" | "blocked" | "waiting" | "done";
+
 export type WorktreeState = "active" | "merged" | "removed";
 
 export interface WorktreeInfo {
@@ -173,6 +175,7 @@ export interface SessionInfo {
   cwd: string;
   command: string[];
   state: SessionState;
+  presence?: PresenceState;
   created_at: number;
   state_changed_at?: number;
   project_id: string | null;

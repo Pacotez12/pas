@@ -10,7 +10,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use bytes::Bytes;
 use pas_core::protocol::{
     AgentKind, AutoClose, ChatEvent, ChatOptions, CreateParams, Mode, Notification,
-    PermissionChoice, RpcError, SessionInfo, SessionState, SetupState, WaitUntil, WorktreeInfo,
+    PermissionChoice, PresenceState, RpcError, SessionInfo, SessionState, SetupState, WaitUntil,
+    WorktreeInfo,
 };
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use regex::Regex;
@@ -161,6 +162,97 @@ struct TerminalSession {
     idle_pending: Arc<AtomicBool>,
     /// Hasta este instante (ms desde started_at) la salida es eco de mouse o foco, no trabajo.
     quiet_until_ms: Arc<AtomicU64>,
+    presence: Arc<AtomicU8>,
+    presence_source: Arc<AtomicU8>,
+    hook_last_ms: Arc<AtomicU64>,
+    idle_ms: u64,
+}
+
+const PRESENCE_SILENCE: u8 = 0;
+const PRESENCE_OSC: u8 = 1;
+const PRESENCE_HOOK: u8 = 2;
+
+fn presence_code(state: PresenceState) -> u8 {
+    match state {
+        PresenceState::Working => 1,
+        PresenceState::Blocked => 2,
+        PresenceState::Waiting => 3,
+        PresenceState::Done => 4,
+    }
+}
+
+fn presence_from_code(code: u8) -> PresenceState {
+    match code {
+        1 => PresenceState::Working,
+        2 => PresenceState::Blocked,
+        3 => PresenceState::Waiting,
+        4 => PresenceState::Done,
+        _ => PresenceState::Done,
+    }
+}
+
+struct Osc7501Parser {
+    pending: Vec<u8>,
+}
+
+impl Osc7501Parser {
+    fn new() -> Self {
+        Self {
+            pending: Vec::new(),
+        }
+    }
+
+    fn feed(&mut self, input: &[u8]) -> (Vec<u8>, Option<PresenceState>) {
+        self.pending.extend_from_slice(input);
+        let mut visible = Vec::new();
+        let mut found = None;
+        loop {
+            let Some(start) = self.pending.windows(7).position(|w| w == b"\x1b]7501;") else {
+                let prefix = b"\x1b]7501;";
+                let keep = (1..prefix.len())
+                    .rev()
+                    .find(|&len| self.pending.ends_with(&prefix[..len]))
+                    .unwrap_or(0);
+                let emit_len = self.pending.len().saturating_sub(keep);
+                visible.extend_from_slice(&self.pending[..emit_len]);
+                let suffix = self.pending[emit_len..].to_vec();
+                self.pending = suffix;
+                break;
+            };
+            visible.extend_from_slice(&self.pending[..start]);
+            let end = self.pending[start + 7..]
+                .iter()
+                .position(|&b| b == 0x07 || b == 0x1b);
+            let Some(offset) = end else {
+                self.pending.drain(..start);
+                break;
+            };
+            let end = start + 7 + offset;
+            let terminator_len = if self.pending[end] == 0x1b {
+                if self.pending.get(end + 1) != Some(&b'\\') {
+                    break;
+                }
+                2
+            } else {
+                1
+            };
+            let value = String::from_utf8_lossy(&self.pending[start + 7..end]);
+            found = match value
+                .trim()
+                .split([';', ':', ','])
+                .next()
+                .unwrap_or_default()
+            {
+                "working" => Some(PresenceState::Working),
+                "blocked" => Some(PresenceState::Blocked),
+                "waiting" => Some(PresenceState::Waiting),
+                "done" => Some(PresenceState::Done),
+                _ => found,
+            };
+            self.pending.drain(..end + terminator_len);
+        }
+        (visible, found)
+    }
 }
 
 pub struct DeferredLaunch {
@@ -320,6 +412,9 @@ fn spawn_terminal_session(
     )));
     let busy_patterns = Arc::new(busy_patterns);
     let idle_pending = Arc::new(AtomicBool::new(false));
+    let presence = Arc::new(AtomicU8::new(presence_code(PresenceState::Working)));
+    let presence_source = Arc::new(AtomicU8::new(PRESENCE_SILENCE));
+    let hook_last_ms = Arc::new(AtomicU64::new(0));
 
     let r_parser = Arc::clone(&parser);
     let r_activity = Arc::clone(&last_activity_ms);
@@ -327,6 +422,11 @@ fn spawn_terminal_session(
     let r_output = output_tx.clone();
     let r_busy_patterns = Arc::clone(&busy_patterns);
     let r_idle_pending = Arc::clone(&idle_pending);
+    let r_presence = Arc::clone(&presence);
+    let r_presence_source = Arc::clone(&presence_source);
+    let r_hook_last_ms = Arc::clone(&hook_last_ms);
+    let r_idle_ms = idle_ms;
+    let mut osc_parser = Osc7501Parser::new();
     let hooks_active = Arc::new(AtomicBool::new(false));
     let r_hooks_active = Arc::clone(&hooks_active);
     thread::spawn(move || {
@@ -337,8 +437,17 @@ fn spawn_terminal_session(
                 Ok(n) => {
                     let now = started_at.elapsed().as_millis() as u64;
                     r_activity.store(now, Ordering::Release);
+                    let (visible, osc_state) = osc_parser.feed(&buf[..n]);
+                    if let Some(state) = osc_state
+                        && (r_presence_source.load(Ordering::Acquire) != PRESENCE_HOOK
+                            || now.saturating_sub(r_hook_last_ms.load(Ordering::Acquire))
+                                >= r_idle_ms)
+                    {
+                        r_presence.store(presence_code(state), Ordering::Release);
+                        r_presence_source.store(PRESENCE_OSC, Ordering::Release);
+                    }
                     if let Ok(mut guard) = r_parser.lock() {
-                        guard.process(&buf[..n]);
+                        guard.process(&visible);
                         if r_idle_pending.load(Ordering::Acquire) {
                             if !screen_matches_any_locked(&guard, &r_busy_patterns) {
                                 r_idle_pending.store(false, Ordering::Release);
@@ -483,6 +592,10 @@ fn spawn_terminal_session(
         busy_patterns,
         idle_pending,
         quiet_until_ms,
+        presence,
+        presence_source,
+        hook_last_ms,
+        idle_ms,
     })
 }
 
@@ -1445,6 +1558,12 @@ impl Session {
             return;
         };
         let now = term.started_at.elapsed().as_millis() as u64;
+        term.hook_last_ms.store(now, Ordering::Release);
+        term.presence_source.store(PRESENCE_HOOK, Ordering::Release);
+        if let Some(presence) = presence_for_hook(agent, event) {
+            term.presence
+                .store(presence_code(presence), Ordering::Release);
+        }
         term.last_activity_ms.store(now, Ordering::Release);
         let Ok(guard) = term.parser.lock() else {
             return;
@@ -1469,6 +1588,30 @@ impl Session {
                     true
                 }
             });
+        }
+    }
+
+    pub fn apply_osc_presence(&self, state: PresenceState) {
+        let Some(SessionKind::Terminal(term)) = self.kind.get() else {
+            return;
+        };
+        let now = term.started_at.elapsed().as_millis() as u64;
+        if term.presence_source.load(Ordering::Acquire) == PRESENCE_HOOK
+            && now.saturating_sub(term.hook_last_ms.load(Ordering::Acquire)) < term.idle_ms
+        {
+            return;
+        }
+        term.presence.store(presence_code(state), Ordering::Release);
+        term.presence_source.store(PRESENCE_OSC, Ordering::Release);
+    }
+
+    pub fn presence(&self) -> PresenceState {
+        match self.kind.get() {
+            Some(SessionKind::Terminal(term)) => {
+                presence_from_code(term.presence.load(Ordering::Acquire))
+            }
+            Some(SessionKind::Chat(_)) => presence_for_session_state(&self.state()),
+            None => presence_for_session_state(&self.state()),
         }
     }
 
@@ -1543,6 +1686,7 @@ impl Session {
             cwd: self.cwd.clone(),
             command: self.command.clone(),
             state: self.state(),
+            presence: self.presence(),
             created_at: self.created_at,
             state_changed_at: self.state_tx.changed_at(),
             project_id: self.project_id.clone(),
@@ -1860,6 +2004,26 @@ pub fn state_for_hook(agent: AgentKind, event: &str) -> Option<SessionState> {
         (AgentKind::Agy, "PreInvocation" | "PreToolUse") => Some(SessionState::Running),
         (AgentKind::Agy, "Stop") => Some(SessionState::Idle),
         _ => None,
+    }
+}
+
+fn presence_for_hook(agent: AgentKind, event: &str) -> Option<PresenceState> {
+    match state_for_hook(agent, event)? {
+        SessionState::Running => Some(PresenceState::Working),
+        SessionState::Waiting => Some(PresenceState::Waiting),
+        SessionState::Idle => Some(PresenceState::Done),
+        _ => None,
+    }
+}
+
+fn presence_for_session_state(state: &SessionState) -> PresenceState {
+    match state {
+        SessionState::Running => PresenceState::Working,
+        SessionState::Waiting => PresenceState::Waiting,
+        SessionState::Idle | SessionState::Exited { .. } | SessionState::Interrupted => {
+            PresenceState::Done
+        }
+        SessionState::Starting => PresenceState::Working,
     }
 }
 

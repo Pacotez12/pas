@@ -281,6 +281,16 @@ pub enum SessionState {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+pub enum PresenceState {
+    Working,
+    Blocked,
+    Waiting,
+    #[default]
+    Done,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Mode {
     #[default]
     Terminal,
@@ -319,6 +329,8 @@ pub struct SessionInfo {
     pub cwd: PathBuf,
     pub command: Vec<String>,
     pub state: SessionState,
+    #[serde(default)]
+    pub presence: PresenceState,
     pub created_at: u64,
     #[serde(default)]
     pub state_changed_at: u64,

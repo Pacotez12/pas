@@ -259,6 +259,7 @@ fn stage2_types_roundtrip() {
         cwd: PathBuf::from("/tmp"),
         command: vec!["sh".into()],
         state: SessionState::Running,
+        presence: pas_core::protocol::PresenceState::Working,
         created_at: 123,
         state_changed_at: 123_000,
         project_id: Some("p1".into()),
