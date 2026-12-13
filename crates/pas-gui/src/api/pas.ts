@@ -476,6 +476,14 @@ export interface QuotaRefreshNowResult {
   errors?: QuotaAccountError[];
 }
 
+export interface AccountQuotaRefreshState {
+  account_id: string;
+  next_refresh_at?: number | null;
+  source?: string | null;
+  last_error?: string | null;
+  waiting: boolean;
+}
+
 export interface QuotaChangedEvent {
   account_id: string;
   quota: Quota;
@@ -814,6 +822,11 @@ export const api = {
   quotaRefresh: () => invoke<void>("quota_refresh"),
   quotaRefreshNow: () =>
     invoke<QuotaRefreshNowResult>("pas_rpc", { method: "quota.refresh_now", params: {} }),
+  quotaRefreshState: (accountId?: string) =>
+    invoke<AccountQuotaRefreshState[]>("pas_rpc", {
+      method: "quota.refresh_state",
+      params: accountId ? { account_id: accountId } : {},
+    }),
   guiFocus: (focused: boolean, sessionId: string | null) =>
     invoke<void>("gui_focus", { focused, sessionId }),
   notifyStatus: () => invoke<boolean>("notify_status"),

@@ -302,4 +302,91 @@ describe("AccountsView (tarjeta de cuenta)", () => {
     expect(badBadge).toContain("<svg");
     expect(badBadge).toContain("faltan los hooks");
   });
+
+  it("muestra Se vuelve a consultar a las HH:MM y bloquea refresh cuando las cuentas consultables están en espera", async () => {
+    const fixedNowMs = new Date(2026, 11, 13, 13, 0, 0).getTime();
+    const retryAtSec = Math.floor(new Date(2026, 11, 13, 13, 42, 0).getTime() / 1000);
+    const onRefreshQuotas = vi.fn();
+
+    const { resolveAccountsHeaderWait, triggerAccountsRefresh } = await import("./AccountsView");
+    const acc = {
+      id: "c1",
+      agent: "claude" as const,
+      name: "Personal",
+      config_dir: "/tmp/perfil-c1",
+      owned: false,
+      created_at: 100,
+      hooks_installed: true,
+      identity: { email: "uno@ejemplo.com", plan: "Pro" },
+      color: "#6f9bff",
+    };
+    const refreshStates = new Map([
+      [
+        "c1",
+        {
+          account_id: "c1",
+          next_refresh_at: retryAtSec,
+          source: "oauth",
+          last_error: "Límite de consultas de Claude (429). Esperá hasta la próxima consulta.",
+          waiting: true,
+        },
+      ],
+    ]);
+
+    const html = renderToStaticMarkup(
+      createElement(AccountsView, {
+        accounts: [acc],
+        quotasByAccountId: new Map(),
+        refreshStatesByAccountId: refreshStates,
+        nowMs: fixedNowMs,
+        defaultAgyDir: "/tmp/.gemini",
+        onRefreshQuotas,
+        onBack: vi.fn(),
+        onAddAccount: vi.fn(),
+        onRenameAccount: vi.fn(),
+        onRemoveAccount: vi.fn(),
+        onInstallHooks: vi.fn(),
+        onInstallDefaultAgyHooks: vi.fn(),
+        onUninstallHooks: vi.fn(),
+      }),
+    );
+
+    expect(html).toContain("Se vuelve a consultar a las 13:42");
+    expect(html).toMatch(/data-testid="accounts-refresh-quotas"[^>]*disabled=""/);
+
+    const waitState = resolveAccountsHeaderWait([acc], refreshStates, fixedNowMs);
+    expect(waitState.waiting).toBe(true);
+    expect(waitState.label).toBe("Se vuelve a consultar a las 13:42");
+
+    await triggerAccountsRefresh({
+      isRefreshing: false,
+      waiting: waitState.waiting,
+      run: onRefreshQuotas,
+    });
+    expect(onRefreshQuotas).not.toHaveBeenCalled();
+
+    const readyState = resolveAccountsHeaderWait(
+      [acc],
+      new Map([
+        [
+          "c1",
+          {
+            account_id: "c1",
+            next_refresh_at: retryAtSec,
+            source: "oauth",
+            last_error: null,
+            waiting: false,
+          },
+        ],
+      ]),
+      fixedNowMs,
+    );
+    expect(readyState.waiting).toBe(false);
+    await triggerAccountsRefresh({
+      isRefreshing: false,
+      waiting: readyState.waiting,
+      run: onRefreshQuotas,
+    });
+    expect(onRefreshQuotas).toHaveBeenCalledTimes(1);
+  });
 });

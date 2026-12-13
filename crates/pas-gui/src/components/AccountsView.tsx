@@ -4,6 +4,7 @@ import { ArrowClockwise, Check, DotsThree, Folder, FolderOpen, MagnifyingGlass, 
 import {
   api,
   type AccountInfo,
+  type AccountQuotaRefreshState,
   type AgentKind,
   type DiscoveredAccount,
   type Quota,
@@ -22,8 +23,12 @@ import {
 } from "../state/accounts";
 import {
   buildQuotaCutoffNotice,
+  formatNextRefreshLine,
+  formatRetryButtonLabel,
+  formatTimeHHMM,
   formatUpdatedAgo,
   formatWindowReset,
+  isAccountRefreshWaiting,
   quotaWindowLevel,
   usedPercentOf,
 } from "../state/quotaDisplay";
@@ -39,6 +44,8 @@ interface AccountsViewProps {
   accounts: AccountInfo[];
   quotasByAccountId?: ReadonlyMap<string, Quota | null>;
   quotaErrorsByAccountId?: ReadonlyMap<string, string>;
+  refreshStatesByAccountId?: ReadonlyMap<string, AccountQuotaRefreshState>;
+  nowMs?: number;
   quotaWarnPercent?: number;
   refreshingQuotas?: boolean;
   onRefreshQuotas?: () => Promise<QuotaRefreshNowResult | void>;
@@ -85,10 +92,57 @@ function clampMenu(x: number, y: number, width: number, height: number) {
   };
 }
 
+export function resolveAccountsHeaderWait(
+  accounts: AccountInfo[],
+  refreshStatesByAccountId: ReadonlyMap<string, AccountQuotaRefreshState> | undefined,
+  nowMs = Date.now(),
+): { waiting: boolean; label: string | null } {
+  if (!refreshStatesByAccountId || accounts.length === 0) {
+    return { waiting: false, label: null };
+  }
+  const remoteAccounts = accounts.filter(
+    (acc) => acc.agent === "claude" || acc.agent === "agy",
+  );
+  const candidates = remoteAccounts.length > 0 ? remoteAccounts : accounts;
+  const waitingStates: AccountQuotaRefreshState[] = [];
+  for (const acc of candidates) {
+    const state = refreshStatesByAccountId.get(acc.id);
+    if (!isAccountRefreshWaiting(state, nowMs)) {
+      return { waiting: false, label: null };
+    }
+    if (state) waitingStates.push(state);
+  }
+  if (waitingStates.length === 0) return { waiting: false, label: null };
+  waitingStates.sort(
+    (a, b) =>
+      (a.next_refresh_at ?? Number.MAX_SAFE_INTEGER) -
+      (b.next_refresh_at ?? Number.MAX_SAFE_INTEGER),
+  );
+  return {
+    waiting: true,
+    label: formatRetryButtonLabel(waitingStates[0], nowMs),
+  };
+}
+
+export async function triggerAccountsRefresh<T>({
+  isRefreshing,
+  waiting,
+  run,
+}: {
+  isRefreshing: boolean;
+  waiting: boolean;
+  run: () => Promise<T> | T;
+}): Promise<T | undefined> {
+  if (isRefreshing || waiting) return undefined;
+  return await run();
+}
+
 export function AccountsView({
   accounts,
   quotasByAccountId,
   quotaErrorsByAccountId,
+  refreshStatesByAccountId,
+  nowMs: nowMsProp,
   quotaWarnPercent = 80,
   refreshingQuotas,
   onRefreshQuotas,
@@ -211,6 +265,12 @@ export function AccountsView({
   const showHooksBanner = missingHooks.length > 1 || Boolean(batchError);
   const { accountCount: totalCount, agentCount: activeAgentCount } =
     countAccountsAndAgents(allVisibleAccounts);
+  const currentNowMs = nowMsProp ?? Date.now();
+  const headerWait = resolveAccountsHeaderWait(
+    accounts,
+    refreshStatesByAccountId,
+    currentNowMs,
+  );
 
   async function handleUpdateAccountField(
     target: AccountInfo,
@@ -258,12 +318,16 @@ export function AccountsView({
   }
 
   async function handleRefreshQuotas() {
-    if (isRefreshing) return;
+    if (isRefreshing || headerWait.waiting) return;
     setRefreshError(null);
     setLocalQuotaErrors(new Map());
     if (refreshingQuotas === undefined) setLocalRefreshing(true);
     try {
-      const result = onRefreshQuotas ? await onRefreshQuotas() : await api.quotaRefreshNow();
+      const result = await triggerAccountsRefresh({
+        isRefreshing,
+        waiting: headerWait.waiting,
+        run: () => (onRefreshQuotas ? onRefreshQuotas() : api.quotaRefreshNow()),
+      });
       if (result && "quotas" in result) {
         if (!onRefreshQuotas) {
           setLocalQuotas(new Map(result.quotas.map((q) => [q.account_id, q.quota])));
@@ -327,8 +391,10 @@ export function AccountsView({
     const logoAgent = current.agent === "agy" ? "antigravity" : current.agent;
     const quota = effectiveQuotas?.get(account.id);
     const hasQuotaData = Boolean(quota && (quota.five_h || quota.week));
-    const quotaError = effectiveQuotaErrors?.get(account.id) ?? null;
-    const nowMs = Date.now();
+    const refreshState = refreshStatesByAccountId?.get(account.id);
+    const quotaError = effectiveQuotaErrors?.get(account.id) ?? refreshState?.last_error ?? null;
+    const nowMs = currentNowMs;
+    const nextRefreshLine = formatNextRefreshLine(refreshState, nowMs);
     const quotaLine = accountCardQuotaText(current.agent, quota, nowMs, quotaError);
     const updatedLabel =
       isRefreshing && current.agent !== "codex"
@@ -468,6 +534,17 @@ export function AccountsView({
           </div>
         )}
 
+        {(nextRefreshLine || (hasQuotaData && quotaError)) && (
+          <div className="pas-acc-refresh-note">
+            {nextRefreshLine && <span>{nextRefreshLine}</span>}
+            {hasQuotaData && quotaError && (
+              <span className="is-err" title={quotaError}>
+                {quotaError}
+              </span>
+            )}
+          </div>
+        )}
+
         <div className="pas-acc-meta">
           {!hasQuotaData && (
             <>
@@ -571,12 +648,16 @@ export function AccountsView({
               type="button"
               className={`pas-btn is-ghost pas-ac-refresh${isRefreshing ? " is-refreshing" : ""}`}
               data-testid="accounts-refresh-quotas"
-              disabled={isRefreshing}
+              disabled={isRefreshing || headerWait.waiting}
               aria-busy={isRefreshing}
               onClick={() => void handleRefreshQuotas()}
             >
               <ArrowClockwise size={15} className={isRefreshing ? "pas-spin" : undefined} aria-hidden="true" />
-              <span>{isRefreshing ? es.quota.refreshingNow : es.quota.refreshNow}</span>
+              <span>
+                {isRefreshing
+                  ? es.quota.refreshingNow
+                  : headerWait.label ?? es.quota.refreshNow}
+              </span>
             </button>
             <div className="pas-ov-seg" role="group" aria-label="Ordenar cuentas">
               <button
@@ -773,11 +854,39 @@ export function AccountsView({
               </button>
             </>
           )}
-          {overflowMenu.account.agent === "agy" && (
-            <button type="button" role="menuitem" className="pas-menu-item" disabled={isRefreshing || !canRefreshAgy(agyRefreshedAt, Date.now())} onClick={() => { setAgyRefreshedAt(Date.now()); setOverflowMenu(null); void handleRefreshQuotas(); }}>
-              Actualizar{agyRefreshedAt !== null && !canRefreshAgy(agyRefreshedAt, Date.now()) ? " (en 5 min)" : ""}
-            </button>
-          )}
+          {(() => {
+            const menuState = refreshStatesByAccountId?.get(overflowMenu.account.id);
+            const menuWaitByState = isAccountRefreshWaiting(menuState, currentNowMs);
+            const menuWaitByAgy =
+              overflowMenu.account.agent === "agy" &&
+              agyRefreshedAt !== null &&
+              !canRefreshAgy(agyRefreshedAt, currentNowMs);
+            const menuWaiting = menuWaitByState || menuWaitByAgy;
+            if (overflowMenu.account.agent !== "agy" && !menuWaiting) return null;
+            const menuLabel = menuWaitByState
+              ? (formatRetryButtonLabel(menuState, currentNowMs) ?? es.quota.waitingRetry)
+              : menuWaitByAgy && agyRefreshedAt !== null
+                ? es.quota.retryAt(formatTimeHHMM(agyRefreshedAt + 5 * 60_000))
+                : es.quota.refreshShort;
+            return (
+              <button
+                type="button"
+                role="menuitem"
+                className="pas-menu-item"
+                disabled={isRefreshing || menuWaiting}
+                onClick={() => {
+                  if (isRefreshing || menuWaiting) return;
+                  if (overflowMenu.account.agent === "agy") {
+                    setAgyRefreshedAt(currentNowMs);
+                  }
+                  setOverflowMenu(null);
+                  void handleRefreshQuotas();
+                }}
+              >
+                {menuLabel}
+              </button>
+            );
+          })()}
         </div>
       )}
 

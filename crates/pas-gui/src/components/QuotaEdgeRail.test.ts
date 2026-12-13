@@ -280,4 +280,102 @@ describe("QuotaEdgeRail (anillos en el borde derecho)", () => {
       expect(css).not.toMatch(/\.pas-main\.has-quota-edge\s*\{[^}]*padding-right/);
     });
   });
+
+  describe("estado de refresco y espera en el desplegable de anillos", () => {
+    it("muestra Próxima consulta HH:MM en gris y botón Actualizar activo cuando no está en espera", () => {
+      const nextRefreshSec = Math.floor(new Date(2026, 11, 13, 13, 5, 0).getTime() / 1000);
+      const onRefresh = vi.fn();
+      const popProps = {
+        account: accounts[0],
+        quota: quotas.get("c1"),
+        quotaWarnPercent: 80,
+        refreshing: false,
+        nowMs,
+        arrowTop: 38,
+        onRefreshQuotas: onRefresh,
+        refreshState: {
+          account_id: "c1",
+          next_refresh_at: nextRefreshSec,
+          source: "oauth",
+          last_error: null,
+          waiting: false,
+        },
+      };
+
+      const popHtml = renderToStaticMarkup(createElement(QuotaEdgePopover, popProps));
+      expect(popHtml).toContain("Actualizada hace 1 min");
+      expect(popHtml).toContain("Próxima consulta 13:05");
+      expect(popHtml).toContain("pas-qedge-pop-next");
+      expect(popHtml).toContain(">Actualizar<");
+      expect(popHtml).not.toContain("Se vuelve a consultar");
+      expect(popHtml).not.toContain("pas-qedge-pop-err");
+
+      // Al hacer clic sin espera sí llama a onRefreshQuotas
+      const tree = QuotaEdgePopover(popProps);
+      const buttons: Array<{ props: { className?: string; disabled?: boolean; onClick?: () => void } }> = [];
+      const walk = (node: unknown) => {
+        if (!node || typeof node !== "object") return;
+        if (Array.isArray(node)) {
+          node.forEach(walk);
+          return;
+        }
+        const el = node as { type?: unknown; props?: { children?: unknown; className?: string; disabled?: boolean; onClick?: () => void } };
+        if (el.type === "button" && el.props) buttons.push({ props: el.props });
+        if (el.props?.children) walk(el.props.children);
+      };
+      walk(tree);
+      const refreshBtn = buttons.find((b) => b.props.className?.includes("pas-qedge-refresh"));
+      expect(refreshBtn).toBeDefined();
+      expect(refreshBtn?.props.disabled).toBe(false);
+      refreshBtn?.props.onClick?.();
+      expect(onRefresh).toHaveBeenCalledTimes(1);
+    });
+
+    it("muestra Próxima consulta HH:MM, motivo de error y bloquea Actualizar durante la espera", () => {
+      const retryAtSec = Math.floor(new Date(2026, 11, 13, 14, 15, 0).getTime() / 1000);
+      const onRefresh = vi.fn();
+      const popProps = {
+        account: accounts[0],
+        quota: quotas.get("c1"),
+        quotaWarnPercent: 80,
+        refreshing: false,
+        nowMs,
+        arrowTop: 38,
+        onRefreshQuotas: onRefresh,
+        refreshState: {
+          account_id: "c1",
+          next_refresh_at: retryAtSec,
+          source: "oauth",
+          last_error: "Límite de consultas de Claude (429). Esperá hasta la próxima consulta.",
+          waiting: true,
+        },
+      };
+
+      const popHtml = renderToStaticMarkup(createElement(QuotaEdgePopover, popProps));
+      expect(popHtml).toContain("Próxima consulta 14:15");
+      expect(popHtml).toContain("Límite de consultas de Claude (429). Esperá hasta la próxima consulta.");
+      expect(popHtml).toContain("pas-qedge-pop-err");
+      expect(popHtml).toContain("Se vuelve a consultar a las 14:15");
+      expect(popHtml).toMatch(/<button[^>]*class="pas-qedge-refresh"[^>]*disabled=""/);
+
+      // Aunque se dispare onClick durante la espera, no debe llamar a refresh
+      const tree = QuotaEdgePopover(popProps);
+      const buttons: Array<{ props: { className?: string; disabled?: boolean; onClick?: () => void } }> = [];
+      const walk = (node: unknown) => {
+        if (!node || typeof node !== "object") return;
+        if (Array.isArray(node)) {
+          node.forEach(walk);
+          return;
+        }
+        const el = node as { type?: unknown; props?: { children?: unknown; className?: string; disabled?: boolean; onClick?: () => void } };
+        if (el.type === "button" && el.props) buttons.push({ props: el.props });
+        if (el.props?.children) walk(el.props.children);
+      };
+      walk(tree);
+      const refreshBtn = buttons.find((b) => b.props.className?.includes("pas-qedge-refresh"));
+      expect(refreshBtn?.props.disabled).toBe(true);
+      refreshBtn?.props.onClick?.();
+      expect(onRefresh).not.toHaveBeenCalled();
+    });
+  });
 });

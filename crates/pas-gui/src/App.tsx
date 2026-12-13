@@ -5,6 +5,7 @@ import pasMarkUrl from "./assets/pas-mark-sin-broche.svg";
 import {
   api,
   type AccountInfo,
+  type AccountQuotaRefreshState,
   type AgentKind,
   type AppearanceSettings,
   type ConnectionStatus,
@@ -162,6 +163,9 @@ export function App() {
   const [quotaErrorsByAccountId, setQuotaErrorsByAccountId] = useState<Map<string, string>>(
     () => new Map(),
   );
+  const [quotaRefreshStatesByAccountId, setQuotaRefreshStatesByAccountId] = useState<
+    Map<string, AccountQuotaRefreshState>
+  >(() => new Map());
   const [refreshingQuotas, setRefreshingQuotas] = useState(false);
   const [accountsViewOpen, setAccountsViewOpen] = useState(false);
   const [settingsViewOpen, setSettingsViewOpen] = useState(false);
@@ -497,10 +501,21 @@ export function App() {
   const activeSessionIdRef = useRef<string | null>(activeSessionId);
   activeSessionIdRef.current = activeSessionId;
 
+  const refreshQuotaStates = useCallback(async () => {
+    try {
+      const states = await api.quotaRefreshState();
+      setQuotaRefreshStatesByAccountId(
+        new Map(states.map((s) => [s.account_id, s])),
+      );
+    } catch {
+      // el daemon puede no exponer quota.refresh_state en versiones previas
+    }
+  }, []);
+
   useEffect(() => {
     const onFocus = () => {
       void api.guiFocus(true, activeSessionIdRef.current);
-      void api.quotaRefresh();
+      void api.quotaRefresh().then(() => refreshQuotaStates()).catch(() => {});
     };
     const onBlur = () => {
       void api.guiFocus(false, activeSessionIdRef.current);
@@ -583,7 +598,8 @@ export function App() {
     ]);
     setAccounts(nextAccounts);
     setQuotasByAccountId(new Map(nextQuotas.map((q) => [q.account_id, q.quota])));
-  }, []);
+    void refreshQuotaStates();
+  }, [refreshQuotaStates]);
 
   const accountsRef = useRef(accounts);
   accountsRef.current = accounts;
@@ -611,8 +627,9 @@ export function App() {
       throw err;
     } finally {
       setRefreshingQuotas(false);
+      void refreshQuotaStates();
     }
-  }, []);
+  }, [refreshQuotaStates]);
 
   const refreshState = useCallback(async (restoreSaved: boolean) => {
     try {
@@ -629,6 +646,7 @@ export function App() {
       setSessions(nextSessions);
       setAccounts(nextAccounts);
       setQuotasByAccountId(new Map(nextQuotas.map((q) => [q.account_id, q.quota])));
+      void refreshQuotaStates();
       void api.recurringList().then(setRecurringTasks).catch(() => {});
       void api.sshHosts().then(setSshHosts).catch(() => {});
       setConnection("connected");
@@ -735,6 +753,7 @@ export function App() {
           next.set(ev.account_id, ev.quota);
           return next;
         });
+        void refreshQuotaStates();
       });
       const u7 = await api.onChatEvent((ev) => {
         const prevTimeline =
@@ -1961,6 +1980,7 @@ export function App() {
               accounts={accounts}
               quotasByAccountId={quotasByAccountId}
               quotaErrorsByAccountId={quotaErrorsByAccountId}
+              refreshStatesByAccountId={quotaRefreshStatesByAccountId}
               quotaWarnPercent={resolveQuotaAppearance(appearanceSettings).quota_warn_percent}
               refreshingQuotas={refreshingQuotas}
               onRefreshQuotas={handleRefreshQuotasNow}
@@ -2191,6 +2211,7 @@ export function App() {
           <QuotaEdgeRail
             accounts={accounts}
             quotasByAccountId={quotasByAccountId}
+            refreshStatesByAccountId={quotaRefreshStatesByAccountId}
             quotaWindow={quotaPrefs.quota_window}
             quotaWarnPercent={quotaPrefs.quota_warn_percent}
             refreshing={refreshingQuotas}

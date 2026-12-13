@@ -28,35 +28,37 @@ use pas_core::protocol::{
     METHOD_PROJECT_ADD, METHOD_PROJECT_DISCOVER, METHOD_PROJECT_LIST, METHOD_PROJECT_MOVE,
     METHOD_PROJECT_REMOVE, METHOD_PROJECT_RENAME, METHOD_PROJECT_UNPIN, METHOD_QUICK_LIST,
     METHOD_QUICK_NEW, METHOD_QUICK_OPEN, METHOD_QUOTA_LIST, METHOD_QUOTA_REFRESH,
-    METHOD_QUOTA_REFRESH_NOW, METHOD_QUOTA_REPORT, METHOD_RECURRING_CREATE,
-    METHOD_RECURRING_DELETE, METHOD_RECURRING_LIST, METHOD_RECURRING_PREVIEW,
-    METHOD_RECURRING_RUN_NOW, METHOD_RECURRING_SET_ENABLED, METHOD_RECURRING_SKIP_NEXT,
-    METHOD_RECURRING_TRY, METHOD_RECURRING_UPDATE, METHOD_RECURRING_WEEK, METHOD_SESSION_CREATE,
-    METHOD_SESSION_HOOK, METHOD_SESSION_INPUT, METHOD_SESSION_KEEP, METHOD_SESSION_KILL,
-    METHOD_SESSION_LIST, METHOD_SESSION_READ, METHOD_SESSION_REMOVE, METHOD_SESSION_RENAME,
-    METHOD_SESSION_RESIZE, METHOD_SESSION_RESUME, METHOD_SESSION_SEND, METHOD_SESSION_SNAPSHOT,
-    METHOD_SESSION_TO_CHAT, METHOD_SESSION_WAIT, METHOD_SETUP_CANCEL,
-    METHOD_SETUP_CONVERT_ORCA_YAML, METHOD_SETUP_GET, METHOD_SETUP_RETRY, METHOD_SETUP_SAVE,
-    METHOD_SETUP_SKIP_AND_START, METHOD_SETUP_TEST, METHOD_SETUP_TRUST, METHOD_SSH_ANSWER,
-    METHOD_SSH_ASKPASS, METHOD_SSH_CONNECT, METHOD_SSH_DISCONNECT, METHOD_SSH_HOST_ADD,
-    METHOD_SSH_HOST_REMOVE, METHOD_SSH_HOST_UPDATE, METHOD_SSH_HOSTS, METHOD_SSH_OPEN_VSCODE,
-    METHOD_SSH_REFRESH, METHOD_SSH_TERMINAL_OPEN, METHOD_SSH_TUNNEL_ADD, METHOD_SSH_TUNNEL_OPEN,
-    METHOD_SSH_TUNNEL_REMOVE, METHOD_SSH_TUNNEL_START, METHOD_SSH_TUNNEL_STOP, METHOD_SSH_UPLOAD,
-    METHOD_TERMINAL_IMPORT_APPLY, METHOD_TERMINAL_IMPORT_PREVIEW, METHOD_TERMINAL_SETTINGS,
-    METHOD_USAGE_QUERY, METHOD_USAGE_RESCAN, METHOD_WORKTREE_BRANCHES, METHOD_WORKTREE_CREATE,
-    METHOD_WORKTREE_FETCH, METHOD_WORKTREE_LIST, METHOD_WORKTREE_MERGE, METHOD_WORKTREE_REMOVE,
-    METHOD_WORKTREE_SUGGEST_BRANCH, NotesCreateParams, NotesDeleteSentParams, NotesIdParams,
-    NotesListParams, NotesMarkSentParams, NotesUpdateParams, OpenExistsParams, OpenPathParams,
-    PingResult, PortsGetParams, PortsSetParams, PortsUnwatchParams, PortsWatchParams,
-    ProjectAddParams, ProjectMoveParams, ProjectRenameParams, QuickListParams, QuickPlaceParams,
+    METHOD_QUOTA_REFRESH_NOW, METHOD_QUOTA_REFRESH_STATE, METHOD_QUOTA_REPORT,
+    METHOD_RECURRING_CREATE, METHOD_RECURRING_DELETE, METHOD_RECURRING_LIST,
+    METHOD_RECURRING_PREVIEW, METHOD_RECURRING_RUN_NOW, METHOD_RECURRING_SET_ENABLED,
+    METHOD_RECURRING_SKIP_NEXT, METHOD_RECURRING_TRY, METHOD_RECURRING_UPDATE,
+    METHOD_RECURRING_WEEK, METHOD_SESSION_CREATE, METHOD_SESSION_HOOK, METHOD_SESSION_INPUT,
+    METHOD_SESSION_KEEP, METHOD_SESSION_KILL, METHOD_SESSION_LIST, METHOD_SESSION_READ,
+    METHOD_SESSION_REMOVE, METHOD_SESSION_RENAME, METHOD_SESSION_RESIZE, METHOD_SESSION_RESUME,
+    METHOD_SESSION_SEND, METHOD_SESSION_SNAPSHOT, METHOD_SESSION_TO_CHAT, METHOD_SESSION_WAIT,
+    METHOD_SETUP_CANCEL, METHOD_SETUP_CONVERT_ORCA_YAML, METHOD_SETUP_GET, METHOD_SETUP_RETRY,
+    METHOD_SETUP_SAVE, METHOD_SETUP_SKIP_AND_START, METHOD_SETUP_TEST, METHOD_SETUP_TRUST,
+    METHOD_SSH_ANSWER, METHOD_SSH_ASKPASS, METHOD_SSH_CONNECT, METHOD_SSH_DISCONNECT,
+    METHOD_SSH_HOST_ADD, METHOD_SSH_HOST_REMOVE, METHOD_SSH_HOST_UPDATE, METHOD_SSH_HOSTS,
+    METHOD_SSH_OPEN_VSCODE, METHOD_SSH_REFRESH, METHOD_SSH_TERMINAL_OPEN, METHOD_SSH_TUNNEL_ADD,
+    METHOD_SSH_TUNNEL_OPEN, METHOD_SSH_TUNNEL_REMOVE, METHOD_SSH_TUNNEL_START,
+    METHOD_SSH_TUNNEL_STOP, METHOD_SSH_UPLOAD, METHOD_TERMINAL_IMPORT_APPLY,
+    METHOD_TERMINAL_IMPORT_PREVIEW, METHOD_TERMINAL_SETTINGS, METHOD_USAGE_QUERY,
+    METHOD_USAGE_RESCAN, METHOD_WORKER_AUTO_CLOSE, METHOD_WORKER_KEEP_OPEN,
+    METHOD_WORKTREE_BRANCHES, METHOD_WORKTREE_CREATE, METHOD_WORKTREE_FETCH, METHOD_WORKTREE_LIST,
+    METHOD_WORKTREE_MERGE, METHOD_WORKTREE_REMOVE, METHOD_WORKTREE_SUGGEST_BRANCH,
+    NotesCreateParams, NotesDeleteSentParams, NotesIdParams, NotesListParams, NotesMarkSentParams,
+    NotesUpdateParams, OpenExistsParams, OpenPathParams, PingResult, PortsGetParams,
+    PortsSetParams, PortsUnwatchParams, PortsWatchParams, ProjectAddParams, ProjectMoveParams,
+    ProjectRenameParams, QuickListParams, QuickPlaceParams, QuotaRefreshStateParams,
     QuotaReportParams, ReadParams, ReadResult, Request, ResizeParams, Response, ResumeParams,
     RpcError, SendParams, SendResult, SessionRenameParams, SetupGetParams, SetupRetryParams,
     SetupSaveParams, SetupSessionParams, SetupTrustParams, SnapshotResult, SshAnswerParams,
     SshAskpassParams, SshAskpassResult, SshHostAddParams, SshHostUpdateParams, SshOpenVscodeParams,
     SshTerminalOpenParams, SshTunnelAddParams, SshTunnelIdParams, SshUploadParams,
     TerminalImportApplyParams, UsageQueryParams, UsageRescanParams, WaitParams,
-    WorktreeBranchesParams, WorktreeCreateParams, WorktreeFetchParams, WorktreeListParams,
-    WorktreeRemoveParams, WorktreeSuggestBranchParams,
+    WorkerControlParams, WorktreeBranchesParams, WorktreeCreateParams, WorktreeFetchParams,
+    WorktreeListParams, WorktreeRemoveParams, WorktreeSuggestBranchParams,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -893,6 +895,16 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
             mgr.keep_session(&params.id)?;
             ok_json(json!({}))
         }
+        METHOD_WORKER_AUTO_CLOSE => {
+            let params: WorkerControlParams = parse_params(req.params)?;
+            mgr.worker_auto_close(&params)?;
+            ok_json(json!({}))
+        }
+        METHOD_WORKER_KEEP_OPEN => {
+            let params: WorkerControlParams = parse_params(req.params)?;
+            mgr.worker_keep_open(&params)?;
+            ok_json(json!({}))
+        }
         METHOD_SESSION_KILL => {
             let params: IdParams = parse_params(req.params)?;
             mgr.kill(&params.id)?;
@@ -1121,6 +1133,13 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
         METHOD_QUOTA_REFRESH_NOW => {
             let result = mgr.refresh_quotas_now().await;
             ok_json(result)
+        }
+        METHOD_QUOTA_REFRESH_STATE => {
+            let params: QuotaRefreshStateParams = parse_params(req.params)?;
+            let state = mgr
+                .quota_refresh_state(params.account_id.as_deref())
+                .map_err(store_error_to_rpc)?;
+            ok_json(state)
         }
         METHOD_GUI_FOCUS => {
             let params: GuiFocusParams = parse_params(req.params)?;

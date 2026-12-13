@@ -1618,6 +1618,14 @@ impl Session {
         Some(ac.clone())
     }
 
+    pub fn enable_auto_close(&self, closes_at: i64) -> Option<AutoClose> {
+        let mut guard = self.auto_close.lock().ok()?;
+        let ac = guard.as_mut()?;
+        ac.kept = false;
+        ac.closes_at = Some(closes_at);
+        Some(ac.clone())
+    }
+
     pub fn kill(&self) {
         self.cancel_setup();
         self.kill_requested.store(true, Ordering::Release);

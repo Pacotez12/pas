@@ -6,7 +6,8 @@ use std::sync::{Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pas_core::protocol::{
-    AgentKind, Quota, QuotaChangedEvent, QuotaWarningEvent, QuotaWindow, QuotaWindowKind,
+    AccountQuotaRefreshState, AgentKind, Quota, QuotaChangedEvent, QuotaWarningEvent, QuotaWindow,
+    QuotaWindowKind,
 };
 use serde_json::Value;
 
@@ -89,7 +90,15 @@ const QUOTA_BACKOFF_MAX: Duration = Duration::from_secs(1800);
 pub struct QuotaService {
     last_refresh_at: tokio::sync::Mutex<Option<tokio::time::Instant>>,
     in_flight: tokio::sync::Mutex<Option<std::sync::Arc<tokio::sync::Notify>>>,
-    by_account: Mutex<HashMap<String, QuotaRefreshState>>,
+    by_account: Mutex<HashMap<String, AccountRefreshEntry>>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct AccountRefreshEntry {
+    blocked: Option<QuotaRefreshState>,
+    next_refresh_at_unix: Option<i64>,
+    data_source: Option<&'static str>,
+    last_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,7 +117,7 @@ impl QuotaService {
         self.by_account
             .lock()
             .ok()
-            .and_then(|states| states.get(account_id).cloned())
+            .and_then(|states| states.get(account_id).and_then(|e| e.blocked.clone()))
     }
 
     pub fn refresh_account_allowed(&self, account_id: &str, now: tokio::time::Instant) -> bool {
@@ -123,42 +132,138 @@ impl QuotaService {
         delay: Duration,
         source: &'static str,
     ) {
+        self.record_retry_after_at(account_id, now, now_unix_secs(), delay, source, None);
+    }
+
+    pub fn record_retry_after_at(
+        &self,
+        account_id: &str,
+        now: tokio::time::Instant,
+        now_unix: i64,
+        delay: Duration,
+        source: &'static str,
+        error: Option<String>,
+    ) {
         if let Ok(mut states) = self.by_account.lock() {
-            states.insert(
-                account_id.to_string(),
-                QuotaRefreshState {
-                    next_refresh_at: now + delay,
-                    source,
-                    consecutive_failures: 0,
-                },
-            );
+            let entry = states.entry(account_id.to_string()).or_default();
+            entry.blocked = Some(QuotaRefreshState {
+                next_refresh_at: now + delay,
+                source,
+                consecutive_failures: 0,
+            });
+            entry.next_refresh_at_unix = Some(now_unix.saturating_add(delay.as_secs() as i64));
+            if error.is_some() {
+                entry.last_error = error;
+            }
         }
     }
 
     pub fn record_failure(&self, account_id: &str, now: tokio::time::Instant) {
+        self.record_failure_at(account_id, now, now_unix_secs(), None);
+    }
+
+    pub fn record_failure_at(
+        &self,
+        account_id: &str,
+        now: tokio::time::Instant,
+        now_unix: i64,
+        error: Option<String>,
+    ) {
         if let Ok(mut states) = self.by_account.lock() {
-            let failures = states
-                .get(account_id)
+            let entry = states.entry(account_id.to_string()).or_default();
+            let failures = entry
+                .blocked
+                .as_ref()
                 .map_or(1, |state| state.consecutive_failures.saturating_add(1));
             let shift = failures.saturating_sub(1).min(10);
             let delay = QUOTA_BACKOFF_BASE
                 .checked_mul(1u32 << shift)
                 .unwrap_or(QUOTA_BACKOFF_MAX)
                 .min(QUOTA_BACKOFF_MAX);
-            states.insert(
-                account_id.to_string(),
-                QuotaRefreshState {
-                    next_refresh_at: now + delay,
-                    source: "backoff",
-                    consecutive_failures: failures,
-                },
-            );
+            entry.blocked = Some(QuotaRefreshState {
+                next_refresh_at: now + delay,
+                source: "backoff",
+                consecutive_failures: failures,
+            });
+            entry.next_refresh_at_unix = Some(now_unix.saturating_add(delay.as_secs() as i64));
+            if error.is_some() {
+                entry.last_error = error;
+            }
         }
     }
 
     pub fn record_success(&self, account_id: &str) {
+        self.record_success_at(account_id, None, None);
+    }
+
+    pub fn record_success_at(
+        &self,
+        account_id: &str,
+        source: Option<&'static str>,
+        next_poll_unix: Option<i64>,
+    ) {
+        if let Ok(mut states) = self.by_account.lock() {
+            let entry = states.entry(account_id.to_string()).or_default();
+            entry.blocked = None;
+            entry.last_error = None;
+            entry.next_refresh_at_unix = next_poll_unix;
+            if let Some(src) = source {
+                entry.data_source = Some(src);
+            }
+        }
+    }
+
+    pub fn record_reported(&self, account_id: &str, source: &'static str) {
+        if let Ok(mut states) = self.by_account.lock() {
+            let entry = states.entry(account_id.to_string()).or_default();
+            entry.data_source = Some(source);
+        }
+    }
+
+    pub fn record_error_without_backoff(&self, account_id: &str, error: String) {
+        if let Ok(mut states) = self.by_account.lock() {
+            let entry = states.entry(account_id.to_string()).or_default();
+            entry.blocked = None;
+            entry.next_refresh_at_unix = None;
+            entry.last_error = Some(error);
+        }
+    }
+
+    pub fn remove(&self, account_id: &str) {
         if let Ok(mut states) = self.by_account.lock() {
             states.remove(account_id);
+        }
+    }
+
+    pub fn account_state(
+        &self,
+        account_id: &str,
+        now_instant: tokio::time::Instant,
+        now_unix: i64,
+    ) -> AccountQuotaRefreshState {
+        let entry = self
+            .by_account
+            .lock()
+            .ok()
+            .and_then(|states| states.get(account_id).cloned())
+            .unwrap_or_default();
+        let waiting = entry
+            .blocked
+            .as_ref()
+            .is_some_and(|blocked| now_instant < blocked.next_refresh_at);
+        let next_refresh_at = if waiting {
+            entry.next_refresh_at_unix
+        } else if entry.blocked.is_some() {
+            None
+        } else {
+            entry.next_refresh_at_unix.filter(|&ts| ts > now_unix)
+        };
+        AccountQuotaRefreshState {
+            account_id: account_id.to_string(),
+            next_refresh_at,
+            source: entry.data_source.map(str::to_string),
+            last_error: entry.last_error,
+            waiting,
         }
     }
 
@@ -321,14 +426,24 @@ impl QuotaTracker {
     }
 
     pub fn poll_codex_account(&self, account_id: &str, codex_home: &Path, now: i64) -> QuotaUpdate {
+        self.poll_codex_account_with_status(account_id, codex_home, now)
+            .0
+    }
+
+    pub fn poll_codex_account_with_status(
+        &self,
+        account_id: &str,
+        codex_home: &Path,
+        now: i64,
+    ) -> (QuotaUpdate, bool) {
         let parsed = {
             let mut caches = self.codex_caches.lock().expect("codex cache lock poisoned");
             let cache = caches.entry(account_id.to_string()).or_default();
             read_codex_quota_cached(codex_home, cache, now).quota
         };
         match parsed {
-            Some(quota) => self.record(account_id, quota),
-            None => QuotaUpdate::default(),
+            Some(quota) => (self.record(account_id, quota), true),
+            None => (QuotaUpdate::default(), false),
         }
     }
 

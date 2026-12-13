@@ -285,6 +285,86 @@ async fn keep_cancels_forever() {
     mgr.kill_all();
 }
 
+#[tokio::test(start_paused = true)]
+async fn worker_controls_require_parent_process_and_toggle_auto_close() {
+    let mgr = Manager::new(50);
+    let parent = mgr
+        .create(create_params(vec![fake_agent_bin()], None, false))
+        .unwrap();
+    let foreign = mgr
+        .create(create_params(vec![fake_agent_bin()], None, false))
+        .unwrap();
+    let worker = mgr
+        .create(create_params(
+            vec![fake_agent_bin()],
+            Some(parent.info().id.clone()),
+            true,
+        ))
+        .unwrap();
+    let worker_id = worker.info().id.clone();
+
+    let rejected = dispatch(
+        &mgr,
+        req(
+            "worker.auto_close",
+            json!({
+                "id": worker_id,
+                "caller_session_id": foreign.info().id,
+                "caller_pid": foreign.pid(),
+            }),
+        ),
+    )
+    .await;
+    let error = rejected.error.expect("un dueño debe ser rechazado");
+    assert!(error.message.contains("dueño"));
+    assert!(error.message.contains("sesión padre"));
+
+    worker.apply_hook(pas_core::protocol::AgentKind::Claude, "Stop");
+    for _ in 0..5 {
+        tokio::task::yield_now().await;
+    }
+
+    let kept = dispatch(&mgr, req("session.keep", json!({ "id": worker_id }))).await;
+    assert!(kept.error.is_none());
+    assert!(mgr.get(&worker_id).unwrap().info().auto_close.unwrap().kept);
+
+    let reactivated = dispatch(
+        &mgr,
+        req(
+            "worker.auto_close",
+            json!({
+                "id": worker_id,
+                "caller_session_id": parent.info().id,
+                "caller_pid": parent.pid(),
+            }),
+        ),
+    )
+    .await;
+    assert!(reactivated.error.is_none());
+    let auto_close = mgr.get(&worker_id).unwrap().info().auto_close.unwrap();
+    assert!(!auto_close.kept);
+    assert!(auto_close.closes_at.is_some());
+
+    let kept_again = dispatch(
+        &mgr,
+        req(
+            "worker.keep_open",
+            json!({
+                "id": worker_id,
+                "caller_session_id": parent.info().id,
+                "caller_pid": parent.pid(),
+            }),
+        ),
+    )
+    .await;
+    assert!(kept_again.error.is_none());
+    let auto_close = mgr.get(&worker_id).unwrap().info().auto_close.unwrap();
+    assert!(auto_close.kept);
+    assert_eq!(auto_close.closes_at, None);
+
+    mgr.kill_all();
+}
+
 #[tokio::test]
 async fn parent_kill_leaves_children() {
     let mgr = Manager::new(200);

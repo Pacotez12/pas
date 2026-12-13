@@ -1,10 +1,20 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import type { AccountInfo, AgentKind, Quota, QuotaWindow, QuotaWindowPref } from "../api/pas";
+import type {
+  AccountInfo,
+  AccountQuotaRefreshState,
+  AgentKind,
+  Quota,
+  QuotaWindow,
+  QuotaWindowPref,
+} from "../api/pas";
 import { es } from "../i18n/es";
 import {
   buildQuotaCutoffNotice,
+  formatNextRefreshLine,
+  formatRetryButtonLabel,
   formatUpdatedAgo,
   formatWindowReset,
+  isAccountRefreshWaiting,
   isQuotaOverThreshold,
   pickQuotaWindow,
   usedPercentOf,
@@ -86,6 +96,7 @@ function ringAriaLabel(
 export interface QuotaEdgePopoverProps {
   account: AccountInfo;
   quota: Quota | null | undefined;
+  refreshState?: AccountQuotaRefreshState | null;
   quotaWarnPercent: number;
   refreshing?: boolean;
   nowMs?: number;
@@ -99,6 +110,7 @@ export interface QuotaEdgePopoverProps {
 export function QuotaEdgePopover({
   account,
   quota,
+  refreshState,
   quotaWarnPercent,
   refreshing = false,
   nowMs = Date.now(),
@@ -159,6 +171,15 @@ export function QuotaEdgePopover({
     );
   }
 
+  const waiting = isAccountRefreshWaiting(refreshState, nowMs);
+  const nextRefreshText = formatNextRefreshLine(refreshState, nowMs);
+  const retryLabel = formatRetryButtonLabel(refreshState, nowMs);
+  const errorLine = refreshState?.last_error?.trim() || null;
+  const buttonDisabled = refreshing || waiting;
+  const buttonLabel = refreshing
+    ? es.quota.refreshingNow
+    : retryLabel ?? es.quota.refreshShort;
+
   return (
     <div
       className="pas-qedge-pop"
@@ -184,16 +205,29 @@ export function QuotaEdgePopover({
       )}
 
       <div className="pas-qedge-pop-ft">
-        <span>{updatedText}</span>
+        <div className="pas-qedge-pop-ft-info">
+          <span>{updatedText}</span>
+          {nextRefreshText && (
+            <span className="pas-qedge-pop-next">{nextRefreshText}</span>
+          )}
+        </div>
         {onRefreshQuotas && (
           <button
             type="button"
             className="pas-qedge-refresh"
-            disabled={refreshing}
-            onClick={() => void onRefreshQuotas()}
+            disabled={buttonDisabled}
+            onClick={() => {
+              if (buttonDisabled) return;
+              void onRefreshQuotas();
+            }}
           >
-            {refreshing ? es.quota.refreshingNow : "Actualizar"}
+            {buttonLabel}
           </button>
+        )}
+        {errorLine && (
+          <p className="pas-qedge-pop-err" title={errorLine}>
+            {errorLine}
+          </p>
         )}
       </div>
     </div>
@@ -203,6 +237,7 @@ export function QuotaEdgePopover({
 export interface QuotaEdgeRailProps {
   accounts: AccountInfo[];
   quotasByAccountId: ReadonlyMap<string, Quota | null>;
+  refreshStatesByAccountId?: ReadonlyMap<string, AccountQuotaRefreshState>;
   quotaWindow?: QuotaWindowPref;
   quotaWarnPercent?: number;
   refreshing?: boolean;
@@ -214,6 +249,7 @@ export interface QuotaEdgeRailProps {
 export function QuotaEdgeRail({
   accounts,
   quotasByAccountId,
+  refreshStatesByAccountId,
   quotaWindow = "justa",
   quotaWarnPercent = 80,
   refreshing = false,
@@ -464,6 +500,7 @@ export function QuotaEdgeRail({
         <QuotaEdgePopover
           account={activeAccount}
           quota={quotasByAccountId.get(activeAccount.id)}
+          refreshState={refreshStatesByAccountId?.get(activeAccount.id)}
           quotaWarnPercent={quotaWarnPercent}
           refreshing={refreshing}
           nowMs={nowMs}

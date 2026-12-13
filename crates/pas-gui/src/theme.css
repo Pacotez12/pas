@@ -2323,6 +2323,24 @@ html.pas-reduced-motion .pas-state-icon.is-waiting { animation: none; }
   color: var(--err);
 }
 
+.pas-acc-refresh-note {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 42px;
+  font-size: var(--fs-sm);
+  color: var(--mu);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+
+.pas-acc-refresh-note .is-err {
+  color: var(--err);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .pas-acc-dot {
   opacity: 0.6;
 }
@@ -6670,12 +6688,35 @@ html.pas-reduced-motion .pas-icon-tile.is-swapping {
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
   border-top: 1px solid var(--line);
   padding-top: 8px;
   margin-top: 2px;
   font-size: var(--fs-sm);
   color: var(--mu);
+}
+
+.pas-qedge-pop-ft-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pas-qedge-pop-next {
+  font-size: var(--fs-sm);
+  color: var(--mu);
+  font-variant-numeric: tabular-nums;
+}
+
+.pas-qedge-pop-err {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--err);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pas-qedge-refresh {
@@ -6687,7 +6728,7 @@ html.pas-reduced-motion .pas-icon-tile.is-swapping {
   transition: background-color 140ms ease, transform 120ms var(--ease-out);
 }
 
-.pas-qedge-refresh:active {
+.pas-qedge-refresh:not(:disabled):active {
   transform: scale(0.96);
 }
 

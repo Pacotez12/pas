@@ -36,6 +36,21 @@ fn request_roundtrip() {
 }
 
 #[test]
+fn worker_control_params_roundtrip() {
+    use pas_core::protocol::WorkerControlParams;
+
+    let params = WorkerControlParams {
+        id: "worker-neutral".into(),
+        caller_session_id: Some("parent-neutral".into()),
+        caller_pid: Some(4242),
+        caller_gui: false,
+    };
+    let serialized = serde_json::to_string(&params).unwrap();
+    let deserialized: WorkerControlParams = serde_json::from_str(&serialized).unwrap();
+    assert_eq!(deserialized, params);
+}
+
+#[test]
 fn state_json_shape() {
     assert_eq!(
         serde_json::to_string(&SessionState::Running).unwrap(),
@@ -396,4 +411,52 @@ fn adoption_types_roundtrip() {
             .unwrap(),
         res
     );
+}
+
+#[test]
+fn quota_refresh_state_types_roundtrip() {
+    use pas_core::protocol::{
+        AccountQuotaRefreshState, METHOD_QUOTA_REFRESH_STATE, QuotaRefreshStateParams,
+    };
+
+    assert_eq!(METHOD_QUOTA_REFRESH_STATE, "quota.refresh_state");
+
+    let empty_params: QuotaRefreshStateParams = serde_json::from_str("{}").unwrap();
+    assert_eq!(empty_params.account_id, None);
+
+    let filtered_params = QuotaRefreshStateParams {
+        account_id: Some("acc-1".into()),
+    };
+    assert_eq!(
+        serde_json::from_str::<QuotaRefreshStateParams>(
+            &serde_json::to_string(&filtered_params).unwrap()
+        )
+        .unwrap(),
+        filtered_params
+    );
+
+    let waiting_state = AccountQuotaRefreshState {
+        account_id: "acc-claude".into(),
+        next_refresh_at: Some(1_797_123_600),
+        source: Some("oauth".into()),
+        last_error: Some(
+            "Límite de consultas de Claude (429). Esperá hasta la próxima consulta.".into(),
+        ),
+        waiting: true,
+    };
+    assert_eq!(
+        serde_json::from_str::<AccountQuotaRefreshState>(
+            &serde_json::to_string(&waiting_state).unwrap()
+        )
+        .unwrap(),
+        waiting_state
+    );
+
+    let idle_state: AccountQuotaRefreshState =
+        serde_json::from_str(r#"{"account_id":"acc-codex"}"#).unwrap();
+    assert_eq!(idle_state.account_id, "acc-codex");
+    assert_eq!(idle_state.next_refresh_at, None);
+    assert_eq!(idle_state.source, None);
+    assert_eq!(idle_state.last_error, None);
+    assert!(!idle_state.waiting);
 }

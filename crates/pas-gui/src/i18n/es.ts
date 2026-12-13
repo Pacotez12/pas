@@ -491,8 +491,12 @@ export const es = {
     week: "Semana",
     sevenDaysShort: "7 días",
     refreshNow: "Actualizar cuotas",
+    refreshShort: "Actualizar",
     refreshingNow: "Actualizando…",
     updatingInline: "actualizando…",
+    nextRefreshAt: (hhmm: string) => `Próxima consulta ${hhmm}`,
+    retryAt: (hhmm: string) => `Se vuelve a consultar a las ${hhmm}`,
+    waitingRetry: "En espera para volver a consultar",
     refreshError: (detail: string) =>
       `No se pudieron actualizar todas las cuotas: ${detail}`,
   },

@@ -13,6 +13,8 @@ pub const METHOD_SESSION_WAIT: &str = "session.wait";
 pub const METHOD_SESSION_KILL: &str = "session.kill";
 pub const METHOD_SESSION_REMOVE: &str = "session.remove";
 pub const METHOD_SESSION_KEEP: &str = "session.keep";
+pub const METHOD_WORKER_AUTO_CLOSE: &str = "worker.auto_close";
+pub const METHOD_WORKER_KEEP_OPEN: &str = "worker.keep_open";
 pub const METHOD_SESSION_INPUT: &str = "session.input";
 pub const METHOD_SESSION_RESIZE: &str = "session.resize";
 pub const METHOD_SESSION_SNAPSHOT: &str = "session.snapshot";
@@ -42,6 +44,7 @@ pub const METHOD_QUOTA_REPORT: &str = "quota.report";
 pub const METHOD_QUOTA_LIST: &str = "quota.list";
 pub const METHOD_QUOTA_REFRESH: &str = "quota.refresh";
 pub const METHOD_QUOTA_REFRESH_NOW: &str = "quota.refresh_now";
+pub const METHOD_QUOTA_REFRESH_STATE: &str = "quota.refresh_state";
 pub const METHOD_GUI_FOCUS: &str = "gui.focus";
 pub const METHOD_NOTIFY_STATUS: &str = "notify.status";
 pub const METHOD_SETUP_GET: &str = "setup.get";
@@ -467,6 +470,17 @@ pub struct IdParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerControlParams {
+    pub id: String,
+    #[serde(default)]
+    pub caller_session_id: Option<String>,
+    #[serde(default)]
+    pub caller_pid: Option<u32>,
+    #[serde(default)]
+    pub caller_gui: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResumeParams {
     pub id: String,
     #[serde(default)]
@@ -787,6 +801,25 @@ pub struct QuotaRefreshNowResult {
     pub quotas: Vec<AccountQuota>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<QuotaAccountError>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuotaRefreshStateParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountQuotaRefreshState {
+    pub account_id: String,
+    #[serde(default)]
+    pub next_refresh_at: Option<i64>,
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub last_error: Option<String>,
+    #[serde(default)]
+    pub waiting: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

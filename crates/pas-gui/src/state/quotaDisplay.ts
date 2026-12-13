@@ -1,4 +1,5 @@
 import type {
+  AccountQuotaRefreshState,
   AgentKind,
   AppearanceSettings,
   Quota,
@@ -7,6 +8,7 @@ import type {
   QuotaWindow,
   QuotaWindowPref,
 } from "../api/pas";
+import { es } from "../i18n/es";
 
 export interface QuotaAppearancePrefs {
   quota_style: QuotaStyle;
@@ -219,4 +221,54 @@ export function buildQuotaCutoffNotice(
     title: dateStr ? `Se corta hasta ${dateStr}` : "Cuota semanal cerca del límite",
     detail: extraNote ? `${paceText} ${extraNote}` : paceText,
   };
+}
+
+export function formatTimeHHMM(ts: number): string {
+  const d = new Date(toMs(ts));
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+export function isAccountRefreshWaiting(
+  state: AccountQuotaRefreshState | null | undefined,
+  nowMs = Date.now(),
+): boolean {
+  if (!state?.waiting) return false;
+  if (
+    typeof state.next_refresh_at === "number" &&
+    Number.isFinite(state.next_refresh_at) &&
+    state.next_refresh_at > 0
+  ) {
+    return toMs(state.next_refresh_at) > nowMs;
+  }
+  return true;
+}
+
+export function formatNextRefreshLine(
+  state: AccountQuotaRefreshState | null | undefined,
+  nowMs = Date.now(),
+): string | null {
+  if (
+    typeof state?.next_refresh_at !== "number" ||
+    !Number.isFinite(state.next_refresh_at) ||
+    state.next_refresh_at <= 0
+  ) {
+    return null;
+  }
+  if (toMs(state.next_refresh_at) <= nowMs) return null;
+  return es.quota.nextRefreshAt(formatTimeHHMM(state.next_refresh_at));
+}
+
+export function formatRetryButtonLabel(
+  state: AccountQuotaRefreshState | null | undefined,
+  nowMs = Date.now(),
+): string | null {
+  if (!isAccountRefreshWaiting(state, nowMs)) return null;
+  if (
+    typeof state?.next_refresh_at === "number" &&
+    Number.isFinite(state.next_refresh_at) &&
+    state.next_refresh_at > 0
+  ) {
+    return es.quota.retryAt(formatTimeHHMM(state.next_refresh_at));
+  }
+  return es.quota.waitingRetry;
 }

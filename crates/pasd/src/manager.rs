@@ -7,23 +7,23 @@ use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 use pas_core::protocol::{
-    AccountQuota, AcpAdapterStatus, AgentKind, AgentsUpdateOutputEvent, ChatEvent,
-    CheckpointChangeEffect, CheckpointChangedEvent, CheckpointFileChange, CheckpointInfo,
-    CheckpointNoteResult, CheckpointRestorePlan, CheckpointRestoreResult, CheckpointStateDto,
-    CreateParams, DiffNoteDto, DiffResult, DiffScope, ERR_ADAPTER_INSTALL_FAILED,
-    ERR_ADAPTER_NOT_FOUND, ERR_CHAT_BUSY, ERR_DEPTH_LIMIT, ERR_INVALID_PARAMS, ERR_NO_CHECKPOINTS,
-    ERR_NOT_A_GIT_REPO, ERR_PERMISSION_NOT_FOUND, ERR_SESSION_ACCOUNT_MISSING, ERR_SESSION_EXITED,
-    ERR_SESSION_NOT_FOUND, ERR_SESSION_RUNNING, ERR_SPAWN_FAILED, ERR_WAIT_TIMEOUT,
-    ERR_WRONG_SESSION_MODE, EVENT_AGENTS_UPDATE_OUTPUT, EVENT_CHECKPOINT_CHANGED,
-    EVENT_NOTES_CHANGED, EVENT_QUOTA_CHANGED, EVENT_QUOTA_WARNING, EVENT_SESSION_CREATED,
-    EVENT_SESSION_FOCUS_REQUEST, EVENT_SESSION_REMOVED, EVENT_SESSION_STATE, GuiFocusParams,
-    KeybindingsReadResult, Mode, NotesChangedEvent, NotesCreateParams, NotesUpdateParams,
-    Notification, NotifyStatusResult, PlaceRef, QuickInfo, QuickOpenResult, QuotaAccountError,
-    QuotaRefreshNowResult, QuotaReportParams, RpcError, SessionCreatedEvent,
+    AccountQuota, AccountQuotaRefreshState, AcpAdapterStatus, AgentKind, AgentsUpdateOutputEvent,
+    ChatEvent, CheckpointChangeEffect, CheckpointChangedEvent, CheckpointFileChange,
+    CheckpointInfo, CheckpointNoteResult, CheckpointRestorePlan, CheckpointRestoreResult,
+    CheckpointStateDto, CreateParams, DiffNoteDto, DiffResult, DiffScope,
+    ERR_ADAPTER_INSTALL_FAILED, ERR_ADAPTER_NOT_FOUND, ERR_CHAT_BUSY, ERR_DEPTH_LIMIT,
+    ERR_INVALID_PARAMS, ERR_NO_CHECKPOINTS, ERR_NOT_A_GIT_REPO, ERR_PERMISSION_NOT_FOUND,
+    ERR_SESSION_ACCOUNT_MISSING, ERR_SESSION_EXITED, ERR_SESSION_NOT_FOUND, ERR_SESSION_RUNNING,
+    ERR_SPAWN_FAILED, ERR_WAIT_TIMEOUT, ERR_WRONG_SESSION_MODE, EVENT_AGENTS_UPDATE_OUTPUT,
+    EVENT_CHECKPOINT_CHANGED, EVENT_NOTES_CHANGED, EVENT_QUOTA_CHANGED, EVENT_QUOTA_WARNING,
+    EVENT_SESSION_CREATED, EVENT_SESSION_FOCUS_REQUEST, EVENT_SESSION_REMOVED, EVENT_SESSION_STATE,
+    GuiFocusParams, KeybindingsReadResult, Mode, NotesChangedEvent, NotesCreateParams,
+    NotesUpdateParams, Notification, NotifyStatusResult, PlaceRef, QuickInfo, QuickOpenResult,
+    QuotaAccountError, QuotaRefreshNowResult, QuotaReportParams, RpcError, SessionCreatedEvent,
     SessionFocusRequestEvent, SessionInfo, SessionKind, SessionRemovedEvent, SessionState,
     SessionStateEvent, SetupConfig, SetupGetParams, SetupGetResult, SetupRetryParams,
     SetupSaveParams, SetupSessionParams, SetupSource, SetupState, SetupTrustParams,
-    SetupTrustRequired, WorktreeCreateParams, WorktreeState,
+    SetupTrustRequired, WorkerControlParams, WorktreeCreateParams, WorktreeState,
 };
 use pas_core::socket::socket_path as default_socket_path;
 use serde::{Deserialize, Serialize};
@@ -1339,6 +1339,27 @@ impl Manager {
 
     pub fn remove_account_quota(&self, account_id: &str) {
         self.quotas.remove(account_id);
+        self.quota_service.remove(account_id);
+        if let Ok(mut backoffs) = self.claude_usage_backoff.lock() {
+            backoffs.remove(account_id);
+        }
+    }
+
+    pub fn quota_refresh_state(
+        &self,
+        account_id: Option<&str>,
+    ) -> Result<Vec<AccountQuotaRefreshState>, StoreError> {
+        let accounts = self.store.list_accounts()?;
+        let now_instant = tokio::time::Instant::now();
+        let now_unix = self.clock.now_unix();
+        Ok(accounts
+            .into_iter()
+            .filter(|acc| account_id.is_none_or(|wanted| acc.id == wanted))
+            .map(|acc| {
+                self.quota_service
+                    .account_state(&acc.id, now_instant, now_unix)
+            })
+            .collect())
     }
 
     pub fn list_quotas(&self) -> Result<Vec<AccountQuota>, StoreError> {
@@ -1377,6 +1398,8 @@ impl Manager {
             return;
         };
         let update = self.quotas.record(&account_id, parsed);
+        self.quota_service
+            .record_reported(&account_id, "statusline");
         self.persist_quotas();
         self.emit_quota_update(update);
     }
@@ -1385,8 +1408,10 @@ impl Manager {
         let Ok(accounts) = self.store.list_accounts() else {
             return;
         };
-        let now = quota::now_unix_secs();
+        let now = self.clock.now_unix();
         let refresh_now = Instant::now();
+        let next_poll =
+            now.saturating_add(self.current_quota_poll_interval(refresh_now).as_secs() as i64);
         for acc in accounts {
             if acc.agent != AgentKind::Codex {
                 continue;
@@ -1397,12 +1422,16 @@ impl Manager {
             {
                 continue;
             }
-            let update = self
-                .quotas
-                .poll_codex_account(&acc.id, &acc.config_dir, now);
+            let (update, found) =
+                self.quotas
+                    .poll_codex_account_with_status(&acc.id, &acc.config_dir, now);
             self.persist_quotas();
             self.emit_quota_update(update);
-            self.quota_service.record_success(&acc.id);
+            self.quota_service.record_success_at(
+                &acc.id,
+                found.then_some("rollout"),
+                Some(next_poll),
+            );
         }
     }
 
@@ -1444,6 +1473,18 @@ impl Manager {
             Ok(client) => client,
             Err(_) => return,
         };
+        let claude_interval = if self
+            .focus
+            .lock()
+            .map(|focus| focus.is_active(now))
+            .unwrap_or(false)
+        {
+            CLAUDE_POLL_INTERVAL
+        } else {
+            CLAUDE_IDLE_POLL_INTERVAL
+        };
+        let now_unix = self.clock.now_unix();
+        let next_poll = now_unix.saturating_add(claude_interval.as_secs() as i64);
         for account in accounts
             .into_iter()
             .filter(|account| account.agent == AgentKind::Claude)
@@ -1505,18 +1546,26 @@ impl Manager {
                         .json::<serde_json::Value>()
                         .await
                         .ok()
-                        .and_then(|body| {
-                            quota::parse_claude_oauth_usage(&body, self.clock.now_unix())
-                        });
+                        .and_then(|body| quota::parse_claude_oauth_usage(&body, now_unix));
                     if let Some(parsed) = parsed {
                         let update = self.quotas.record(&account.id, parsed);
                         self.persist_quotas();
                         self.emit_quota_update(update);
-                        self.quota_service.record_success(&account.id);
+                        self.quota_service.record_success_at(
+                            &account.id,
+                            Some("oauth"),
+                            Some(next_poll),
+                        );
                         if let Ok(mut backoffs) = self.claude_usage_backoff.lock() {
                             backoffs.remove(&account.id);
                         }
                     } else {
+                        self.quota_service.record_failure_at(
+                            &account.id,
+                            now.into(),
+                            now_unix,
+                            Some("Anthropic devolvió datos inválidos. Esperá al próximo reintento o revisá tu sesión.".into()),
+                        );
                         self.record_claude_failure_backoff(&account.id, now);
                     }
                 }
@@ -1525,13 +1574,15 @@ impl Manager {
                         .headers()
                         .get("retry-after")
                         .and_then(|value| value.to_str().ok());
-                    let delay = parse_retry_after(header, self.clock.now_unix())
-                        .unwrap_or(CLAUDE_DEFAULT_RETRY_AFTER);
-                    self.quota_service.record_retry_after(
+                    let delay =
+                        parse_retry_after(header, now_unix).unwrap_or(CLAUDE_DEFAULT_RETRY_AFTER);
+                    self.quota_service.record_retry_after_at(
                         &account.id,
                         now.into(),
+                        now_unix,
                         delay,
                         "retry-after",
+                        Some("Límite de consultas de Claude (429). Esperá hasta la próxima consulta.".into()),
                     );
                     let retry_at = now
                         .checked_add(delay)
@@ -1551,6 +1602,10 @@ impl Manager {
                     let status = response.status().as_u16();
                     let body = response.text().await.unwrap_or_default();
                     tracing::warn!(account = %account.id, status, motivo = %body.chars().take(300).collect::<String>(), "Anthropic rechazó la consulta de uso");
+                    self.quota_service.record_error_without_backoff(
+                        &account.id,
+                        format!("Anthropic rechazó la sesión ({status}). Volvé a iniciar sesión y tocá Actualizar."),
+                    );
                     if let Ok(mut backoffs) = self.claude_usage_backoff.lock() {
                         backoffs.insert(
                             account.id.clone(),
@@ -1562,8 +1617,30 @@ impl Manager {
                         );
                     }
                 }
-                _ => {
-                    self.quota_service.record_failure(&account.id, now.into());
+                Ok(response) => {
+                    let status = response.status().as_u16();
+                    self.quota_service.record_failure_at(
+                        &account.id,
+                        now.into(),
+                        now_unix,
+                        Some(format!(
+                            "Anthropic respondió {status}. Se reintentará automáticamente."
+                        )),
+                    );
+                    self.record_claude_failure_backoff(&account.id, now);
+                }
+                Err(err) => {
+                    let msg = if err.is_timeout() {
+                        "Se agotó el tiempo al consultar Claude. Revisá tu conexión."
+                    } else {
+                        "No se pudo conectar con Anthropic. Revisá tu conexión."
+                    };
+                    self.quota_service.record_failure_at(
+                        &account.id,
+                        now.into(),
+                        now_unix,
+                        Some(msg.to_string()),
+                    );
                     self.record_claude_failure_backoff(&account.id, now);
                 }
             }
@@ -1707,9 +1784,15 @@ impl Manager {
         let Ok(accounts) = self.store.list_accounts() else {
             return Vec::new();
         };
+        let now_instant = tokio::time::Instant::now();
         let agy_accounts: Vec<_> = accounts
             .into_iter()
-            .filter(|account| account.agent == AgentKind::Agy)
+            .filter(|account| {
+                account.agent == AgentKind::Agy
+                    && self
+                        .quota_service
+                        .refresh_account_allowed(&account.id, now_instant)
+            })
             .collect();
         if agy_accounts.is_empty() {
             return Vec::new();
@@ -1746,9 +1829,17 @@ impl Manager {
                     let update = self.quotas.record(&account.id, parsed);
                     self.persist_quotas();
                     self.emit_quota_update(update);
+                    self.quota_service
+                        .record_success_at(&account.id, Some("manual"), None);
                 }
                 Err(message) => {
                     tracing::warn!(account = %account.id, error = %message, "falló consulta de uso de agy");
+                    self.quota_service.record_failure_at(
+                        &account.id,
+                        tokio::time::Instant::now(),
+                        self.clock.now_unix(),
+                        Some(message.clone()),
+                    );
                     errors.push(QuotaAccountError {
                         account_id: account.id,
                         account_name: account.name,
@@ -2850,6 +2941,86 @@ impl Manager {
             }),
         ));
         Ok(())
+    }
+
+    fn authorize_worker_control(
+        &self,
+        params: &WorkerControlParams,
+    ) -> Result<Arc<Session>, RpcError> {
+        let worker = self.get(&params.id)?;
+        let parent_id = worker.info().parent_id.clone().ok_or_else(|| RpcError {
+            code: ERR_INVALID_PARAMS,
+            message: "No pude controlar el worker: la sesión no tiene una sesión padre. Usá la GUI o indicá el worker correcto.".into(),
+        })?;
+        if params.caller_gui {
+            return Ok(worker);
+        }
+        let caller_id = params.caller_session_id.as_deref();
+        let caller_pid = params.caller_pid;
+        let parent = self.get(&parent_id)?;
+        let parent_pid = parent.pid();
+        let process_ok = match (parent_pid, caller_pid) {
+            (Some(parent_pid), Some(caller_pid)) if parent_pid == caller_pid => true,
+            (Some(parent_pid), Some(caller_pid)) => crate::proctree::snapshot(Path::new("/proc"))
+                .map(|rows| {
+                    crate::proctree::descendants(&rows, parent_pid)
+                        .iter()
+                        .any(|row| row.pid == caller_pid)
+                })
+                .unwrap_or(false),
+            _ => false,
+        };
+        if caller_id != Some(parent_id.as_str()) || !process_ok {
+            return Err(RpcError {
+                code: ERR_INVALID_PARAMS,
+                message: "No tenés permiso para controlar este worker: el dueño no coincide con la sesión padre y su proceso. Usá la sesión padre o la GUI.".into(),
+            });
+        }
+        Ok(worker)
+    }
+
+    pub fn worker_keep_open(&self, params: &WorkerControlParams) -> Result<(), RpcError> {
+        let worker = self.authorize_worker_control(params)?;
+        let auto_close = worker.keep();
+        self.emit_session_state(&worker, auto_close);
+        Ok(())
+    }
+
+    pub fn worker_auto_close(&self, params: &WorkerControlParams) -> Result<(), RpcError> {
+        let worker = self.authorize_worker_control(params)?;
+        let auto_close =
+            worker.enable_auto_close(crate::quota::now_unix_secs().saturating_mul(1000) + 120_000);
+        let session_for_close = Arc::clone(&worker);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(120)).await;
+            if session_for_close.state() == SessionState::Idle
+                && session_for_close
+                    .auto_close()
+                    .is_some_and(|ac| !ac.kept && ac.closes_at.is_some())
+            {
+                session_for_close.kill();
+            }
+        });
+        self.emit_session_state(&worker, auto_close);
+        Ok(())
+    }
+
+    fn emit_session_state(
+        &self,
+        session: &Arc<Session>,
+        auto_close: Option<pas_core::protocol::AutoClose>,
+    ) {
+        let _ = self.events_tx.send(Notification::new(
+            EVENT_SESSION_STATE,
+            json!(SessionStateEvent {
+                id: session.info().id,
+                state: session.state(),
+                last_line: session.last_line(),
+                waiting_summary: session.waiting_summary(),
+                auto_close,
+                setup: None,
+            }),
+        ));
     }
 
     pub fn kill(&self, id_or_title: &str) -> Result<(), RpcError> {
