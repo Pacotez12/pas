@@ -100,6 +100,10 @@ fn resolve_remote_binary(
         exe.parent()
             .and_then(Path::parent)
             .map(|dir| dir.join("remote").join(name)),
+        // rpm/deb install pasd in /usr/bin and the remote binaries in /usr/lib/pas/remote.
+        exe.parent()
+            .and_then(Path::parent)
+            .map(|dir| dir.join("lib/pas/remote").join(name)),
     ];
     candidates.into_iter().flatten().find(|path| path.is_file()).ok_or_else(|| {
         SshError::Other(format!(
@@ -158,6 +162,17 @@ mod tests {
             resolve_remote_binary("pas", None, None, &exe).unwrap(),
             sibling
         );
+    }
+
+    #[test]
+    fn resolves_binary_from_package_lib_dir() {
+        let root = tempdir().unwrap();
+        let exe = root.path().join("usr/bin/pasd");
+        let packaged = root.path().join("usr/lib/pas/remote/pasd");
+        fs::create_dir_all(packaged.parent().unwrap()).unwrap();
+        fs::write(&packaged, b"packaged").unwrap();
+
+        assert_eq!(resolve_remote_binary("pasd", None, None, &exe).unwrap(), packaged);
     }
 
     #[test]

@@ -1,12 +1,26 @@
 {
   "build": {
-    "beforeBuildCommand": "npm run build && ../../scripts/build-remote.sh"
+    "beforeBuildCommand": "npm run build && ../../scripts/prepare-bundle.sh"
   },
   "bundle": {
     "active": true,
     "resources": {
       "../../../target/remote/pasd": "remote/pasd",
       "../../../target/remote/pas": "remote/pas"
+    },
+    "linux": {
+      "rpm": {
+        "files": {
+          "/usr/bin/pasd": "../../../target/bundle-bin/pasd",
+          "/usr/bin/pas": "../../../target/bundle-bin/pas"
+        }
+      },
+      "deb": {
+        "files": {
+          "/usr/bin/pasd": "../../../target/bundle-bin/pasd",
+          "/usr/bin/pas": "../../../target/bundle-bin/pas"
+        }
+      }
     }
   }
 }

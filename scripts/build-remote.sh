@@ -11,7 +11,10 @@ if ! command -v rustup >/dev/null 2>&1 || ! rustup target list --installed | gre
 fi
 
 cargo build --release --target "$target" -p pasd -p pas-cli
-mkdir -p "$target_dir/remote"
-cp "$target_dir/$target/release/pasd" "$target_dir/remote/pasd"
-cp "$target_dir/$target/release/pas" "$target_dir/remote/pas"
-echo "Binarios remotos listos en $target_dir/remote/"
+# The bundle config reads target/remote; a custom CARGO_TARGET_DIR also gets its own copy.
+for out in "target/remote" "$target_dir/remote"; do
+  mkdir -p "$out"
+  cp "$target_dir/$target/release/pasd" "$out/pasd"
+  cp "$target_dir/$target/release/pas" "$out/pas"
+done
+echo "Binarios remotos listos en target/remote/ y $target_dir/remote/"
