@@ -34,7 +34,7 @@ describe("Traspasos en el chat", () => {
 
       await b.$(".pas-new-btn").click();
       await b.$(".pas-dialog-card").waitForDisplayed({ timeout: 10_000 });
-      for (const r of await b.$$('.pas-dialog-card [aria-label="Modo"] button[role="radio"]')) if ((await r.getText()).trim() === "Chat") { await r.click(); break; }
+      for (const r of await b.$$('.pas-dialog-card [aria-labelledby="ns-open-as-label"] button[role="radio"]')) if ((await r.getText()).trim() === "Chat") { await r.click(); break; }
       await b.$('.pas-dialog-card button[type="submit"]').click();
       await answerTrustIfAsked(b);
       const ta = (await b.$$(".pas-chat-ta"))[0];

@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import { Coffee } from "@phosphor-icons/react";
 import { StateIcon } from "./SessionStateIndicator";
 import { AgentLogo } from "./AgentLogo";
-import type { AccountInfo, Quota, QuotaWindowPref } from "../api/pas";
+import type { AccountInfo, PowerStatus, Quota, QuotaWindowPref } from "../api/pas";
 import { es } from "../i18n/es";
 import { rollDirection } from "../state/motion";
+import { powerStatusTooltip } from "../state/power";
 import { pickQuotaWindow, quotaWindowLevel, usedPercentOf } from "../state/quotaDisplay";
 import { remoteQuotaAccountLabel } from "../state/ssh";
 
@@ -19,6 +21,7 @@ interface StatusBarProps {
   showQuotas?: boolean;
   quotaWindow?: QuotaWindowPref;
   quotaWarnPercent?: number;
+  powerStatus?: PowerStatus | null;
 }
 
 function RollingCount({ value }: { value: number }) {
@@ -77,10 +80,12 @@ export function StatusBar({
   showQuotas = false,
   quotaWindow = "justa",
   quotaWarnPercent = 80,
+  powerStatus = null,
 }: StatusBarProps) {
   const hasNeeds = needsCount > 0;
   const needsFull = es.statusBar.needsYouCount(needsCount);
   const workingFull = es.statusBar.workingCount(workingCount);
+  const powerTooltip = powerStatus?.active ? powerStatusTooltip(powerStatus) : null;
 
   return (
     <footer className="pas-status-bar" data-testid="status-bar">
@@ -116,6 +121,23 @@ export function StatusBar({
       </span>
 
       <span className="pas-spacer" />
+
+      {powerTooltip && (
+        <span className="pas-sb-power-wrap">
+          <span
+            className="pas-sb-power"
+            tabIndex={0}
+            aria-label={powerTooltip.text}
+            aria-describedby="pas-sb-power-tip"
+          >
+            <Coffee size={14} aria-hidden="true" />
+          </span>
+          <span id="pas-sb-power-tip" className="pas-sb-power-tooltip" role="tooltip">
+            <b>{powerTooltip.title}</b>
+            <span>{powerTooltip.detail}</span>
+          </span>
+        </span>
+      )}
 
       {showQuotas && accounts.length > 0 && (
         <div className="pas-sb-quotas" aria-label="Cuotas en barra de estado">

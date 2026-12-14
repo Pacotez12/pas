@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { open as chooseDialog } from "@tauri-apps/plugin-dialog";
-import { Bell, FileText, FolderOpen, GearSix, Minus, Plus, X } from "@phosphor-icons/react";
-import { api, type GeneralSettings as GeneralSettingsValue } from "../api/pas";
+import { Bell, Coffee, FileText, FolderOpen, GearSix, Minus, Plus, X } from "@phosphor-icons/react";
+import { api, type GeneralSettings as GeneralSettingsValue, type PowerStatus } from "../api/pas";
+import { es } from "../i18n/es";
+import { shouldWarnPowerUnavailable } from "../state/power";
 import { setScheduledMorning } from "../state/scheduled";
 import { SettingsHeader } from "./PageChrome";
+
+const KEEP_AWAKE_MODES: Array<GeneralSettingsValue["keep_awake"]> = ["never", "working", "always"];
 
 const DEFAULTS: GeneralSettingsValue = { notifications: true, quota_warn_percent: 80, editor: null, worktrees_dir: null, discover_dirs: null, scheduled_morning: "08:30", max_worker_depth: 2, separate_worktree_history: true, keep_awake: "working", auto_switch_account: false };
 type GeneralField = keyof GeneralSettingsValue;
@@ -20,23 +24,47 @@ const controlStyle = { flex: "0 0 auto" } as const;
 const inputStyle = { minWidth: "94px" } as const;
 const errorStyle = { display: "block", color: "var(--need)", fontSize: "12px", marginTop: "4px" } as const;
 
-export function GeneralSettings() {
+interface GeneralSettingsProps {
+  initialPowerStatus?: PowerStatus | null;
+  onPowerStatusChanged?: (status: PowerStatus) => void;
+  onGeneralSettingsChanged?: (settings: GeneralSettingsValue) => void;
+}
+
+export function GeneralSettings({
+  initialPowerStatus = null,
+  onPowerStatusChanged,
+  onGeneralSettingsChanged,
+}: GeneralSettingsProps) {
   const [settings, setSettings] = useState(DEFAULTS);
   const [path, setPath] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<GeneralField, string>>>({});
   const [loaded, setLoaded] = useState(false);
+  const [powerStatus, setPowerStatus] = useState<PowerStatus | null>(initialPowerStatus);
   const dirty = useRef(false);
   const saveQueue = useRef(Promise.resolve());
   const savedRef = useRef(DEFAULTS);
 
   useEffect(() => {
     let active = true;
+    let stopPower: (() => void) | undefined;
     void api.generalGet().then((result) => {
       if (!active) return;
       if (!dirty.current) { setSettings(result.settings); savedRef.current = result.settings; }
       setPath(result.path); setLoaded(true);
     }).catch((reason) => active && setFieldErrors({ editor: String(reason) }));
-    return () => { active = false; };
+    void api.powerStatus().then((status) => {
+      if (active) setPowerStatus(status);
+    }).catch(() => {});
+    void api.onPowerChanged((status) => {
+      if (active) setPowerStatus(status);
+    }).then((unlisten) => {
+      if (!active) unlisten();
+      else stopPower = unlisten;
+    }).catch(() => {});
+    return () => {
+      active = false;
+      stopPower?.();
+    };
   }, []);
 
   function saveField(field: GeneralField, value: GeneralSettingsValue[GeneralField]) {
@@ -44,7 +72,20 @@ export function GeneralSettings() {
     const next = { ...savedRef.current, [field]: value } as GeneralSettingsValue;
     setFieldErrors((current) => ({ ...current, [field]: undefined }));
     saveQueue.current = saveQueue.current.then(async () => {
-      try { const result = await api.generalSet(next); savedRef.current = result.settings; setPath(result.path); if (field === "scheduled_morning") setScheduledMorning(result.settings.scheduled_morning); }
+      try {
+        const result = await api.generalSet(next);
+        savedRef.current = result.settings;
+        setPath(result.path);
+        onGeneralSettingsChanged?.(result.settings);
+        if (field === "scheduled_morning") setScheduledMorning(result.settings.scheduled_morning);
+        if (field === "keep_awake") {
+          const nextPower = await api.powerStatus().catch(() => null);
+          if (nextPower) {
+            setPowerStatus(nextPower);
+            onPowerStatusChanged?.(nextPower);
+          }
+        }
+      }
       catch (reason) { setFieldErrors((current) => ({ ...current, [field]: fieldError(field, reason) })); }
     });
   }
@@ -74,6 +115,38 @@ export function GeneralSettings() {
         <div className="pas-set-row"><div className="pas-set-row-copy"><b>Hora de mañana</b><span>La que se usa al programar un envío para mañana.</span>{error("scheduled_morning")}</div><input id="general-morning" className="pas-set-control" type="time" value={settings.scheduled_morning} style={{ ...inputStyle, ...controlStyle }} onChange={(event) => { const morning = normalizeTime(event.target.value); setSettings((current) => ({ ...current, scheduled_morning: morning })); saveField("scheduled_morning", morning); }} onBlur={(event) => saveField("scheduled_morning", normalizeTime(event.currentTarget.value))} /></div>
         <div className="pas-set-row"><div className="pas-set-row-copy"><b>Niveles de sub-agentes</b><span>Cuántos niveles puede abrir un agente con pas.</span>{error("max_worker_depth")}</div><div style={{ ...controlStyle, display: "inline-flex", alignItems: "center", border: "1px solid var(--field-line)", borderRadius: "8px", background: "var(--field-bg)", overflow: "hidden" }}><button type="button" className="pas-btn" aria-label="Disminuir niveles" style={{ borderRadius: 0, padding: "6px 8px" }} onClick={() => settings.max_worker_depth > 1 && changeField("max_worker_depth", settings.max_worker_depth - 1)}><Minus size={14} aria-hidden="true" /></button><input id="general-depth" type="text" readOnly aria-label="Niveles de sub-agentes" value={settings.max_worker_depth} style={{ width: "36px", border: 0, padding: "5px 10px", textAlign: "center", fontFamily: "var(--font-mono)", background: "transparent", color: "var(--tx)" }} /><button type="button" className="pas-btn" aria-label="Aumentar niveles" style={{ borderRadius: 0, padding: "6px 8px" }} onClick={() => changeField("max_worker_depth", settings.max_worker_depth + 1)}><Plus size={14} aria-hidden="true" /></button></div></div>
       </div></div>
+      <div className="pas-set-pan">
+        <h4><Coffee size={16} aria-hidden="true" /> {es.power.sectionTitle}</h4>
+        <div className="pas-set-kv">
+          <div className="pas-set-row is-stacked">
+            <div className="pas-set-row-copy">
+              <b>{es.power.keepAwakeTitle}</b>
+              <span>{es.power.keepAwakeDesc}</span>
+            </div>
+            <div className="pas-seg-ctrl" role="radiogroup" aria-label={es.power.keepAwakeTitle}>
+              {KEEP_AWAKE_MODES.map((mode) => {
+                const selected = settings.keep_awake === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    className={`pas-seg-opt${selected ? " is-selected" : ""}`}
+                    onClick={() => changeField("keep_awake", mode)}
+                  >
+                    {es.power.modes[mode]}
+                  </button>
+                );
+              })}
+            </div>
+            {shouldWarnPowerUnavailable(settings.keep_awake, powerStatus) && (
+              <p className="pas-set-warn-line" role="status">{es.power.unavailableWarning}</p>
+            )}
+          </div>
+        </div>
+      </div>
+      <p className="pas-set-hint">{es.power.note}</p>
       {loaded && <div className="pas-set-hint"><FileText size={16} aria-hidden="true" /> Se guarda en <code>{path}</code>. <button type="button" onClick={() => void api.openPath(path, "editor")}>Abrir el archivo</button></div>}
     </section>
   );

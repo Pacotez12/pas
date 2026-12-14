@@ -140,12 +140,19 @@ describe("Estados con íconos y modo por agente", () => {
       await b.keys("Escape");
       await b.$(".pas-new-btn").click();
       await b.$(".pas-dialog-card").waitForDisplayed({ timeout: 5_000 });
-      const agyChoice = await b.$$(".pas-dialog-card [data-agent='agy'], .pas-dialog-card [data-testid='agent-choice'][data-agent='agy']");
+      const agentCombo = b.$('.pas-dialog-card button[role="combobox"][aria-label="Agente"]');
+      await agentCombo.waitForDisplayed({ timeout: 5_000 });
+      await agentCombo.click();
+      const agyChoice = await b.$$('.pas-dialog-card [role="listbox"][aria-label="Agente"] button[role="option"][data-agent="agy"]');
       if (agyChoice.length) {
         await agyChoice[0].click();
         await b.pause(200);
         let checked = "";
-        for (const r of await b.$$('.pas-dialog-card [aria-label="Modo"] [role="radio"]')) if ((await r.getAttribute("aria-checked")) === "true") checked = (await r.getText()).trim();
+        for (const r of await b.$$('.pas-dialog-card [aria-labelledby="ns-open-as-label"] [role="radio"]')) {
+          if ((await r.getAttribute("aria-checked")) === "true") {
+            checked = String(await b.execute((e: HTMLElement) => (e.textContent ?? "").trim(), r));
+          }
+        }
         if (checked !== "Chat") problems.push(`Nueva sesión con agy preselecciona "${checked}", se esperaba Chat`);
       } else problems.push("Nueva sesión no deja elegir agy");
       expect(problems, "\n" + problems.join("\n")).toEqual([]);

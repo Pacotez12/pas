@@ -38,7 +38,7 @@ describe("Rediseño · etapa 3 · tarea 6", () => {
 
       await b.$(".pas-new-btn").click();
       await b.$(".pas-dialog-card").waitForDisplayed({ timeout: 5_000 });
-      const primary = ".pas-dialog-actions .pas-btn.is-primary";
+      const primary = ".pas-ns-foot .pas-btn.is-primary";
       const press = await b.execute((sel: string) => {
         const cs = getComputedStyle(document.querySelector(sel)!);
         return { prop: cs.transitionProperty, dur: cs.transitionDuration };

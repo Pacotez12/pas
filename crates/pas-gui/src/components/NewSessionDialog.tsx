@@ -374,6 +374,9 @@ export function NewSessionDialog({
     }
 
     const frame = window.requestAnimationFrame(() => {
+      if (initFolder === "new-worktree" && (initialCreateFromTab ?? "auto") === "branches") {
+        return;
+      }
       cardRef.current?.focus();
     });
     return () => window.cancelAnimationFrame(frame);

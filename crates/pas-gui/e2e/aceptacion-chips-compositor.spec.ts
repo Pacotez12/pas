@@ -36,7 +36,7 @@ describe("Chips del compositor", () => {
       await addProjectViaUi(b, repo);
       await b.$(".pas-new-btn").click();
       await b.$(".pas-dialog-card").waitForDisplayed({ timeout: 10_000 });
-      for (const r of await b.$$('.pas-dialog-card [aria-label="Modo"] button[role="radio"]')) if ((await txt(b, r)).trim() === "Chat") { await r.click(); break; }
+      for (const r of await b.$$('.pas-dialog-card [aria-labelledby="ns-open-as-label"] button[role="radio"]')) if ((await txt(b, r)).trim() === "Chat") { await r.click(); break; }
       await b.$('.pas-dialog-card button[type="submit"]').click();
       await answerTrustIfAsked(b);
       await b.$(".pas-chat-ta").waitForDisplayed({ timeout: 15_000 });

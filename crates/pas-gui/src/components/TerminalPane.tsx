@@ -16,17 +16,21 @@ import {
 } from "@phosphor-icons/react";
 import { ContextMenu, type ContextMenuEntry, type MenuAnchor } from "./ContextMenu";
 import { FindBar } from "./FindBar";
-import { QuotaOutBanner } from "./QuotaOutBanner";
+import { QuotaSwitchBand } from "./QuotaSwitchBand";
 import { SetupProgress } from "./SetupProgress";
 import {
   api,
   type AccountInfo,
+  type AccountSwitchDone,
+  type AccountSwitchFailed,
+  type AccountSwitchPending,
   decodeBase64Bytes,
   encodeUtf8Base64,
   type DiffScope,
   type OpenExistsResult,
   type OpenTarget,
   type ProjectInfo,
+  type Quota,
   type SessionInfo,
   type TerminalCfg,
   type WorktreeInfo,
@@ -110,6 +114,15 @@ interface TerminalPaneProps {
   onDisconnectSshHost?: (hostId: string) => void;
   onOpenSshTerminal?: (hostId: string) => Promise<void>;
   onOpenSshHostSettings?: (hostId: string) => void;
+  quotasByAccountId?: ReadonlyMap<string, Quota | null>;
+  autoSwitchAccount?: boolean;
+  accountSwitchPending?: AccountSwitchPending | null;
+  accountSwitchDone?: AccountSwitchDone | null;
+  accountSwitchFailed?: AccountSwitchFailed | null;
+  switchingAccount?: boolean;
+  onSwitchAccount?: (accountId: string) => void;
+  onCancelAutoSwitch?: () => void;
+  onDismissAccountSwitchDone?: () => void;
 }
 
 const TERMINAL_SEARCH_DECORATIONS = {
@@ -233,6 +246,15 @@ export function TerminalPane({
   onDisconnectSshHost,
   onOpenSshTerminal,
   onOpenSshHostSettings,
+  quotasByAccountId,
+  autoSwitchAccount = false,
+  accountSwitchPending = null,
+  accountSwitchDone = null,
+  accountSwitchFailed = null,
+  switchingAccount = false,
+  onSwitchAccount,
+  onCancelAutoSwitch,
+  onDismissAccountSwitchDone,
 }: TerminalPaneProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -981,7 +1003,6 @@ export function TerminalPane({
         }
       }}
     >
-      {session?.quota_out && <QuotaOutBanner onSchedule={() => onSchedule?.(undefined)} />}
       <SessionPaneHeader
         account={account}
         model={session?.model}
@@ -1028,6 +1049,20 @@ export function TerminalPane({
           }
         }}
         onConvertToChat={onConvertToChat}
+      />
+      <QuotaSwitchBand
+        session={session}
+        accounts={accounts}
+        quotasByAccountId={quotasByAccountId}
+        autoSwitchEnabled={autoSwitchAccount}
+        pending={accountSwitchPending}
+        done={accountSwitchDone}
+        failed={accountSwitchFailed}
+        switching={switchingAccount}
+        onSwitchAccount={(accountId) => onSwitchAccount?.(accountId)}
+        onCancelAutoSwitch={() => onCancelAutoSwitch?.()}
+        onSchedule={() => onSchedule?.(undefined)}
+        onDismissDone={() => onDismissAccountSwitchDone?.()}
       />
       {isInterrupted && (
         <InterruptedSessionBand

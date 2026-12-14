@@ -83,4 +83,39 @@ describe("guardia de traducciones de ChatPane y sus componentes", () => {
     expect(es.chat.redo).toBe("Rehacer");
     expect(es.md.copyCode).toBe("Copiar código");
   });
+
+  it("mantiene los textos visibles de suspensión, orden de cuentas y franja de cambio en es.ts sin literales sueltos", () => {
+    const files = [
+      "QuotaSwitchBand.tsx",
+      "GeneralSettings.tsx",
+      "StatusBar.tsx",
+      "AccountsView.tsx",
+    ];
+    const sources = Object.fromEntries(
+      files.map((f) => [f, fs.readFileSync(path.join(componentsDir, f), "utf8")]),
+    );
+
+    const forbiddenLiterals: Array<[string, string]> = [
+      ["QuotaSwitchBand.tsx", "Se terminó la cuota de"],
+      ["QuotaSwitchBand.tsx", "Le pedimos que siga donde quedó"],
+      ["QuotaSwitchBand.tsx", "Programar…"],
+      ["QuotaSwitchBand.tsx", "Reintentar"],
+      ["GeneralSettings.tsx", "Evitar que la computadora se suspenda"],
+      ["GeneralSettings.tsx", "Mientras un agente trabaja"],
+      ["GeneralSettings.tsx", "Cerrar la tapa de la notebook"],
+      ["StatusBar.tsx", "La computadora no se va a suspender"],
+      ["AccountsView.tsx", "Cuando se termina la cuota"],
+      ["AccountsView.tsx", "Seguir con otra cuenta automáticamente"],
+      ["AccountsView.tsx", "Con una sola cuenta no hay a dónde cambiar"],
+    ];
+
+    for (const [file, literal] of forbiddenLiterals) {
+      expect(sources[file], `${file} todavía hardcodea ${literal}`).not.toContain(literal);
+    }
+
+    expect(es.power.sectionTitle).toBe("Suspensión");
+    expect(es.power.tooltipTitle).toBe("La computadora no se va a suspender");
+    expect(es.accounts.autoSwitchSectionTitle).toBe("Cuando se termina la cuota");
+    expect(es.quotaBand.schedule).toBe("Programar…");
+  });
 });

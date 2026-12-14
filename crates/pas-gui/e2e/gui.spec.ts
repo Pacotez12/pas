@@ -379,7 +379,7 @@ describe("pas-gui e2e", () => {
       await browser.$(".pas-dialog-card").waitForDisplayed({ timeout: 10_000 });
       const accountComboText = await readTextContent(
         browser,
-        'button[aria-labelledby="ns-account-label"]',
+        '.pas-dialog-card button[role="combobox"][aria-label="Cuenta"]',
       );
       expect(accountComboText).toContain("Personal");
 
@@ -500,11 +500,12 @@ describe("pas-gui e2e", () => {
       await browser1.$(".pas-dialog-card").waitForDisplayed({ timeout: 10_000 });
 
       const modeRadios = await browser1.$$(
-        '.pas-dialog-card [aria-label="Modo"] button[role="radio"]',
+        '.pas-dialog-card [aria-labelledby="ns-open-as-label"] button[role="radio"]',
       );
       let clickedChat = false;
       for (const radio of modeRadios) {
-        if ((await radio.getText()).trim() === "Chat") {
+        const label = String(await browser1.execute((e: HTMLElement) => (e.textContent ?? "").trim(), radio));
+        if (label === "Chat") {
           await radio.click();
           clickedChat = true;
           break;
@@ -513,7 +514,7 @@ describe("pas-gui e2e", () => {
       expect(clickedChat).toBe(true);
 
       const submitBtn = await browser1.$('.pas-dialog-card button[type="submit"]');
-      expect((await submitBtn.getText()).trim()).toBe("Abrir chat");
+      expect((await readTextContent(browser1, '.pas-dialog-card button[type="submit"] span')).trim()).toBe("Crear");
       await submitBtn.click();
       await answerTrustIfAsked(browser1);
 
@@ -672,11 +673,11 @@ describe("pas-gui e2e", () => {
       await browser.$(".pas-new-btn").click();
       await browser.$(".pas-dialog-card").waitForDisplayed({ timeout: 10_000 });
 
-      const radios = await browser.$$('.pas-dialog-card button[role="radio"]');
-      for (const radio of radios) {
-        const label = (await radio.getText()).trim();
+      await browser.$('.pas-dialog-card button[role="combobox"][aria-label="Agente"]').click();
+      for (const option of await browser.$$('.pas-dialog-card [role="listbox"][aria-label="Agente"] button[role="option"]')) {
+        const label = String(await browser.execute((e: HTMLElement) => (e.textContent ?? "").trim(), option));
         if (label.startsWith("Comando")) {
-          await radio.click();
+          await option.click();
           break;
         }
       }
@@ -684,30 +685,38 @@ describe("pas-gui e2e", () => {
       await cmdInput.waitForDisplayed({ timeout: 10_000 });
       await cmdInput.setValue(FAKE_AGENT_BIN);
 
-      const folderRadios = await browser.$$('.pas-dialog-card button[role="radio"]');
+      const folderRadios = await browser.$$('.pas-dialog-card [aria-labelledby="ns-where-label"] button[role="radio"]');
       for (const radio of folderRadios) {
-        const label = (await radio.getText()).trim();
+        const label = String(await browser.execute((e: HTMLElement) => (e.textContent ?? "").trim(), radio));
         if (label === "Worktree nuevo") {
           await radio.click();
           break;
         }
       }
 
-      const branchInput = await browser.$("#ns-wt-branch");
+      for (const tab of await browser.$$('.pas-ns-create-from [role="tablist"] button[role="tab"]')) {
+        const label = String(await browser.execute((e: HTMLElement) => (e.textContent ?? "").trim(), tab));
+        if (label === "Nombre") {
+          await tab.click();
+          break;
+        }
+      }
+
+      const branchInput = await browser.$("#ns-wt-branch-tab");
       await branchInput.waitForDisplayed({ timeout: 10_000 });
       await browser.waitUntil(
         async () => (await branchInput.getValue()).trim().length > 0,
         { timeout: 10_000, timeoutMsg: "No se sugirió el nombre de rama del worktree." },
       );
-      const baseTrigger = await browser.$("#ns-wt-base");
+      const baseTrigger = await browser.$('.pas-ns-base[aria-label="Desde"]');
       await browser.waitUntil(
-        async () => (await readTextContent(browser, "#ns-wt-base")).trim() === "main",
+        async () => (await readTextContent(browser, '.pas-ns-base[aria-label="Desde"]')).trim() === "main",
         { timeout: 10_000, timeoutMsg: "El selector Desde no preseleccionó main." },
       );
       await baseTrigger.click();
       await browser.waitUntil(
         async () => {
-          const menuText = await readTextContent(browser, ".pas-wt-col-base .pas-select-menu");
+          const menuText = await readTextContent(browser, ".pas-ns-create-from [role='listbox']");
           return menuText.includes("main") && menuText.includes("develop");
         },
         { timeout: 5_000, timeoutMsg: "El desplegable Desde no listó las ramas locales." },
@@ -816,10 +825,11 @@ describe("pas-gui e2e", () => {
       await browser.$(".pas-new-btn").click();
       await browser.$(".pas-dialog-card").waitForDisplayed({ timeout: 10_000 });
 
-      const radios = await browser.$$('.pas-dialog-card button[role="radio"]');
-      for (const radio of radios) {
-        if ((await radio.getText()).trim().startsWith("Comando")) {
-          await radio.click();
+      await browser.$('.pas-dialog-card button[role="combobox"][aria-label="Agente"]').click();
+      for (const option of await browser.$$('.pas-dialog-card [role="listbox"][aria-label="Agente"] button[role="option"]')) {
+        const label = String(await browser.execute((e: HTMLElement) => (e.textContent ?? "").trim(), option));
+        if (label.startsWith("Comando")) {
+          await option.click();
           break;
         }
       }
@@ -827,15 +837,24 @@ describe("pas-gui e2e", () => {
       await cmdInput.waitForDisplayed({ timeout: 10_000 });
       await cmdInput.setValue(FAKE_AGENT_BIN);
 
-      const folderRadios = await browser.$$('.pas-dialog-card button[role="radio"]');
+      const folderRadios = await browser.$$('.pas-dialog-card [aria-labelledby="ns-where-label"] button[role="radio"]');
       for (const radio of folderRadios) {
-        if ((await radio.getText()).trim() === "Worktree nuevo") {
+        const label = String(await browser.execute((e: HTMLElement) => (e.textContent ?? "").trim(), radio));
+        if (label === "Worktree nuevo") {
           await radio.click();
           break;
         }
       }
 
-      const branchInput = await browser.$("#ns-wt-branch");
+      for (const tab of await browser.$$('.pas-ns-create-from [role="tablist"] button[role="tab"]')) {
+        const label = String(await browser.execute((e: HTMLElement) => (e.textContent ?? "").trim(), tab));
+        if (label === "Nombre") {
+          await tab.click();
+          break;
+        }
+      }
+
+      const branchInput = await browser.$("#ns-wt-branch-tab");
       await branchInput.waitForDisplayed({ timeout: 10_000 });
       await browser.waitUntil(
         async () => (await branchInput.getValue()).trim().length > 0,
@@ -1119,7 +1138,9 @@ describe("pas-gui e2e", () => {
       // 4. Abrir una segunda sesión (con título distinto) y volver a la primera usando Ctrl+K.
       await browser.$(".pas-new-btn").click();
       await browser.$(".pas-dialog-card").waitForDisplayed({ timeout: 10_000 });
+      await browser.$(".pas-dialog-card button.pas-ns-adv-btn").click();
       const titleInput = await browser.$("#ns-title");
+      await titleInput.waitForDisplayed({ timeout: 10_000 });
       await titleInput.setValue("segunda-sesion");
       await browser.$('.pas-dialog-card button[type="submit"]').click();
       await answerTrustIfAsked(browser);
@@ -1271,7 +1292,7 @@ describe("pas-gui e2e", () => {
       // Pestaña 1: chat con fake-acp-agent pidiendo permiso.
       await browser.$(".pas-new-btn").click();
       await browser.$(".pas-dialog-card").waitForDisplayed({ timeout: 10_000 });
-      for (const r of await browser.$$('.pas-dialog-card [aria-label="Modo"] button[role="radio"]')) {
+      for (const r of await browser.$$('.pas-dialog-card [aria-labelledby="ns-open-as-label"] button[role="radio"]')) {
         if ((await r.getText()).trim() === "Chat") {
           await r.click();
           break;
@@ -1401,7 +1422,7 @@ describe("pas-gui e2e", () => {
 
       await browser.$(".pas-new-btn").click();
       await browser.$(".pas-dialog-card").waitForDisplayed({ timeout: 10_000 });
-      for (const r of await browser.$$('.pas-dialog-card [aria-label="Modo"] button[role="radio"]')) {
+      for (const r of await browser.$$('.pas-dialog-card [aria-labelledby="ns-open-as-label"] button[role="radio"]')) {
         if ((await r.getText()).trim() === "Chat") {
           await r.click();
           break;
@@ -1448,7 +1469,7 @@ describe("pas-gui e2e", () => {
       // 1) Chat pidiendo permiso.
       await browser.$(".pas-new-btn").click();
       await browser.$(".pas-dialog-card").waitForDisplayed({ timeout: 10_000 });
-      for (const r of await browser.$$('.pas-dialog-card [aria-label="Modo"] button[role="radio"]')) {
+      for (const r of await browser.$$('.pas-dialog-card [aria-labelledby="ns-open-as-label"] button[role="radio"]')) {
         if ((await r.getText()).trim() === "Chat") {
           await r.click();
           break;
@@ -1593,7 +1614,7 @@ describe("pas-gui e2e", () => {
       await browser.$(".pas-new-btn").click();
       await browser.$(".pas-dialog-card").waitForDisplayed({ timeout: 10_000 });
       const modeRadios = await browser.$$(
-        '.pas-dialog-card [aria-label="Modo"] button[role="radio"]',
+        '.pas-dialog-card [aria-labelledby="ns-open-as-label"] button[role="radio"]',
       );
       for (const radio of modeRadios) {
         if ((await radio.getText()).trim() === "Chat") {
@@ -1689,7 +1710,7 @@ describe("pas-gui e2e", () => {
       // Abrir sesión Chat
       await browser.$(".pas-new-btn").click();
       await browser.$(".pas-dialog-card").waitForDisplayed({ timeout: 10_000 });
-      for (const r of await browser.$$('.pas-dialog-card [aria-label="Modo"] button[role="radio"]')) {
+      for (const r of await browser.$$('.pas-dialog-card [aria-labelledby="ns-open-as-label"] button[role="radio"]')) {
         if ((await r.getText()).trim() === "Chat") {
           await r.click();
           break;

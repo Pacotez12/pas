@@ -234,4 +234,81 @@ describe("NewSessionDialog (F1)", () => {
     expect(appSrc).toContain('createFromTab: "branches"');
     expect(worktreeDialogsSrc).not.toContain("export function OpenWorktreeDialog");
   });
+
+  it("mantiene la transición 150ms --ease-pas de .pas-btn en .pas-ns-foot y enfoca Buscar rama al abrir en Ramas", () => {
+    const themeCss = fs.readFileSync(path.resolve(__dirname, "../theme.css"), "utf8");
+    const footBtnRule = themeCss.match(/\.pas-ns-foot\s+\.pas-btn\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(footBtnRule).not.toMatch(/transition\s*:/);
+    expect(themeCss).not.toMatch(/\.pas-ns-foot\s+\.pas-btn:active/);
+
+    const createFromSrc = fs.readFileSync(
+      path.resolve(__dirname, "./newSession/CreateFromSection.tsx"),
+      "utf8",
+    );
+    const dialogSrc = fs.readFileSync(
+      path.resolve(__dirname, "./NewSessionDialog.tsx"),
+      "utf8",
+    );
+    expect(createFromSrc).toMatch(/branchSearchRef[\s\S]*\.focus\(\)/);
+    expect(dialogSrc).toContain('initialCreateFromTab ?? "auto") === "branches"');
+  });
+
+  it("muestra nombre, correo y plan en las opciones abiertas del selector Cuenta (sin franja de color)", () => {
+    const claudeAccounts: AccountInfo[] = [
+      {
+        id: "acc-t",
+        agent: "claude",
+        name: "Trabajo",
+        config_dir: "/tmp/claude-trabajo",
+        owned: true,
+        created_at: 100,
+        hooks_installed: true,
+        identity: { email: "trabajo.claro@ejemplo.com", plan: "Pro" },
+        color: "#7aa2f7",
+      },
+      {
+        id: "acc-p",
+        agent: "claude",
+        name: "Personal",
+        config_dir: "/tmp/claude-personal",
+        owned: true,
+        created_at: 101,
+        hooks_installed: true,
+        identity: { email: "personal.claro@ejemplo.com", plan: "Max" },
+        color: "#e3b341",
+      },
+    ];
+    const html = renderToStaticMarkup(
+      createElement(AgentAccountSection, {
+        agent: "claude",
+        onAgentChange: vi.fn(),
+        accountId: "acc-t",
+        onAccountChange: vi.fn(),
+        agentAccounts: claudeAccounts,
+        quotasByAccountId: new Map(),
+        mode: "terminal",
+        onModeChange: vi.fn(),
+        customCmd: "",
+        onCustomCmdChange: vi.fn(),
+        currentAdapter: null,
+        adapterMissing: false,
+        installCommand: null,
+        confirmInstallAgent: null,
+        onRequestInstall: vi.fn(),
+        installingAdapter: false,
+        installError: null,
+        onInstallAdapter: vi.fn(),
+        accountMenuOpen: true,
+      }),
+    );
+
+    expect(html).toContain("Trabajo");
+    expect(html).toContain("trabajo.claro@ejemplo.com");
+    expect(html).toContain("Pro");
+    expect(html).toContain("Personal");
+    expect(html).toContain("personal.claro@ejemplo.com");
+    expect(html).toContain("Max");
+    expect(html).toContain("pas-ns-it-meta");
+    expect(html).not.toContain("pas-acc-stripe");
+  });
 });

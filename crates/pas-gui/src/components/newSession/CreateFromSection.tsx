@@ -65,6 +65,15 @@ export function CreateFromSection({
   const [baseOpen, setBaseOpen] = useState(false);
   const [baseQuery, setBaseQuery] = useState("");
   const baseWrapRef = useRef<HTMLDivElement | null>(null);
+  const branchSearchRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (tab !== "branches") return;
+    const frame = window.requestAnimationFrame(() => {
+      branchSearchRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [tab]);
 
   useEffect(() => {
     if (!baseOpen) {
@@ -252,6 +261,7 @@ export function CreateFromSection({
           <label className="pas-ns-fld pas-ns-search-fld">
             <MagnifyingGlass size={15} className="pas-ns-ico" aria-hidden="true" />
             <input
+              ref={branchSearchRef}
               type="text"
               value={branchQuery}
               aria-label={es.worktreeOpen.search}

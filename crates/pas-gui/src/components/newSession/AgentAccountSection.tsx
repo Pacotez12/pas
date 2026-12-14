@@ -41,6 +41,8 @@ interface AgentAccountSectionProps {
   onInstallAdapter: (agent: AgentKind) => void;
   agentMenuOpen?: boolean;
   onAgentMenuOpenChange?: (open: boolean) => void;
+  accountMenuOpen?: boolean;
+  onAccountMenuOpenChange?: (open: boolean) => void;
 }
 
 const AGENT_ROWS: Array<{ value: AgentSelection; label: string }> = [
@@ -79,6 +81,8 @@ export function AgentAccountSection({
   onInstallAdapter,
   agentMenuOpen,
   onAgentMenuOpenChange,
+  accountMenuOpen,
+  onAccountMenuOpenChange,
 }: AgentAccountSectionProps) {
   const [localAgentOpen, setLocalAgentOpen] = useState(false);
   const agentOpen = agentMenuOpen ?? localAgentOpen;
@@ -87,7 +91,13 @@ export function AgentAccountSection({
     onAgentMenuOpenChange?.(resolved);
     if (agentMenuOpen === undefined) setLocalAgentOpen(resolved);
   };
-  const [accountOpen, setAccountOpen] = useState(false);
+  const [localAccountOpen, setLocalAccountOpen] = useState(false);
+  const accountOpen = accountMenuOpen ?? localAccountOpen;
+  const setAccountOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === "function" ? next(accountOpen) : next;
+    onAccountMenuOpenChange?.(resolved);
+    if (accountMenuOpen === undefined) setLocalAccountOpen(resolved);
+  };
   const agentWrapRef = useRef<HTMLDivElement | null>(null);
   const accountWrapRef = useRef<HTMLDivElement | null>(null);
 
@@ -213,7 +223,11 @@ export function AgentAccountSection({
           </button>
 
           {accountOpen && agentAccounts.length > 0 && (
-            <div className="pas-ns-popover" role="listbox" aria-label={es.newSessionDialog.accountLabel}>
+            <div
+              className="pas-ns-popover pas-ns-popover-right pas-ns-account-pop"
+              role="listbox"
+              aria-label={es.newSessionDialog.accountLabel}
+            >
               <div className="pas-ns-pop-scroll">
                 {agentAccounts.map((acc) => {
                   const isSel = acc.id === accountId;
@@ -226,6 +240,13 @@ export function AgentAccountSection({
                         .filter(Boolean)
                         .join(" · ")
                     : "";
+                  const metaSummary = [
+                    acc.identity?.email?.trim(),
+                    acc.identity?.plan?.trim(),
+                    quotaSummary,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
                   return (
                     <button
                       key={acc.id}
@@ -239,7 +260,11 @@ export function AgentAccountSection({
                       }}
                     >
                       <span className="pas-ns-it-name">{acc.name}</span>
-                      {quotaSummary && <span className="pas-ns-it-meta">{quotaSummary}</span>}
+                      {metaSummary && (
+                        <span className="pas-ns-it-meta" title={metaSummary}>
+                          {metaSummary}
+                        </span>
+                      )}
                       {isSel && <Check size={15} className="pas-ns-it-chk" aria-hidden="true" />}
                     </button>
                   );

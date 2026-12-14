@@ -691,6 +691,58 @@ export const es = {
       submit: "Instalar",
       submitting: "Instalando…",
     },
+    autoSwitchSectionTitle: "Cuando se termina la cuota",
+    autoSwitchTitle: "Seguir con otra cuenta automáticamente",
+    autoSwitchDesc:
+      "Si una sesión se queda sin cuota, pas retoma la misma conversación con la próxima cuenta del mismo asistente que tenga cuota, y le pide que siga donde quedó.",
+    autoSwitchSaveError: "No se pudo guardar el cambio automático de cuenta. Probá de nuevo.",
+    orderForAgent: (agentLabel: string) => `Orden para ${agentLabel}`,
+    orderHint:
+      "Arrastrá o usá Alt+Flecha para cambiar el orden. Codex y agy tienen su propia lista. Con una sola cuenta no hay a dónde cambiar: la sesión ofrece programar el mensaje para cuando vuelva la cuota, como hoy.",
+    orderItemAriaLabel: (name: string, index: number, total: number) =>
+      `${name}, posición ${index} de ${total}. Usá Alt+Flecha arriba o Alt+Flecha abajo para mover.`,
+    orderSaveError: "No se pudo guardar el orden de cuentas. Probá de nuevo.",
+  },
+  quotaBand: {
+    manualWithReset: (accountLabel: string, resetLabel: string) =>
+      `Se terminó la cuota de ${accountLabel} · vuelve ${resetLabel}.`,
+    manualNoReset: (accountLabel: string) =>
+      `Se terminó la cuota de ${accountLabel}.`,
+    switchWith: (accountLabel: string) => `Seguir con ${accountLabel}`,
+    switching: "Cambiando de cuenta…",
+    schedule: "Programar…",
+    autoPending: (fromLabel: string, toLabel: string, seconds: number) =>
+      `Se terminó la cuota de ${fromLabel}. Seguimos con ${toLabel} en ${seconds} s.`,
+    cancel: "Cancelar",
+    done: (accountLabel: string) =>
+      `Esta conversación sigue con ${accountLabel}. Le pedimos que siga donde quedó.`,
+    dismiss: "Cerrar aviso",
+    allExhaustedWithReset: (agentLabel: string, resetLabel: string) =>
+      `Se terminó la cuota de todas tus cuentas de ${agentLabel} · la primera vuelve ${resetLabel}.`,
+    allExhaustedNoReset: (agentLabel: string) =>
+      `Se terminó la cuota de todas tus cuentas de ${agentLabel}.`,
+    retry: "Reintentar",
+  },
+  power: {
+    sectionTitle: "Suspensión",
+    keepAwakeTitle: "Evitar que la computadora se suspenda",
+    keepAwakeDesc:
+      "La pantalla se puede apagar y bloquear igual. Solo evita que la computadora entre en suspensión y corte a los agentes.",
+    modes: {
+      never: "Nunca",
+      working: "Mientras un agente trabaja",
+      always: "Siempre",
+    },
+    note: "Cerrar la tapa de la notebook la suspende igual: eso lo decide el sistema.",
+    unavailableWarning:
+      "Tu sistema no permite evitar la suspensión en esta sesión. Revisá el servicio de energía o cambiá a Nunca.",
+    tooltipTitle: "La computadora no se va a suspender",
+    tooltipWorking: (count: number) =>
+      count === 1
+        ? "1 agente trabajando. Se libera cuando termine."
+        : `${count} agentes trabajando. Se libera cuando terminen.`,
+    tooltipAlways: "Modo Siempre activo. Se mantiene aunque no haya agentes trabajando.",
+    iconLabel: "Suspensión bloqueada",
   },
   errors: {
     dismiss: "Cerrar aviso",

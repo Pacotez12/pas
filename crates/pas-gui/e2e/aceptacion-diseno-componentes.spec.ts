@@ -53,12 +53,12 @@ describe("Rediseño · etapa 2 · tarea 3", () => {
       const card = await style(b, ".pas-dialog-card", ["border-radius"]);
       expect(card!["border-radius"]).toBe("12px"); // 2026-12-13 escala de radios 6/8/12 (antes 16)
 
-      const primary = await style(b, ".pas-dialog-actions .pas-btn.is-primary", ["border-radius", "background-image", "box-shadow", "font-weight"]);
+      const primary = await style(b, ".pas-ns-foot .pas-btn.is-primary", ["border-radius", "background-image", "box-shadow", "font-weight"]);
       expect(parseFloat(String(primary!["border-radius"]))).toBe(6);
       expect(String(primary!["background-image"])).not.toContain("gradient");
       expect(primary!["font-weight"]).toBe("500");
 
-      const secondary = await style(b, ".pas-dialog-actions .pas-btn:not(.is-primary)", ["color"]);
+      const secondary = await style(b, ".pas-ns-foot .pas-btn:not(.is-primary)", ["color"]);
       expect(secondary!.color).not.toBe(await resolveColor(b, "--acc2"));
 
       const input = await b.$(".pas-dialog-card input[type='text'], .pas-dialog-card input:not([type])");

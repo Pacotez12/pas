@@ -1593,6 +1593,90 @@ html.pas-reduced-motion .pas-rail-flyout {
   }
 }
 
+.pas-sb-power-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.pas-sb-power {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 20px;
+  border-radius: 6px;
+  color: var(--mu);
+  cursor: default;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pas-sb-power-wrap:hover .pas-sb-power,
+  .pas-sb-power:focus-visible {
+    background: var(--surf);
+    color: var(--tx);
+  }
+}
+
+.pas-sb-power:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--acc);
+}
+
+.pas-sb-power-tooltip {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 60;
+  width: max-content;
+  max-width: 300px;
+  display: none;
+  gap: 2px;
+  padding: 8px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surf);
+  color: var(--mu);
+  font-size: 12px;
+  line-height: 1.4;
+  box-shadow: 0 8px 24px var(--sh);
+  transform-origin: bottom right;
+  opacity: 1;
+  transform: none;
+  transition: opacity 150ms var(--ease-pas), transform 150ms var(--ease-pas);
+}
+
+@starting-style {
+  .pas-sb-power-tooltip {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+.pas-sb-power-wrap:hover .pas-sb-power-tooltip,
+.pas-sb-power:focus-visible + .pas-sb-power-tooltip {
+  display: grid;
+}
+
+.pas-sb-power-tooltip b {
+  color: var(--tx-strong);
+  font-weight: 500;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pas-sb-power-tooltip {
+    transition: opacity 150ms ease;
+    transform: none;
+  }
+}
+
+html.pas-reduced-motion .pas-sb-power-tooltip {
+  transition: opacity 150ms ease;
+  transform: none;
+}
+
 /* Hosts SSH en barra lateral */
 .pas-ssh-section-sb {
   margin-top: 8px;

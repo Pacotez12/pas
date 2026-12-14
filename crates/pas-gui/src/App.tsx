@@ -6,12 +6,17 @@ import {
   api,
   type AccountInfo,
   type AccountQuotaRefreshState,
+  type AccountSwitchDone,
+  type AccountSwitchFailed,
+  type AccountSwitchPending,
   type AgentKind,
   type AppearanceSettings,
   type ConnectionStatus,
+  type GeneralSettings,
   type GroupInfo,
   type OpenTarget,
   type PermissionChoice,
+  type PowerStatus,
   type ProjectInfo,
   type QuickInfo,
   type Quota,
@@ -191,6 +196,18 @@ export function App() {
   );
   const [keybindingsWarning, setKeybindingsWarning] = useState<string | null>(null);
   const [defaultAgyDir, setDefaultAgyDir] = useState("~/.gemini");
+  const [generalSettings, setGeneralSettings] = useState<GeneralSettings | null>(null);
+  const [powerStatus, setPowerStatus] = useState<PowerStatus | null>(null);
+  const [accountSwitchPendingBySession, setAccountSwitchPendingBySession] = useState<
+    Record<string, AccountSwitchPending>
+  >({});
+  const [accountSwitchDoneBySession, setAccountSwitchDoneBySession] = useState<
+    Record<string, AccountSwitchDone>
+  >({});
+  const [accountSwitchFailedBySession, setAccountSwitchFailedBySession] = useState<
+    Record<string, AccountSwitchFailed>
+  >({});
+  const [switchingAccountIds, setSwitchingAccountIds] = useState<Set<string>>(() => new Set());
   const [layout, setLayout] = useState<GuiLayout>({ tabs: [], activeTabId: null });
   const [dockPreview, setDockPreview] = useState<{ sessionId: string; side: DockSide } | null>(null);
   const [layoutLoaded, setLayoutLoaded] = useState(false);
@@ -837,6 +854,8 @@ export function App() {
       setSshHosts(nextSshHosts);
       void refreshQuotaStates();
       void api.recurringList().then(setRecurringTasks).catch(() => {});
+      void api.generalGet().then((res) => setGeneralSettings(res.settings)).catch(() => {});
+      void api.powerStatus().then(setPowerStatus).catch(() => {});
       for (const host of nextSshHosts) {
         if (host.state.state === "connected") {
           void probeAndConnectRemoteHost(host.id);
@@ -1081,6 +1100,73 @@ export function App() {
           prev.some((p) => p.request_id === ev.request_id) ? prev : [...prev, ev],
         );
       });
+      const u16 = await api.onPowerChanged((status) => {
+        setPowerStatus(status);
+      });
+      const u17 = await api.onAccountSwitchPending((ev) => {
+        setAccountSwitchFailedBySession((prev) => {
+          if (!(ev.session_id in prev)) return prev;
+          const next = { ...prev };
+          delete next[ev.session_id];
+          return next;
+        });
+        setAccountSwitchPendingBySession((prev) => ({ ...prev, [ev.session_id]: ev }));
+      });
+      const u18 = await api.onAccountSwitchDone((ev) => {
+        setAccountSwitchPendingBySession((prev) => {
+          if (!(ev.session_id in prev)) return prev;
+          const next = { ...prev };
+          delete next[ev.session_id];
+          return next;
+        });
+        setAccountSwitchFailedBySession((prev) => {
+          if (!(ev.session_id in prev)) return prev;
+          const next = { ...prev };
+          delete next[ev.session_id];
+          return next;
+        });
+        setSwitchingAccountIds((prev) => {
+          if (!prev.has(ev.session_id)) return prev;
+          const next = new Set(prev);
+          next.delete(ev.session_id);
+          return next;
+        });
+        const targetId = ev.new_session_id || ev.session_id;
+        setAccountSwitchDoneBySession((prev) => ({ ...prev, [targetId]: ev }));
+        if (ev.new_session_id) {
+          const nextSessionId = ev.new_session_id;
+          void api
+            .listSessions()
+            .then((nextSessions) => {
+              setSessions(nextSessions);
+              setLayout((prev) =>
+                openSessionTab(replacePaneSession(prev, ev.session_id, nextSessionId), nextSessionId),
+              );
+              setExtraFocusTick((n) => n + 1);
+            })
+            .catch(() => {
+              setLayout((prev) =>
+                openSessionTab(replacePaneSession(prev, ev.session_id, nextSessionId), nextSessionId),
+              );
+              setExtraFocusTick((n) => n + 1);
+            });
+        }
+      });
+      const u19 = await api.onAccountSwitchFailed((ev) => {
+        setAccountSwitchPendingBySession((prev) => {
+          if (!(ev.session_id in prev)) return prev;
+          const next = { ...prev };
+          delete next[ev.session_id];
+          return next;
+        });
+        setSwitchingAccountIds((prev) => {
+          if (!prev.has(ev.session_id)) return prev;
+          const next = new Set(prev);
+          next.delete(ev.session_id);
+          return next;
+        });
+        setAccountSwitchFailedBySession((prev) => ({ ...prev, [ev.session_id]: ev }));
+      });
       if (cancelled) {
         u1();
         u2();
@@ -1097,8 +1183,12 @@ export function App() {
         u13();
         u14();
         u15();
+        u16();
+        u17();
+        u18();
+        u19();
       } else {
-        unlisteners = [u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14, u15];
+        unlisteners = [u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14, u15, u16, u17, u18, u19];
       }
     })();
 
@@ -1307,6 +1397,61 @@ export function App() {
       setErrorBanner(es.errors.actionFailed("pasar la sesión a chat", String(err)));
     }
   }, [remoteHostBySessionId, refreshRemoteHostData]);
+
+  const handleSwitchAccount = useCallback(async (sessionId: string, accountId: string) => {
+    setAccountSwitchFailedBySession((prev) => {
+      if (!(sessionId in prev)) return prev;
+      const next = { ...prev };
+      delete next[sessionId];
+      return next;
+    });
+    setAccountSwitchPendingBySession((prev) => {
+      if (!(sessionId in prev)) return prev;
+      const next = { ...prev };
+      delete next[sessionId];
+      return next;
+    });
+    setSwitchingAccountIds((prev) => new Set(prev).add(sessionId));
+    try {
+      await api.switchAccount(sessionId, accountId);
+    } catch (err) {
+      const reason = String(err).replace(/^Error:\s*/, "");
+      setAccountSwitchFailedBySession((prev) => ({
+        ...prev,
+        [sessionId]: { session_id: sessionId, reason },
+      }));
+    } finally {
+      setSwitchingAccountIds((prev) => {
+        if (!prev.has(sessionId)) return prev;
+        const next = new Set(prev);
+        next.delete(sessionId);
+        return next;
+      });
+    }
+  }, []);
+
+  const handleCancelAutoSwitch = useCallback(async (sessionId: string) => {
+    setAccountSwitchPendingBySession((prev) => {
+      if (!(sessionId in prev)) return prev;
+      const next = { ...prev };
+      delete next[sessionId];
+      return next;
+    });
+    try {
+      await api.cancelAccountSwitch(sessionId);
+    } catch (err) {
+      setErrorBanner(es.errors.actionFailed("cancelar el cambio de cuenta", String(err)));
+    }
+  }, []);
+
+  const handleDismissAccountSwitchDone = useCallback((sessionId: string) => {
+    setAccountSwitchDoneBySession((prev) => {
+      if (!(sessionId in prev)) return prev;
+      const next = { ...prev };
+      delete next[sessionId];
+      return next;
+    });
+  }, []);
 
   const removeSession = useCallback(async (sessionId: string) => {
     const remoteHost = remoteHostBySessionId.get(sessionId);
@@ -2414,6 +2559,8 @@ export function App() {
               onTerminalApplied={(cfg) => setTerminalSettings(cfg)}
               appearanceSettings={appearanceSettings}
               onAppearanceChanged={setAppearanceSettings}
+              onPowerStatusChanged={setPowerStatus}
+              onGeneralSettingsChanged={setGeneralSettings}
             />
           ) : accountsViewOpen ? (
             <AccountsView
@@ -2425,6 +2572,8 @@ export function App() {
               refreshingQuotas={refreshingQuotas}
               onRefreshQuotas={handleRefreshQuotasNow}
               defaultAgyDir={defaultAgyDir}
+              initialGeneralSettings={generalSettings ?? undefined}
+              onGeneralSettingsChanged={setGeneralSettings}
               onBack={() => {
                 setAccountsViewOpen(false);
                 setExtraFocusTick((n) => n + 1);
@@ -2641,6 +2790,15 @@ export function App() {
                     onOpenSshHostSettings={(hostId) =>
                       setSshSettingsState({ open: true, mode: "edit", hostId })
                     }
+                    quotasByAccountId={quotasByAccountId}
+                    autoSwitchAccount={generalSettings?.auto_switch_account ?? false}
+                    accountSwitchPendingBySession={accountSwitchPendingBySession}
+                    accountSwitchDoneBySession={accountSwitchDoneBySession}
+                    accountSwitchFailedBySession={accountSwitchFailedBySession}
+                    switchingAccountIds={switchingAccountIds}
+                    onSwitchAccount={handleSwitchAccount}
+                    onCancelAutoSwitch={handleCancelAutoSwitch}
+                    onDismissAccountSwitchDone={handleDismissAccountSwitchDone}
                   />
                 </div>
               );
@@ -2672,6 +2830,7 @@ export function App() {
             showQuotas={quotaPrefs.quota_show_status_bar}
             quotaWindow={quotaPrefs.quota_window}
             quotaWarnPercent={quotaPrefs.quota_warn_percent}
+            powerStatus={powerStatus}
             onOpenAccounts={() => {
               setOverviewOpen(false);
               setSettingsViewOpen(false);

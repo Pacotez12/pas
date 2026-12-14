@@ -1,6 +1,11 @@
 import { useState } from "react";
 import { GearSix, GitBranch, Info, Keyboard, Palette, Robot, TerminalWindow } from "@phosphor-icons/react";
-import type { AppearanceSettings as AppearanceSettingsValue, TerminalCfg } from "../api/pas";
+import type {
+  AppearanceSettings as AppearanceSettingsValue,
+  GeneralSettings as GeneralSettingsValue,
+  PowerStatus,
+  TerminalCfg,
+} from "../api/pas";
 import { es } from "../i18n/es";
 import type { KeyBinding } from "../state/keybindings";
 import { AboutSettings } from "./AboutSettings";
@@ -21,6 +26,8 @@ interface SettingsViewProps {
   onTerminalApplied?: (cfg: TerminalCfg) => void;
   appearanceSettings?: AppearanceSettingsValue;
   onAppearanceChanged?: (next: AppearanceSettingsValue) => void;
+  onPowerStatusChanged?: (status: PowerStatus) => void;
+  onGeneralSettingsChanged?: (next: GeneralSettingsValue) => void;
 }
 
 export function SettingsView({
@@ -31,6 +38,8 @@ export function SettingsView({
   onTerminalApplied,
   appearanceSettings,
   onAppearanceChanged,
+  onPowerStatusChanged,
+  onGeneralSettingsChanged,
 }: SettingsViewProps) {
   const [section, setSection] = useState<SettingsSection>(initialSection);
   return (
@@ -74,7 +83,12 @@ export function SettingsView({
           </button>
         </nav>
 
-        {section === "general" && <GeneralSettings />}
+        {section === "general" && (
+          <GeneralSettings
+            onPowerStatusChanged={onPowerStatusChanged}
+            onGeneralSettingsChanged={onGeneralSettingsChanged}
+          />
+        )}
         {section === "appearance" && (
           <AppearanceSettings
             initialSettings={appearanceSettings}

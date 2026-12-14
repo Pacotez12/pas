@@ -17,7 +17,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { E2EContext, addProjectViaUi, answerTrustIfAsked, waitForPaneText } from "./helpers";
+import { E2EContext, addProjectViaUi, answerTrustIfAsked, readTextContent, waitForPaneText } from "./helpers";
 
 function rpc(socket: string, method: string, params: unknown): Promise<any> {
   return new Promise((resolve, reject) => {
@@ -49,21 +49,34 @@ describe("Cuentas claras", () => {
       await b.setWindowSize(1600, 1000);
       await addProjectViaUi(b, repo);
 
-      // Nueva sesión: lista visible con correo, plan y franja de color.
+      // Nueva sesión: selector Cuenta con nombre, correo y plan en la lista abierta (sin franja de color).
       await b.$(".pas-new-btn").click();
       await b.$(".pas-dialog-card").waitForDisplayed({ timeout: 10_000 });
-      const ct = b.$(`[data-testid="account-choice"][data-account-id="${tr.id}"]`);
-      const cp = b.$(`[data-testid="account-choice"][data-account-id="${pe.id}"]`);
-      await ct.waitForDisplayed({ timeout: 5_000, timeoutMsg: "no hay lista visible de cuentas en Nueva sesión" });
-      expect(await ct.getAttribute("role")).toBe("radio");
-      expect(await ct.getText()).toContain("trabajo.claro@ejemplo.com");
-      expect(await ct.getText()).toContain("Pro");
-      expect(await cp.getText()).toContain("personal.claro@ejemplo.com");
-      expect(await cp.getText()).toContain("Max");
-      // 2026-12-08 rumbo Linear (captura del usuario 10:31): sin franja de color ni pastilla de plan; lo verifica aceptacion-linear-pills.
-      expect(await b.$(`[data-testid="account-choice"][data-account-id="${pe.id}"] .pas-acc-stripe`).isExisting()).toBe(false);
-      await cp.click();
-      expect(await cp.getAttribute("aria-checked")).toBe("true");
+      expect(await b.$(".pas-dialog-card .pas-acc-stripe").isExisting()).toBe(false);
+      const accountCombo = b.$('.pas-dialog-card button[role="combobox"][aria-label="Cuenta"]');
+      await accountCombo.waitForDisplayed({ timeout: 5_000, timeoutMsg: "no hay selector de Cuenta en Nueva sesión" });
+      await accountCombo.click();
+      const accountList = b.$('.pas-dialog-card [role="listbox"][aria-label="Cuenta"]');
+      await accountList.waitForDisplayed({ timeout: 5_000, timeoutMsg: "no se abrió la lista de cuentas en Nueva sesión" });
+      const options = await accountList.$$('button[role="option"]');
+      const optionTexts: string[] = [];
+      let personalOption: WebdriverIO.Element | null = null;
+      for (const option of options) {
+        const label = String(await b.execute((e: HTMLElement) => (e.textContent ?? "").trim(), option));
+        optionTexts.push(label);
+        if (label.includes("Personal")) {
+          personalOption = option;
+        }
+      }
+      const trabajoText = optionTexts.find((t) => t.includes("Trabajo")) ?? "";
+      const personalText = optionTexts.find((t) => t.includes("Personal")) ?? "";
+      expect(trabajoText).toContain("trabajo.claro@ejemplo.com");
+      expect(trabajoText).toContain("Pro");
+      expect(personalText).toContain("personal.claro@ejemplo.com");
+      expect(personalText).toContain("Max");
+      expect(personalOption).not.toBeNull();
+      await personalOption!.click();
+      expect(await readTextContent(b, '.pas-dialog-card button[role="combobox"][aria-label="Cuenta"]')).toContain("Personal");
       await b.$('.pas-dialog-card button[type="submit"]').click();
       await answerTrustIfAsked(b);
       await waitForPaneText(b, 0, "fake-agent listo");

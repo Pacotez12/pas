@@ -1,8 +1,12 @@
 import { Fragment, useRef } from "react";
 import type {
   AccountInfo,
+  AccountSwitchDone,
+  AccountSwitchFailed,
+  AccountSwitchPending,
   OpenTarget,
   ProjectInfo,
+  Quota,
   SessionInfo,
   TerminalCfg,
   WorktreeInfo,
@@ -70,6 +74,15 @@ interface SplitLayoutProps {
   onDisconnectSshHost?: (hostId: string) => void;
   onOpenSshTerminal?: (hostId: string) => Promise<void>;
   onOpenSshHostSettings?: (hostId: string) => void;
+  quotasByAccountId?: ReadonlyMap<string, Quota | null>;
+  autoSwitchAccount?: boolean;
+  accountSwitchPendingBySession?: Record<string, AccountSwitchPending>;
+  accountSwitchDoneBySession?: Record<string, AccountSwitchDone>;
+  accountSwitchFailedBySession?: Record<string, AccountSwitchFailed>;
+  switchingAccountIds?: ReadonlySet<string>;
+  onSwitchAccount?: (sessionId: string, accountId: string) => void;
+  onCancelAutoSwitch?: (sessionId: string) => void;
+  onDismissAccountSwitchDone?: (sessionId: string) => void;
 }
 
 export function SplitLayout({
@@ -116,6 +129,15 @@ export function SplitLayout({
   onDisconnectSshHost,
   onOpenSshTerminal,
   onOpenSshHostSettings,
+  quotasByAccountId,
+  autoSwitchAccount = false,
+  accountSwitchPendingBySession,
+  accountSwitchDoneBySession,
+  accountSwitchFailedBySession,
+  switchingAccountIds,
+  onSwitchAccount,
+  onCancelAutoSwitch,
+  onDismissAccountSwitchDone,
 }: SplitLayoutProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -178,6 +200,15 @@ export function SplitLayout({
           onConnectSshHost={onConnectSshHost}
           onDisconnectSshHost={onDisconnectSshHost}
           onOpenSshHostSettings={onOpenSshHostSettings}
+          quotasByAccountId={quotasByAccountId}
+          autoSwitchAccount={autoSwitchAccount}
+          accountSwitchPending={accountSwitchPendingBySession?.[node.sessionId] ?? null}
+          accountSwitchDone={accountSwitchDoneBySession?.[node.sessionId] ?? null}
+          accountSwitchFailed={accountSwitchFailedBySession?.[node.sessionId] ?? null}
+          switchingAccount={switchingAccountIds?.has(node.sessionId) ?? false}
+          onSwitchAccount={onSwitchAccount ? (accountId) => onSwitchAccount(node.sessionId, accountId) : undefined}
+          onCancelAutoSwitch={onCancelAutoSwitch ? () => onCancelAutoSwitch(node.sessionId) : undefined}
+          onDismissAccountSwitchDone={onDismissAccountSwitchDone ? () => onDismissAccountSwitchDone(node.sessionId) : undefined}
           />
           {dockPreview?.sessionId === node.sessionId && (
             <div
@@ -230,6 +261,15 @@ export function SplitLayout({
         onDisconnectSshHost={onDisconnectSshHost}
         onOpenSshTerminal={onOpenSshTerminal}
         onOpenSshHostSettings={onOpenSshHostSettings}
+        quotasByAccountId={quotasByAccountId}
+        autoSwitchAccount={autoSwitchAccount}
+        accountSwitchPending={accountSwitchPendingBySession?.[node.sessionId] ?? null}
+        accountSwitchDone={accountSwitchDoneBySession?.[node.sessionId] ?? null}
+        accountSwitchFailed={accountSwitchFailedBySession?.[node.sessionId] ?? null}
+        switchingAccount={switchingAccountIds?.has(node.sessionId) ?? false}
+        onSwitchAccount={onSwitchAccount ? (accountId) => onSwitchAccount(node.sessionId, accountId) : undefined}
+        onCancelAutoSwitch={onCancelAutoSwitch ? () => onCancelAutoSwitch(node.sessionId) : undefined}
+        onDismissAccountSwitchDone={onDismissAccountSwitchDone ? () => onDismissAccountSwitchDone(node.sessionId) : undefined}
         />
         {dockPreview?.sessionId === node.sessionId && (
           <div
@@ -345,6 +385,15 @@ export function SplitLayout({
                 onDisconnectSshHost={onDisconnectSshHost}
                 onOpenSshTerminal={onOpenSshTerminal}
                 onOpenSshHostSettings={onOpenSshHostSettings}
+                quotasByAccountId={quotasByAccountId}
+                autoSwitchAccount={autoSwitchAccount}
+                accountSwitchPendingBySession={accountSwitchPendingBySession}
+                accountSwitchDoneBySession={accountSwitchDoneBySession}
+                accountSwitchFailedBySession={accountSwitchFailedBySession}
+                switchingAccountIds={switchingAccountIds}
+                onSwitchAccount={onSwitchAccount}
+                onCancelAutoSwitch={onCancelAutoSwitch}
+                onDismissAccountSwitchDone={onDismissAccountSwitchDone}
               />
             </div>
           </Fragment>

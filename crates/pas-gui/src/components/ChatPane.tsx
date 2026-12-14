@@ -67,7 +67,7 @@ import { prependCheckpointNote } from "../state/checkpoints";
 import { ChangesView } from "./ChangesView";
 import type { SplitDir } from "../state/layout";
 import { extractFirstDiffLine } from "../state/pathDetect";
-import { formatResetTime, sessionChangedAtMs } from "../state/sidebar";
+import { sessionChangedAtMs } from "../state/sidebar";
 import { resolveQuotaReset, type ScheduleOption } from "../state/scheduled";
 import { AgentLogo, type AgentLogoKind } from "./AgentLogo";
 import { ChatModeChip, ChatModelChip } from "./ComposerChips";
@@ -96,7 +96,7 @@ import {
   LinkedText,
   sliceHighlights,
 } from "./ChatMarkdown";
-import { QuotaOutCard } from "./QuotaOutCard";
+import { QuotaSwitchBand } from "./QuotaSwitchBand";
 import { SendMenu } from "./SendMenu";
 import { ScheduledPanel } from "./ScheduledPanel";
 import { SendToDialog } from "./SendToDialog";
@@ -150,6 +150,15 @@ interface ChatPaneProps {
   onConnectSshHost?: (hostId: string) => void;
   onDisconnectSshHost?: (hostId: string) => void;
   onOpenSshHostSettings?: (hostId: string) => void;
+  quotasByAccountId?: ReadonlyMap<string, import("../api/pas").Quota | null>;
+  autoSwitchAccount?: boolean;
+  accountSwitchPending?: import("../api/pas").AccountSwitchPending | null;
+  accountSwitchDone?: import("../api/pas").AccountSwitchDone | null;
+  accountSwitchFailed?: import("../api/pas").AccountSwitchFailed | null;
+  switchingAccount?: boolean;
+  onSwitchAccount?: (accountId: string) => void;
+  onCancelAutoSwitch?: () => void;
+  onDismissAccountSwitchDone?: () => void;
 }
 
 function shortenPath(path: string): string {
@@ -763,6 +772,15 @@ export function ChatPane({
   onConnectSshHost,
   onDisconnectSshHost,
   onOpenSshHostSettings,
+  quotasByAccountId,
+  autoSwitchAccount = false,
+  accountSwitchPending = null,
+  accountSwitchDone = null,
+  accountSwitchFailed = null,
+  switchingAccount = false,
+  onSwitchAccount,
+  onCancelAutoSwitch,
+  onDismissAccountSwitchDone,
 }: ChatPaneProps) {
   const [timeline, setTimeline] = useState<ChatTimelineState>(() =>
     createInitialChatState(),
@@ -1660,42 +1678,46 @@ export function ChatPane({
         />
       ) : (
         <>
-          {session?.quota_out && (
-            <QuotaOutCard
-              resetLabel={
-                session.quota_out.resets_at
-                  ? formatResetTime(session.quota_out.resets_at)
-                  : undefined
+          <QuotaSwitchBand
+            session={session}
+            accounts={accountsById ? Array.from(accountsById.values()) : []}
+            quotasByAccountId={quotasByAccountId}
+            autoSwitchEnabled={autoSwitchAccount}
+            pending={accountSwitchPending}
+            done={accountSwitchDone}
+            failed={accountSwitchFailed}
+            switching={switchingAccount}
+            onSwitchAccount={(accountId) => onSwitchAccount?.(accountId)}
+            onCancelAutoSwitch={() => onCancelAutoSwitch?.()}
+            onDismissDone={() => onDismissAccountSwitchDone?.()}
+            onSchedule={() => {
+              const resolved = resolveQuotaReset(Date.now(), {
+                resetsAt: session?.quota_out?.resets_at ?? null,
+                accountId: session?.quota_out?.account_id ?? session?.account_id ?? null,
+              });
+              if (resolved.error) {
+                setLocalError(resolved.error);
+                onSchedule?.(undefined);
+                return;
               }
-              onSchedule={() => {
-                const resolved = resolveQuotaReset(Date.now(), {
-                  resetsAt: session.quota_out?.resets_at ?? null,
-                  accountId: session.quota_out?.account_id ?? session.account_id ?? null,
-                });
-                if (resolved.error) {
-                  setLocalError(resolved.error);
-                  onSchedule?.(undefined);
-                  return;
-                }
-                if (draft.trim().length > 0 && resolved.at !== undefined) {
-                  void api
-                    .scheduledCreate(sessionId, draft, resolved.trigger ?? resolved.at)
-                    .then(() => {
-                      setLocalError(null);
-                      setScheduledAt(resolved.at);
-                      setDraft("");
-                      refreshScheduled();
-                    })
-                    .catch((err) => {
-                      setLocalError(err instanceof Error ? err.message : String(err));
-                    });
-                } else {
-                  textareaRef.current?.focus();
-                }
-                onSchedule?.(resolved.at);
-              }}
-            />
-          )}
+              if (draft.trim().length > 0 && resolved.at !== undefined) {
+                void api
+                  .scheduledCreate(sessionId, draft, resolved.trigger ?? resolved.at)
+                  .then(() => {
+                    setLocalError(null);
+                    setScheduledAt(resolved.at);
+                    setDraft("");
+                    refreshScheduled();
+                  })
+                  .catch((err) => {
+                    setLocalError(err instanceof Error ? err.message : String(err));
+                  });
+              } else {
+                textareaRef.current?.focus();
+              }
+              onSchedule?.(resolved.at);
+            }}
+          />
           {scheduledItems.length > 0 && (
             <>
               <button type="button" className="pas-btn pas-btn-sm" onClick={() => setScheduledOpen((value) => !value)}>{es.chat.scheduled}</button>

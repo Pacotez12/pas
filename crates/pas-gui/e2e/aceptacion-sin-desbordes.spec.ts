@@ -59,7 +59,7 @@ describe("Sin desbordes", () => {
       await openFakeAgentSessionViaUi(b);
       await b.$(".pas-new-btn").click();
       await b.$(".pas-dialog-card").waitForDisplayed({ timeout: 10_000 });
-      await clickByText(b, '.pas-dialog-card [aria-label="Modo"] button[role="radio"]', "Chat");
+      await clickByText(b, '.pas-dialog-card [aria-labelledby="ns-open-as-label"] button[role="radio"]', "Chat");
       await b.$('.pas-dialog-card button[type="submit"]').click();
       await answerTrustIfAsked(b);
       await b.$(".pas-chat-ta").waitForDisplayed({ timeout: 15_000 });

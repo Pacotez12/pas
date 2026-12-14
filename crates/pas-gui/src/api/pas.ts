@@ -835,6 +835,7 @@ export const api = {
   removeSession: (id: string) => invoke<void>("remove_session", { id }),
   resumeSession: (id: string, accountId?: string) => invoke<{ id: string }>("pas_rpc", { method: "session.resume", params: { id, ...(accountId ? { account_id: accountId } : {}) } }),
   switchAccount: (sessionId: string, account: string) => invoke<{ id: string }>("pas_rpc", { method: "session.switch_account", params: { session_id: sessionId, account } }),
+  cancelAccountSwitch: (id: string) => invoke<Record<string, never>>("pas_rpc", { method: "session.cancel_account_switch", params: { id } }),
   claudeConversations: (cwd: string, accountId?: string | null) =>
     invoke<ClaudeConversation[]>("claude_conversations", {
       cwd,

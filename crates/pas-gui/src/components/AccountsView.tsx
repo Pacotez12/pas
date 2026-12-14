@@ -1,17 +1,23 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowClockwise, Check, DotsThree, Folder, FolderOpen, MagnifyingGlass, Plus, Warning } from "@phosphor-icons/react";
+import { ArrowClockwise, Check, DotsSixVertical, DotsThree, Folder, FolderOpen, MagnifyingGlass, Plus, Warning } from "@phosphor-icons/react";
 import {
   api,
   type AccountInfo,
   type AccountQuotaRefreshState,
   type AgentKind,
   type DiscoveredAccount,
+  type GeneralSettings,
   type Quota,
   type QuotaRefreshNowResult,
   type QuotaWindow,
 } from "../api/pas";
 import { es } from "../i18n/es";
+import {
+  dispatchAccountOrderKeyMove,
+  mergeAccountOrder,
+  reorderAccountOrderIds,
+} from "../state/accountSwitch";
 import {
   accountCardQuotaText,
   accountsSummaryText,
@@ -29,6 +35,7 @@ import {
   formatUpdatedAgo,
   formatWindowReset,
   isAccountRefreshWaiting,
+  pickQuotaWindow,
   quotaWindowLevel,
   usedPercentOf,
 } from "../state/quotaDisplay";
@@ -62,6 +69,9 @@ interface AccountsViewProps {
   onInstallDefaultAgyHooks: (configDir: string) => Promise<void>;
   onUninstallHooks: (id: string) => Promise<void>;
   onAccountUpdated?: (account: AccountInfo) => void;
+  initialGeneralSettings?: GeneralSettings;
+  initialOrdersByAgent?: Partial<Record<AgentKind, string[]>>;
+  onGeneralSettingsChanged?: (next: GeneralSettings) => void;
 }
 
 interface OverflowMenuState {
@@ -155,6 +165,9 @@ export function AccountsView({
   onInstallDefaultAgyHooks,
   onUninstallHooks,
   onAccountUpdated,
+  initialGeneralSettings,
+  initialOrdersByAgent,
+  onGeneralSettingsChanged,
 }: AccountsViewProps) {
   const [addOpen, setAddOpen] = useState(false);
   const [addPrefillDir, setAddPrefillDir] = useState<string | null>(null);
@@ -176,6 +189,21 @@ export function AccountsView({
   const [colorPickerAccountId, setColorPickerAccountId] = useState<string | null>(null);
   const [emailEditingId, setEmailEditingId] = useState<string | null>(null);
   const [emailDraft, setEmailDraft] = useState("");
+  const [autoSwitchAccount, setAutoSwitchAccount] = useState(
+    initialGeneralSettings?.auto_switch_account ?? false,
+  );
+  const [autoSwitchError, setAutoSwitchError] = useState<string | null>(null);
+  const [ordersByAgent, setOrdersByAgent] = useState<Partial<Record<AgentKind, string[]>>>(
+    () => initialOrdersByAgent ?? {},
+  );
+  const [orderError, setOrderError] = useState<string | null>(null);
+  const [draggedOrderAccount, setDraggedOrderAccount] = useState<{
+    agent: AgentKind;
+    id: string;
+  } | null>(null);
+  const [dragOverOrderId, setDragOverOrderId] = useState<string | null>(null);
+  const savedGeneralRef = useRef<GeneralSettings | null>(initialGeneralSettings ?? null);
+  const generalSaveQueue = useRef(Promise.resolve());
   void onUninstallHooks;
 
   const isRefreshing = refreshingQuotas ?? localRefreshing;
@@ -185,6 +213,49 @@ export function AccountsView({
   useEffect(() => {
     void api.notifyStatus().then(setNotifyAvailable).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .generalGet()
+      .then((res) => {
+        if (!active) return;
+        savedGeneralRef.current = res.settings;
+        setAutoSwitchAccount(res.settings.auto_switch_account);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const multiAgents = (["claude", "codex", "agy"] as const).filter(
+      (agent) => accounts.filter((acc) => acc.agent === agent).length >= 2,
+    );
+    if (multiAgents.length === 0) return;
+    void Promise.all(
+      multiAgents.map((agent) =>
+        api
+          .accountOrderGet(agent)
+          .then((res) => [agent, res.accounts] as const)
+          .catch(() => null),
+      ),
+    ).then((results) => {
+      if (!active) return;
+      setOrdersByAgent((prev) => {
+        const next = { ...prev };
+        for (const item of results) {
+          if (item) next[item[0]] = item[1];
+        }
+        return next;
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [accounts]);
 
   useEffect(() => {
     if (!overflowMenu) return;
@@ -248,6 +319,53 @@ export function AccountsView({
   const claudeAccounts = accounts.filter((a) => a.agent === "claude");
   const codexAccounts = accounts.filter((a) => a.agent === "codex");
   const agyAccounts = accounts.filter((a) => a.agent === "agy");
+
+  function handleToggleAutoSwitch() {
+    const nextValue = !autoSwitchAccount;
+    setAutoSwitchAccount(nextValue);
+    setAutoSwitchError(null);
+    generalSaveQueue.current = generalSaveQueue.current.then(async () => {
+      try {
+        const base =
+          savedGeneralRef.current ??
+          (await api.generalGet()).settings;
+        const result = await api.generalSet({
+          ...base,
+          auto_switch_account: nextValue,
+        });
+        savedGeneralRef.current = result.settings;
+        setAutoSwitchAccount(result.settings.auto_switch_account);
+        onGeneralSettingsChanged?.(result.settings);
+      } catch {
+        setAutoSwitchAccount(!nextValue);
+        setAutoSwitchError(es.accounts.autoSwitchSaveError);
+      }
+    });
+  }
+
+  function commitAccountOrder(agent: AgentKind, nextIds: string[]) {
+    setOrderError(null);
+    setOrdersByAgent((prev) => ({ ...prev, [agent]: nextIds }));
+    void api.accountOrderSet(agent, nextIds).catch(() => {
+      setOrderError(es.accounts.orderSaveError);
+    });
+  }
+
+  function orderQuotaText(accountId: string): string {
+    const quota = effectiveQuotas?.get(accountId);
+    const picked = pickQuotaWindow(quota, "justa");
+    if (!picked) return "—";
+    const winLabel = picked.kind === "5h" ? "5h" : "7d";
+    return `${winLabel} ${usedPercentOf(picked.window)} %`;
+  }
+
+  const orderSections = (
+    [
+      { agent: "claude" as const, label: es.newSessionDialog.agentCardLabels.claude, items: claudeAccounts },
+      { agent: "codex" as const, label: es.newSessionDialog.agentCardLabels.codex, items: codexAccounts },
+      { agent: "agy" as const, label: es.newSessionDialog.agentCardLabels.agy, items: agyAccounts },
+    ] satisfies Array<{ agent: AgentKind; label: string; items: AccountInfo[] }>
+  ).filter((section) => section.items.length >= 2);
   const virtualAgyAccount: AccountInfo = {
     id: VIRTUAL_AGY_ID,
     agent: "agy",
@@ -804,6 +922,98 @@ export function AccountsView({
             )}
           </>
         )}
+
+        <section className="pas-acc-switch-sec" aria-label={es.accounts.autoSwitchSectionTitle}>
+          <h3 className="pas-acc-subhd">{es.accounts.autoSwitchSectionTitle}</h3>
+          <div className="pas-set-pan">
+            <div className="pas-set-row">
+              <div className="pas-set-row-copy">
+                <b>{es.accounts.autoSwitchTitle}</b>
+                <span>{es.accounts.autoSwitchDesc}</span>
+                {autoSwitchError && <small className="pas-set-warn-line">{autoSwitchError}</small>}
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoSwitchAccount}
+                aria-label={es.accounts.autoSwitchTitle}
+                className={`pas-set-tgl${autoSwitchAccount ? " is-on" : ""}`}
+                onClick={handleToggleAutoSwitch}
+              />
+            </div>
+          </div>
+
+          {orderSections.map(({ agent, label, items }) => {
+            const ordered = mergeAccountOrder(items, ordersByAgent[agent] ?? []);
+            const orderedIds = ordered.map((acc) => acc.id);
+            return (
+              <div key={agent} className="pas-acc-order-block">
+                <h3 className="pas-acc-subhd">{es.accounts.orderForAgent(label)}</h3>
+                <div className="pas-acc-order-card" role="list" aria-label={es.accounts.orderForAgent(label)}>
+                  {ordered.map((acc, index) => {
+                    const isDragging =
+                      draggedOrderAccount?.agent === agent && draggedOrderAccount.id === acc.id;
+                    const isDropTarget =
+                      draggedOrderAccount?.agent === agent &&
+                      dragOverOrderId === acc.id &&
+                      draggedOrderAccount.id !== acc.id;
+                    return (
+                      <div
+                        key={acc.id}
+                        role="listitem"
+                        tabIndex={0}
+                        draggable
+                        aria-label={es.accounts.orderItemAriaLabel(acc.name, index + 1, ordered.length)}
+                        className={`pas-acc-order-row${isDragging ? " is-dragging" : ""}${isDropTarget ? " is-drop-target" : ""}`}
+                        onDragStart={(e) => {
+                          setDraggedOrderAccount({ agent, id: acc.id });
+                          if (e.dataTransfer) {
+                            e.dataTransfer.effectAllowed = "move";
+                            e.dataTransfer.setData("text/plain", acc.id);
+                          }
+                        }}
+                        onDragOver={(e) => {
+                          if (draggedOrderAccount?.agent !== agent) return;
+                          e.preventDefault();
+                          if (dragOverOrderId !== acc.id) setDragOverOrderId(acc.id);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          const fromId = draggedOrderAccount?.agent === agent ? draggedOrderAccount.id : null;
+                          setDraggedOrderAccount(null);
+                          setDragOverOrderId(null);
+                          if (!fromId || fromId === acc.id) return;
+                          commitAccountOrder(agent, reorderAccountOrderIds(orderedIds, fromId, acc.id));
+                        }}
+                        onDragEnd={() => {
+                          setDraggedOrderAccount(null);
+                          setDragOverOrderId(null);
+                        }}
+                        onKeyDown={(e) => {
+                          const nextIds = dispatchAccountOrderKeyMove({
+                            agent,
+                            ids: orderedIds,
+                            index,
+                            event: e,
+                            saveOrder: commitAccountOrder,
+                          });
+                          if (nextIds) e.preventDefault();
+                        }}
+                      >
+                        <DotsSixVertical size={14} className="pas-acc-order-grip" aria-hidden="true" />
+                        <span className="pas-acc-order-num">{index + 1}</span>
+                        <span className="pas-acc-order-name">{acc.name}</span>
+                        <span className="pas-acc-order-q">{orderQuotaText(acc.id)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+          {orderError && <p className="pas-set-warn-line" role="status">{orderError}</p>}
+          <p className="pas-set-hint">{es.accounts.orderHint}</p>
+        </section>
       </div>
 
       {overflowMenu && (

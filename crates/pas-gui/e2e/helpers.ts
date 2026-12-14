@@ -571,18 +571,20 @@ export async function openFakeAgentSessionViaUi(
 
   await browser.$(".pas-dialog-card").waitForDisplayed({ timeout: 10_000 });
 
-  const radios = await browser.$$('.pas-dialog-card button[role="radio"]');
+  await browser.$('.pas-dialog-card button[role="combobox"][aria-label="Agente"]').click();
+  const options = await browser.$$('.pas-dialog-card [role="listbox"] button[role="option"]');
   let clickedCustom = false;
-  for (const radio of radios) {
-    const label = (await radio.getText()).trim();
+  for (const option of options) {
+    const label = ((await browser.execute((e: HTMLElement) => e.textContent ?? "", option)) as string).trim();
     if (label.startsWith("Comando")) {
-      await radio.click();
+      await option.click();
       clickedCustom = true;
       break;
     }
   }
   if (!clickedCustom) {
-    throw new Error("No se encontró el botón 'Comando…' en el diálogo de nueva sesión.");
+    const dialogText = await browser.execute(() => (document.querySelector(".pas-dialog-card") as HTMLElement | null)?.innerText ?? "");
+    throw new Error(`No se encontró la opción 'Comando' en el selector de agente de Nueva sesión. opciones=${options.length} dialogo=${JSON.stringify(dialogText)}`);
   }
 
   const cmdInput = await browser.$("#ns-cmd");
