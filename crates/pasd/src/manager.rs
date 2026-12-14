@@ -16,6 +16,7 @@ use pas_core::protocol::{
     ERR_SESSION_ACCOUNT_MISSING, ERR_SESSION_EXITED, ERR_SESSION_NOT_FOUND, ERR_SESSION_RUNNING,
     ERR_SPAWN_FAILED, ERR_WAIT_TIMEOUT, ERR_WRONG_SESSION_MODE, EVENT_AGENTS_UPDATE_OUTPUT,
     EVENT_CHECKPOINT_CHANGED, EVENT_NOTES_CHANGED, EVENT_QUOTA_CHANGED, EVENT_QUOTA_WARNING,
+    EVENT_POWER_CHANGED,
     EVENT_SESSION_CREATED, EVENT_SESSION_FOCUS_REQUEST, EVENT_SESSION_REMOVED, EVENT_SESSION_STATE,
     GuiFocusParams, KeybindingsReadResult, Mode, NotesChangedEvent, NotesCreateParams,
     NotesUpdateParams, Notification, NotifyStatusResult, PlaceRef, QuickInfo, QuickOpenResult,
@@ -35,7 +36,8 @@ use tokio::task::JoinHandle;
 use crate::accounts;
 use crate::acp::{self, AcpEnv, AcpError};
 use crate::checkpoint::{self, ChangeEffect, CheckpointError, Phase};
-use crate::config::Config;
+use crate::config::{Config, KeepAwakeMode};
+use crate::power::PowerInhibitor;
 use crate::gitdiff::{self, GitDiffError};
 use crate::notes;
 use crate::notify::{FocusState, NoopNotifier, Notifier, NotifyGate, WaitingNotice};
@@ -170,6 +172,11 @@ pub struct Manager {
     terminal_settings: RwLock<crate::termimport::TermCfg>,
     checkpoint_states: Mutex<HashMap<String, CheckpointSessionState>>,
     quota_out: RwLock<HashMap<String, pas_core::protocol::QuotaOut>>,
+    power: Mutex<PowerInhibitor>,
+    power_last: Mutex<Option<(bool, usize)>>,
+    account_switch_used: Mutex<HashMap<String, HashSet<String>>>,
+    account_switch_pending: Mutex<HashSet<String>>,
+    auto_switch_account: AtomicBool,
     checkpoint_git_override: RwLock<Option<(PathBuf, Duration)>>,
     ports_watchers: Arc<crate::ports::watch::PortsWatcherRegistry>,
     pr_messages: Arc<Mutex<PrMessageState>>,
@@ -388,6 +395,8 @@ impl Manager {
         ssh.set_pas_socket_path(socket_path.clone());
         let quotas = Arc::new(QuotaTracker::default());
         quotas.set_warn_percent(config.quota_warn_percent);
+        let keep_awake = config.keep_awake;
+        let auto_switch_account = config.auto_switch_account;
         if let Some(path) = accounts_dir
             .as_deref()
             .and_then(Path::parent)
@@ -446,6 +455,11 @@ impl Manager {
                 terminal_settings: RwLock::new(Self::load_terminal_settings()),
                 checkpoint_states: Mutex::new(HashMap::new()),
                 quota_out: RwLock::new(HashMap::new()),
+                power: Mutex::new(PowerInhibitor::from_environment(keep_awake)),
+                power_last: Mutex::new(None),
+                account_switch_used: Mutex::new(HashMap::new()),
+                account_switch_pending: Mutex::new(HashSet::new()),
+                auto_switch_account: AtomicBool::new(auto_switch_account),
                 checkpoint_git_override: RwLock::new(None),
                 ports_watchers: crate::ports::watch::PortsWatcherRegistry::new(),
                 pr_messages: Arc::new(Mutex::new(PrMessageState::default())),
@@ -665,6 +679,7 @@ impl Manager {
                 sessions.insert(meta.id, session);
             }
         }
+        let _ = self.power_status();
     }
 
     fn persist_session(&self, session: &Session) {
@@ -893,9 +908,129 @@ impl Manager {
         if let Ok(mut g) = self.quota_out.write() {
             g.insert(id.to_string(), out);
         }
+        if self.auto_switch_account.load(Ordering::Acquire) {
+            self.schedule_account_switch(id);
+        }
+    }
+
+    pub fn cancel_account_switch(&self, session_id: &str) {
+        if let Ok(mut pending) = self.account_switch_pending.lock() {
+            pending.remove(session_id);
+        }
+    }
+
+    fn schedule_account_switch(&self, session_id: &str) {
+        let to = self.next_account_for_session(session_id);
+        let Some(to) = to else { return };
+        let Ok(mut pending) = self.account_switch_pending.lock() else { return };
+        if !pending.insert(session_id.to_string()) { return; }
+        let from = self.get(session_id).ok().and_then(|s| s.info().account_id).unwrap_or_default();
+        let deadline_ms = crate::quota::now_unix_millis().saturating_add(5_000) as u64;
+        let _ = self.events_tx.send(Notification::new(
+            pas_core::protocol::EVENT_ACCOUNT_SWITCH_PENDING,
+            json!({ "session_id": session_id, "from": from, "to": to, "deadline_ms": deadline_ms }),
+        ));
+        let Some(mgr) = self.self_weak.upgrade() else { return };
+        let session_id = session_id.to_string();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            let should_run = mgr.account_switch_pending.lock().ok().is_some_and(|p| p.contains(&session_id));
+            if !should_run { return; }
+            if let Ok(mut pending) = mgr.account_switch_pending.lock() { pending.remove(&session_id); }
+            match mgr.switch_account(&session_id, &to).await {
+                Ok(_) => {}
+                Err(error) => {
+                    let _ = mgr.events_tx.send(Notification::new(
+                        pas_core::protocol::EVENT_ACCOUNT_SWITCH_FAILED,
+                        json!({ "session_id": session_id, "reason": error.message }),
+                    ));
+                }
+            }
+        });
     }
     pub fn quota_out(&self, id: &str) -> Option<pas_core::protocol::QuotaOut> {
         self.quota_out.read().ok().and_then(|g| g.get(id).cloned())
+    }
+
+    pub fn next_account_for_session(&self, session_id: &str) -> Option<String> {
+        let session = self.get(session_id).ok()?;
+        let info = session.info();
+        let agent = session.agent().or_else(|| {
+            info.command
+                .first()
+                .and_then(|command| Path::new(command).file_name())
+                .and_then(|name| name.to_str())
+                .and_then(AgentKind::parse)
+        })?;
+        let current = info.account_id.as_deref()?;
+        let accounts = self.store.list_accounts().ok()?;
+        let persisted = self.store.account_order(agent).ok()?;
+        let mut order = persisted;
+        for account in accounts.iter().filter(|account| account.agent == agent) {
+            if !order.iter().any(|id| id == &account.id) {
+                order.push(account.id.clone());
+            }
+        }
+        let used_guard = self.account_switch_used.lock().ok()?;
+        let used = used_guard.get(session_id).cloned().unwrap_or_default();
+        let used_refs: Vec<&str> = used.iter().map(String::as_str).collect();
+        let order_refs: Vec<&str> = order.iter().map(String::as_str).collect();
+        let quotas = self.list_quotas().ok()?;
+        let quota_values: Vec<(String, pas_core::protocol::Quota)> = quotas
+            .into_iter()
+            .filter_map(|item| item.quota.map(|quota| (item.account_id, quota)))
+            .collect();
+        let quota_refs: Vec<(&str, pas_core::protocol::Quota)> = quota_values
+            .iter()
+            .map(|(id, quota)| (id.as_str(), quota.clone()))
+            .collect();
+        crate::account_switch::next_account(
+            &accounts,
+            agent,
+            current,
+            &order_refs,
+            &used_refs,
+            &quota_refs,
+        )
+    }
+
+    pub async fn switch_account(
+        &self,
+        session_id: &str,
+        account_id: &str,
+    ) -> Result<Arc<Session>, RpcError> {
+        let old = self.get(session_id)?;
+        let old_info = old.info();
+        if self.quota_out(session_id).is_none() {
+            return Err(RpcError { code: ERR_INVALID_PARAMS, message: "La sesión todavía no agotó la cuota. Esperá el aviso de cuota y volvé a intentar.".into() });
+        }
+        let account = self.store.get_account(account_id).map_err(store_error_to_rpc)?;
+        let agent = old.agent().or_else(|| old_info.command.first().and_then(|c| Path::new(c).file_name()).and_then(|n| n.to_str()).and_then(AgentKind::parse));
+        if Some(account.agent) != agent {
+            return Err(RpcError { code: ERR_INVALID_PARAMS, message: "La cuenta elegida no pertenece al mismo agente. Elegí otra cuenta del agente de esta sesión.".into() });
+        }
+        // La conversación no puede tener dos agentes vivos a la vez: cerrá y
+        // esperá el proceso anterior antes de lanzar el nuevo.
+        old.kill_async().await;
+        let session = self.resume_session(session_id, Some(account_id))?;
+        if let Ok(mut used) = self.account_switch_used.lock() {
+            let chain = used.remove(session_id).unwrap_or_default();
+            let mut chain = chain;
+            if let Some(current) = old_info.account_id { chain.insert(current); }
+            chain.insert(account_id.to_string());
+            used.insert(session.info().id.clone(), chain);
+        }
+        let _ = session.wait(pas_core::protocol::WaitUntil::Idle, Duration::from_secs(60)).await;
+        if session.info().mode == pas_core::protocol::Mode::Chat {
+            session.chat_prompt("Seguí con lo que estabas haciendo.".to_string()).map_err(session_error_to_rpc)?;
+        } else {
+            session.send("Seguí con lo que estabas haciendo.", true).await.map_err(session_error_to_rpc)?;
+        }
+        let _ = self.events_tx.send(Notification::new(
+            pas_core::protocol::EVENT_ACCOUNT_SWITCH_DONE,
+            json!({ "session_id": session_id, "account": account_id, "new_session_id": session.info().id }),
+        ));
+        Ok(session)
     }
 
     fn terminal_settings_path() -> Option<PathBuf> {
@@ -1379,6 +1514,60 @@ impl Manager {
 
     pub fn set_quota_warn_percent(&self, percent: f32) {
         self.quotas.set_warn_percent(percent);
+    }
+
+    pub fn set_general_settings(&self, settings: &crate::config::GeneralSettings) {
+        self.auto_switch_account
+            .store(settings.auto_switch_account, Ordering::Release);
+        let mut power = self.power.lock().expect("power lock poisoned");
+        power.set_mode(settings.keep_awake, self.working_count());
+    }
+
+    fn working_count(&self) -> usize {
+        self.sessions
+            .read()
+            .expect("sessions lock poisoned")
+            .values()
+            .filter(|session| {
+                session.session_kind() != SessionKind::Quick
+                    && session.info().presence == pas_core::protocol::PresenceState::Working
+            })
+            .count()
+    }
+
+    pub fn power_status(&self) -> pas_core::protocol::PowerStatus {
+        let working_count = self.working_count();
+        let mut power = self.power.lock().expect("power lock poisoned");
+        let status = power.status(working_count);
+        let mut last = self.power_last.lock().expect("power state lock poisoned");
+        if last.replace((status.active, status.working_count))
+            != Some((status.active, status.working_count))
+        {
+            let _ = self.events_tx.send(Notification::new(
+                EVENT_POWER_CHANGED,
+                serde_json::json!({
+                    "mode": match status.mode {
+                        KeepAwakeMode::Never => "never",
+                        KeepAwakeMode::Working => "working",
+                        KeepAwakeMode::Always => "always",
+                    },
+                    "active": status.active,
+                    "working_count": status.working_count,
+                    "available": status.available,
+                }),
+            ));
+        }
+        pas_core::protocol::PowerStatus {
+            mode: match status.mode {
+                KeepAwakeMode::Never => "never",
+                KeepAwakeMode::Working => "working",
+                KeepAwakeMode::Always => "always",
+            }
+            .into(),
+            active: status.active,
+            working_count: status.working_count,
+            available: status.available,
+        }
     }
 
     pub fn remove_account_quota(&self, account_id: &str) {
@@ -2823,6 +3012,7 @@ impl Manager {
             EVENT_SESSION_CREATED,
             json!(SessionCreatedEvent { info }),
         ));
+        let _ = self.power_status(); // después de session.created: los clientes ven la sesión antes del cambio de energía
 
         if let Some((wt_path, main_path, branch, resolved)) = immediate_setup_run {
             self.spawn_setup_runner(
@@ -2913,6 +3103,9 @@ impl Manager {
                             setup: None,
                         }),
                     ));
+                    if let Some(mgr) = mgr_weak.upgrade() {
+                        let _ = mgr.power_status();
+                    }
                     if prev_state == SessionState::Waiting && state != SessionState::Waiting {
                         notifier.close(&id);
                     }
@@ -2957,8 +3150,10 @@ impl Manager {
                 let session_ref = Arc::clone(&session);
                 let mut output_rx = session.subscribe_output();
                 let id = session_id_for_line;
+                let mgr = self.self_weak.upgrade();
                 tokio::spawn(async move {
                     let mut last_sent: Option<String> = None;
+                    let mut last_presence = session_ref.presence();
                     loop {
                         match output_rx.recv().await {
                             Ok(_) => {}
@@ -2981,6 +3176,13 @@ impl Manager {
                                     setup: None,
                                 }),
                             ));
+                        }
+                        let presence = session_ref.presence();
+                        if presence != last_presence {
+                            last_presence = presence;
+                            if let Some(mgr) = &mgr {
+                                let _ = mgr.power_status();
+                            }
                         }
                         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                         if matches!(session_ref.state(), SessionState::Exited { .. }) {
@@ -3107,12 +3309,15 @@ impl Manager {
             }
             let mut sessions = self.sessions.write().expect("sessions lock poisoned");
             sessions.remove(&id);
+            drop(sessions);
+            let _ = self.power_status();
             return Ok(());
         }
         let _ = self.events_tx.send(Notification::new(
             EVENT_SESSION_REMOVED,
             json!(SessionRemovedEvent { id }),
         ));
+        let _ = self.power_status();
         Ok(())
     }
 
@@ -3241,10 +3446,10 @@ impl Manager {
     ) -> Result<Arc<Session>, RpcError> {
         let old = self.get(id)?;
         let info = old.info();
-        if !info.restored {
+        if !info.restored && self.quota_out(id).is_none() {
             return Err(RpcError {
                 code: ERR_INVALID_PARAMS,
-                message: "Solo podés reanudar una sesión restaurada después de un reinicio.".into(),
+                message: "Solo podés reanudar una sesión restaurada o una sesión que agotó la cuota.".into(),
             });
         }
         if !info.cwd.is_dir() {
@@ -3436,6 +3641,7 @@ impl Manager {
                     self.set_quota_out(&info.id, out);
                 }
                 info.quota_out = self.quota_out(&info.id);
+                info.next_account = info.quota_out.as_ref().and_then(|_| self.next_account_for_session(&info.id));
                 info
             })
             .filter(|info| include_quick || info.kind != SessionKind::Quick)

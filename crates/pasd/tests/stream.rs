@@ -600,21 +600,29 @@ async fn subscribe_all_gets_created_state_removed() {
         .await
         .unwrap();
 
-    let ev_created = tokio::time::timeout(Duration::from_secs(5), sub.next_event())
-        .await
-        .expect("timeout esperando session.created")
-        .unwrap()
-        .expect("stream cerrado antes de session.created");
+    let ev_created = tokio::time::timeout(Duration::from_secs(5), async {
+        // power.changed es global y puede intercalarse; no es parte de esta secuencia
+        loop {
+            let ev = sub.next_event().await.unwrap().expect("stream cerrado antes de session.created");
+            if ev.method != "power.changed" { break ev; }
+        }
+    })
+    .await
+    .expect("timeout esperando session.created");
     assert_eq!(ev_created.method, EVENT_SESSION_CREATED);
     let payload: SessionCreatedEvent = serde_json::from_value(ev_created.params).unwrap();
     assert_eq!(payload.info.id, created.id);
     assert_eq!(payload.info.title, "global-ev-test");
 
-    let ev_state = tokio::time::timeout(Duration::from_secs(5), sub.next_event())
-        .await
-        .expect("timeout esperando session.state")
-        .unwrap()
-        .expect("stream cerrado antes de session.state");
+    let ev_state = tokio::time::timeout(Duration::from_secs(5), async {
+        // power.changed es global y puede intercalarse; no es parte de esta secuencia
+        loop {
+            let ev = sub.next_event().await.unwrap().expect("stream cerrado antes de session.state");
+            if ev.method != "power.changed" { break ev; }
+        }
+    })
+    .await
+    .expect("timeout esperando session.state");
     assert_eq!(ev_state.method, EVENT_SESSION_STATE);
     let payload: SessionStateEvent = serde_json::from_value(ev_state.params).unwrap();
     assert_eq!(payload.id, created.id);

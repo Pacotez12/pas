@@ -3,7 +3,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use pas_core::protocol::{
-    AccountAddParams, AccountRemoveParams, AccountRenameParams, AccountUpdateParams,
+    AccountAddParams, AccountOrderParams, AccountRemoveParams, AccountRenameParams, AccountUpdateParams,
     AcpInstallParams, AgentsUpdateParams, ChatPermissionParams, ChatPromptParams,
     ChatSetModeParams, ChatSetModelParams, CheckpointListParams, CheckpointSeqParams,
     ClaudeConversationsParams, CreateParams, CreateResult, DiffGetParams,
@@ -13,7 +13,7 @@ use pas_core::protocol::{
     ERR_WORKTREE_NOT_FOUND, ExternalResumeParams, GroupCreateParams, GroupRenameParams,
     GuiFocusParams, HookParams, IdParams, InputParams, KeybindingsWriteParams, ListParams,
     METHOD_ACCOUNT_ADD, METHOD_ACCOUNT_DISCOVER, METHOD_ACCOUNT_INSTALL_HOOKS, METHOD_ACCOUNT_LIST,
-    METHOD_ACCOUNT_REMOVE, METHOD_ACCOUNT_RENAME, METHOD_ACCOUNT_UNINSTALL_HOOKS,
+    METHOD_ACCOUNT_ORDER, METHOD_ACCOUNT_ORDER_GET, METHOD_ACCOUNT_REMOVE, METHOD_ACCOUNT_RENAME, METHOD_ACCOUNT_UNINSTALL_HOOKS,
     METHOD_ACCOUNT_UPDATE, METHOD_ACP_INSTALL, METHOD_ACP_STATUS, METHOD_AGENTS_UPDATE,
     METHOD_AGENTS_VERSIONS, METHOD_CHAT_CANCEL, METHOD_CHAT_HISTORY, METHOD_CHAT_PERMISSION,
     METHOD_CHAT_PROMPT, METHOD_CHAT_SET_MODE, METHOD_CHAT_SET_MODEL, METHOD_CHAT_TERMINAL_COMMAND,
@@ -25,6 +25,7 @@ use pas_core::protocol::{
     METHOD_NOTES_DELETE, METHOD_NOTES_DELETE_SENT, METHOD_NOTES_LIST, METHOD_NOTES_MARK_SENT,
     METHOD_NOTES_UPDATE, METHOD_NOTIFY_STATUS, METHOD_OPEN_EXISTS, METHOD_OPEN_PATH,
     METHOD_PORTS_GET, METHOD_PORTS_SET, METHOD_PORTS_UNWATCH, METHOD_PORTS_WATCH,
+    METHOD_POWER_STATUS,
     METHOD_PROJECT_ADD, METHOD_PROJECT_DISCOVER, METHOD_PROJECT_LIST, METHOD_PROJECT_MOVE,
     METHOD_PROJECT_REMOVE, METHOD_PROJECT_RENAME, METHOD_PROJECT_UNPIN, METHOD_QUICK_LIST,
     METHOD_QUICK_NEW, METHOD_QUICK_OPEN, METHOD_QUOTA_LIST, METHOD_QUOTA_REFRESH,
@@ -36,6 +37,7 @@ use pas_core::protocol::{
     METHOD_REPO_INSPECT, METHOD_SESSION_CREATE, METHOD_SESSION_HOOK, METHOD_SESSION_INPUT,
     METHOD_SESSION_KEEP, METHOD_SESSION_KILL, METHOD_SESSION_LIST, METHOD_SESSION_READ,
     METHOD_SESSION_REMOVE, METHOD_SESSION_RENAME, METHOD_SESSION_RESIZE, METHOD_SESSION_RESUME,
+    METHOD_SESSION_SWITCH_ACCOUNT, METHOD_SESSION_CANCEL_ACCOUNT_SWITCH,
     METHOD_SESSION_SEND, METHOD_SESSION_SNAPSHOT, METHOD_SESSION_TO_CHAT, METHOD_SESSION_WAIT,
     METHOD_SETUP_CANCEL, METHOD_SETUP_CONVERT_ORCA_YAML, METHOD_SETUP_GET, METHOD_SETUP_RETRY,
     METHOD_SETUP_SAVE, METHOD_SETUP_SKIP_AND_START, METHOD_SETUP_TEST, METHOD_SETUP_TRUST,
@@ -54,6 +56,7 @@ use pas_core::protocol::{
     ProjectRenameParams, QuickListParams, QuickPlaceParams, QuotaRefreshStateParams,
     QuotaReportParams, ReadParams, ReadResult, RepoAssociateParams, RepoGhReposParams, Request,
     ResizeParams, Response, ResumeParams, RpcError, SendParams, SendResult, SessionRenameParams,
+    SwitchAccountParams,
     SetupGetParams, SetupRetryParams, SetupSaveParams, SetupSessionParams, SetupTrustParams,
     SnapshotResult, SshAnswerParams, SshAskpassParams, SshAskpassResult, SshHostAddParams,
     SshHostUpdateParams, SshOpenVscodeParams, SshTerminalOpenParams, SshTunnelAddParams,
@@ -103,7 +106,23 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
                     .into(),
             })?;
             config::write_general(&path, &settings).map_err(config_error_to_rpc)?;
+            mgr.set_general_settings(&settings);
             Ok(json!({ "settings": settings, "path": path }))
+        }
+        METHOD_ACCOUNT_ORDER => {
+            let params: AccountOrderParams = parse_params(req.params)?;
+            let accounts = mgr
+                .store()
+                .set_account_order(params.agent, &params.accounts)
+                .map_err(store_error_to_rpc)?;
+            Ok(json!({ "agent": params.agent, "accounts": accounts }))
+        }
+        METHOD_ACCOUNT_ORDER_GET => {
+            #[derive(serde::Deserialize)]
+            struct Params { agent: pas_core::protocol::AgentKind }
+            let params: Params = parse_params(req.params)?;
+            let accounts = mgr.store().account_order(params.agent).map_err(store_error_to_rpc)?;
+            Ok(json!({ "agent": params.agent, "accounts": accounts }))
         }
         "config.appearance_get" => {
             let path = config::Config::default_path().ok_or_else(|| RpcError {
@@ -125,6 +144,7 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
             mgr.set_quota_warn_percent(settings.quota_warn_percent as f32);
             Ok(json!({ "settings": settings, "path": path }))
         }
+        METHOD_POWER_STATUS => Ok(serde_json::to_value(mgr.power_status()).unwrap_or_else(|_| json!({}))),
         "git.identity" => {
             #[derive(serde::Deserialize)]
             struct Params {
@@ -921,6 +941,16 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
             ok_json(CreateResult {
                 id: session.info().id,
             })
+        }
+        METHOD_SESSION_SWITCH_ACCOUNT => {
+            let params: SwitchAccountParams = parse_params(req.params)?;
+            let session = mgr.switch_account(&params.session_id, &params.account).await?;
+            Ok(json!({ "id": session.info().id }))
+        }
+        METHOD_SESSION_CANCEL_ACCOUNT_SWITCH => {
+            let params: IdParams = parse_params(req.params)?;
+            mgr.cancel_account_switch(&params.id);
+            Ok(json!({}))
         }
         METHOD_SESSION_TO_CHAT => {
             let params: IdParams = parse_params(req.params)?;

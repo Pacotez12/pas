@@ -1704,6 +1704,7 @@ impl Session {
             setup: self.setup(),
             pr: self.pr.lock().ok().and_then(|p| p.clone()),
             quota_out: None,
+            next_account: None,
             conversation_id: self.conversation_id.read().ok().and_then(|v| v.clone()),
             restored: self.restored,
             history_truncated: self.history_truncated

@@ -24,6 +24,8 @@ pub const METHOD_SESSION_SUBSCRIBE_ALL: &str = "session.subscribe_all";
 pub const METHOD_SESSION_HOOK: &str = "session.hook";
 pub const METHOD_SESSION_TO_CHAT: &str = "session.to_chat";
 pub const METHOD_SESSION_RESUME: &str = "session.resume";
+pub const METHOD_SESSION_SWITCH_ACCOUNT: &str = "session.switch_account";
+pub const METHOD_SESSION_CANCEL_ACCOUNT_SWITCH: &str = "session.cancel_account_switch";
 pub const METHOD_PROJECT_ADD: &str = "project.add";
 pub const METHOD_PROJECT_LIST: &str = "project.list";
 pub const METHOD_PROJECT_REMOVE: &str = "project.remove";
@@ -37,6 +39,8 @@ pub const METHOD_ACCOUNT_LIST: &str = "account.list";
 pub const METHOD_ACCOUNT_ADD: &str = "account.add";
 pub const METHOD_ACCOUNT_RENAME: &str = "account.rename";
 pub const METHOD_ACCOUNT_UPDATE: &str = "account.update";
+pub const METHOD_ACCOUNT_ORDER: &str = "account.order";
+pub const METHOD_ACCOUNT_ORDER_GET: &str = "account.order_get";
 pub const METHOD_ACCOUNT_REMOVE: &str = "account.remove";
 pub const METHOD_ACCOUNT_INSTALL_HOOKS: &str = "account.install_hooks";
 pub const METHOD_ACCOUNT_UNINSTALL_HOOKS: &str = "account.uninstall_hooks";
@@ -45,6 +49,7 @@ pub const METHOD_QUOTA_LIST: &str = "quota.list";
 pub const METHOD_QUOTA_REFRESH: &str = "quota.refresh";
 pub const METHOD_QUOTA_REFRESH_NOW: &str = "quota.refresh_now";
 pub const METHOD_QUOTA_REFRESH_STATE: &str = "quota.refresh_state";
+pub const METHOD_POWER_STATUS: &str = "power.status";
 pub const METHOD_GUI_FOCUS: &str = "gui.focus";
 pub const METHOD_NOTIFY_STATUS: &str = "notify.status";
 pub const METHOD_SETUP_GET: &str = "setup.get";
@@ -147,6 +152,10 @@ pub const EVENT_RESYNC: &str = "resync";
 pub const EVENT_SESSION_FOCUS_REQUEST: &str = "session.focus_request";
 pub const EVENT_QUOTA_CHANGED: &str = "quota.changed";
 pub const EVENT_QUOTA_WARNING: &str = "quota.warning";
+pub const EVENT_POWER_CHANGED: &str = "power.changed";
+pub const EVENT_ACCOUNT_SWITCH_PENDING: &str = "account_switch.pending";
+pub const EVENT_ACCOUNT_SWITCH_DONE: &str = "account_switch.done";
+pub const EVENT_ACCOUNT_SWITCH_FAILED: &str = "account_switch.failed";
 pub const EVENT_CHAT_EVENT: &str = "chat.event";
 pub const EVENT_AGENTS_UPDATE_OUTPUT: &str = "agents.update_output";
 pub const EVENT_PORTS_CHANGED: &str = "ports.changed";
@@ -370,6 +379,8 @@ pub struct SessionInfo {
     #[serde(default)]
     pub quota_out: Option<QuotaOut>,
     #[serde(default)]
+    pub next_account: Option<String>,
+    #[serde(default)]
     pub conversation_id: Option<String>,
     #[serde(default)]
     pub restored: bool,
@@ -388,6 +399,12 @@ pub struct QuotaOut {
     pub window: QuotaWindowKind,
     pub resets_at: Option<i64>,
     pub source: QuotaOutSource,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SwitchAccountParams {
+    pub session_id: String,
+    pub account: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -757,6 +774,12 @@ pub struct AccountUpdateParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountOrderParams {
+    pub agent: AgentKind,
+    pub accounts: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountAddParams {
     pub agent: AgentKind,
     pub name: String,
@@ -903,6 +926,14 @@ pub struct AccountQuotaRefreshState {
     pub last_error: Option<String>,
     #[serde(default)]
     pub waiting: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PowerStatus {
+    pub mode: String,
+    pub active: bool,
+    pub working_count: usize,
+    pub available: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

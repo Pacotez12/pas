@@ -48,6 +48,8 @@ export interface GeneralSettings {
   scheduled_morning: string;
   max_worker_depth: number;
   separate_worktree_history: boolean;
+  keep_awake: "never" | "working" | "always";
+  auto_switch_account: boolean;
 }
 
 export interface GeneralSettingsResult { settings: GeneralSettings; path: string; }
@@ -194,7 +196,8 @@ export interface SessionInfo {
   auto_close?: AutoClose | null;
   setup?: SetupState | null;
   pr?: import("../components/PrPill").PrState | null;
-  quota_out?: { account_id?: string | null; resets_at?: number | null } | null;
+  quota_out?: { account_id?: string | null; resets_at?: number | null; next_account?: string | null } | null;
+  next_account?: string | null;
   scheduled_at?: number | null;
   restored?: boolean;
   history_truncated?: boolean;
@@ -469,6 +472,11 @@ export interface AccountQuota {
   quota: Quota | null;
   updated_at?: number | null;
 }
+
+export interface PowerStatus { mode: "never" | "working" | "always"; active: boolean; working_count: number; available: boolean; }
+export interface AccountSwitchPending { session_id: string; from: string; to: string; deadline_ms: number; }
+export interface AccountSwitchDone { session_id: string; account: string; new_session_id?: string | null; }
+export interface AccountSwitchFailed { session_id: string; reason: string; }
 
 export interface QuotaAccountError {
   account_id: string;
@@ -826,6 +834,7 @@ export const api = {
   killSession: (id: string) => invoke<void>("kill_session", { id }),
   removeSession: (id: string) => invoke<void>("remove_session", { id }),
   resumeSession: (id: string, accountId?: string) => invoke<{ id: string }>("pas_rpc", { method: "session.resume", params: { id, ...(accountId ? { account_id: accountId } : {}) } }),
+  switchAccount: (sessionId: string, account: string) => invoke<{ id: string }>("pas_rpc", { method: "session.switch_account", params: { session_id: sessionId, account } }),
   claudeConversations: (cwd: string, accountId?: string | null) =>
     invoke<ClaudeConversation[]>("claude_conversations", {
       cwd,
@@ -852,6 +861,8 @@ export const api = {
   },
 
   listAccounts: () => invoke<AccountInfo[]>("list_accounts"),
+  accountOrderGet: (agent: AgentKind) => invoke<{ agent: AgentKind; accounts: string[] }>("pas_rpc", { method: "account.order_get", params: { agent } }),
+  accountOrderSet: (agent: AgentKind, accounts: string[]) => invoke<{ agent: AgentKind; accounts: string[] }>("pas_rpc", { method: "account.order", params: { agent, accounts } }),
   addAccount: (params: {
     agent: AgentKind;
     name: string;
@@ -977,6 +988,11 @@ export const api = {
     invoke<void>("session_input", { id, dataB64 }),
   sessionSend: (id: string, text: string, enter = false) =>
     invoke<void>("session_send", { id, text, enter }),
+  sessionWait: (id: string, until: "idle" | "exited", timeoutMs = 60_000) =>
+    invoke<SessionState>("pas_rpc", {
+      method: "session.wait",
+      params: { id, until, timeout_ms: timeoutMs },
+    }),
   sessionResize: (id: string, cols: number, rows: number) =>
     invoke<void>("session_resize", { id, cols, rows }),
   sessionSnapshot: (id: string) =>
@@ -995,6 +1011,7 @@ export const api = {
   extList: () => invoke<ExtListResult>("pas_rpc", { method: "ext.list", params: {} }),
   generalGet: () => invoke<GeneralSettingsResult>("pas_rpc", { method: "config.general_get", params: {} }),
   generalSet: (settings: GeneralSettings) => invoke<GeneralSettingsResult>("pas_rpc", { method: "config.general_set", params: settings }),
+  powerStatus: () => invoke<PowerStatus>("pas_rpc", { method: "power.status", params: {} }),
   appearanceGet: () => invoke<AppearanceSettingsResult>("pas_rpc", { method: "config.appearance_get", params: {} }),
   appearanceSet: (settings: AppearanceSettings) => invoke<AppearanceSettingsResult>("pas_rpc", { method: "config.appearance_set", params: settings }),
   appIconSet: (variant: AppIconVariant, customPath?: string) =>
@@ -1030,6 +1047,14 @@ export const api = {
     listen<QuotaChangedEvent>("pas://quota_changed", (e) => cb(e.payload)),
   onQuotaWarning: (cb: (ev: QuotaWarningEvent) => void): Promise<UnlistenFn> =>
     listen<QuotaWarningEvent>("pas://quota_warning", (e) => cb(e.payload)),
+  onPowerChanged: (cb: (ev: PowerStatus) => void): Promise<UnlistenFn> =>
+    listen<PowerStatus>("pas://power_changed", (e) => cb(e.payload)),
+  onAccountSwitchPending: (cb: (ev: AccountSwitchPending) => void): Promise<UnlistenFn> =>
+    listen<AccountSwitchPending>("pas://account_switch_pending", (e) => cb(e.payload)),
+  onAccountSwitchDone: (cb: (ev: AccountSwitchDone) => void): Promise<UnlistenFn> =>
+    listen<AccountSwitchDone>("pas://account_switch_done", (e) => cb(e.payload)),
+  onAccountSwitchFailed: (cb: (ev: AccountSwitchFailed) => void): Promise<UnlistenFn> =>
+    listen<AccountSwitchFailed>("pas://account_switch_failed", (e) => cb(e.payload)),
   onChatEvent: (cb: (ev: ChatEventNotification) => void): Promise<UnlistenFn> =>
     listen<ChatEventNotification>("pas://chat_event", (e) => cb(e.payload)),
   onResync: (cb: (ev?: { host?: string }) => void): Promise<UnlistenFn> =>

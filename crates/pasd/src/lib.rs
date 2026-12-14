@@ -1,5 +1,6 @@
 pub mod accounts;
 pub mod acp;
+pub mod account_switch;
 pub mod adoption;
 pub mod agent_trust;
 pub mod agents_version;
@@ -22,6 +23,7 @@ pub mod notes;
 pub mod notify;
 pub mod open;
 pub mod ports;
+pub mod power;
 pub mod pr;
 pub mod proctree;
 pub mod quota;

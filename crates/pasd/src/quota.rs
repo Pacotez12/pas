@@ -509,6 +509,13 @@ pub fn now_unix_secs() -> i64 {
         .unwrap_or(0)
 }
 
+pub fn now_unix_millis() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis().min(i64::MAX as u128) as i64)
+        .unwrap_or(0)
+}
+
 pub fn parse_agy_usage_tsv(output: &str, now: i64) -> Option<Quota> {
     let mut five_h = None;
     let mut week = None;

@@ -10,9 +10,10 @@ use pas_core::protocol::{
     AccountAddParams, AccountInfo, AccountQuota, AccountRemoveParams, AccountRenameParams,
     AcpAdapterStatus, AcpInstallParams, AgentKind, ChatEvent, ChatPermissionParams,
     ChatPromptParams, ClaudeConversation, ClaudeConversationsParams, CreateParams, CreateResult,
-    DiscoveredAccount, DiscoveredProject, ERR_SESSION_NOT_FOUND, EVENT_AGENTS_UPDATE_OUTPUT,
+    DiscoveredAccount, DiscoveredProject, ERR_SESSION_NOT_FOUND, EVENT_ACCOUNT_SWITCH_DONE,
+    EVENT_ACCOUNT_SWITCH_FAILED, EVENT_ACCOUNT_SWITCH_PENDING, EVENT_AGENTS_UPDATE_OUTPUT,
     EVENT_CHAT_EVENT, EVENT_CHECKPOINT_CHANGED, EVENT_NOTES_CHANGED, EVENT_PORTS_CHANGED,
-    EVENT_QUOTA_CHANGED, EVENT_QUOTA_WARNING, EVENT_RECURRING_CHANGED, EVENT_RESYNC,
+    EVENT_QUOTA_CHANGED, EVENT_QUOTA_WARNING, EVENT_POWER_CHANGED, EVENT_RECURRING_CHANGED, EVENT_RESYNC,
     EVENT_SESSION_CREATED, EVENT_SESSION_FOCUS_REQUEST, EVENT_SESSION_OUTPUT,
     EVENT_SESSION_REMOVED, EVENT_SESSION_STATE, EVENT_SSH_PROMPT, EVENT_SSH_STATE,
     EVENT_SSH_TUNNELS, GroupCreateParams, GroupInfo, GroupRenameParams, GuiFocusParams, IdParams,
@@ -51,6 +52,10 @@ pub const FRONTEND_EVENT_REMOVED: &str = "pas://removed";
 pub const FRONTEND_EVENT_FOCUS_REQUEST: &str = "pas://focus_request";
 pub const FRONTEND_EVENT_QUOTA_CHANGED: &str = "pas://quota_changed";
 pub const FRONTEND_EVENT_QUOTA_WARNING: &str = "pas://quota_warning";
+pub const FRONTEND_EVENT_POWER_CHANGED: &str = "pas://power_changed";
+pub const FRONTEND_EVENT_ACCOUNT_SWITCH_PENDING: &str = "pas://account_switch_pending";
+pub const FRONTEND_EVENT_ACCOUNT_SWITCH_DONE: &str = "pas://account_switch_done";
+pub const FRONTEND_EVENT_ACCOUNT_SWITCH_FAILED: &str = "pas://account_switch_failed";
 pub const FRONTEND_EVENT_CHAT: &str = "pas://chat_event";
 pub const FRONTEND_EVENT_RESYNC: &str = "pas://resync";
 pub const FRONTEND_EVENT_AGENTS_UPDATE_OUTPUT: &str = "pas://agents_update_output";
@@ -1289,6 +1294,10 @@ fn forward_notification(
         }
         EVENT_QUOTA_CHANGED => sink.emit(FRONTEND_EVENT_QUOTA_CHANGED, payload(notif.params)),
         EVENT_QUOTA_WARNING => sink.emit(FRONTEND_EVENT_QUOTA_WARNING, payload(notif.params)),
+        EVENT_POWER_CHANGED => sink.emit(FRONTEND_EVENT_POWER_CHANGED, payload(notif.params)),
+        EVENT_ACCOUNT_SWITCH_PENDING => sink.emit(FRONTEND_EVENT_ACCOUNT_SWITCH_PENDING, payload(notif.params)),
+        EVENT_ACCOUNT_SWITCH_DONE => sink.emit(FRONTEND_EVENT_ACCOUNT_SWITCH_DONE, payload(notif.params)),
+        EVENT_ACCOUNT_SWITCH_FAILED => sink.emit(FRONTEND_EVENT_ACCOUNT_SWITCH_FAILED, payload(notif.params)),
         EVENT_CHAT_EVENT => sink.emit(FRONTEND_EVENT_CHAT, payload(notif.params)),
         EVENT_RESYNC => sink.emit(FRONTEND_EVENT_RESYNC, payload(notif.params)),
         EVENT_AGENTS_UPDATE_OUTPUT => {

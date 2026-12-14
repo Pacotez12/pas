@@ -11,6 +11,14 @@ fn handle_line(line: &str, out: &mut BufWriter<io::StdoutLock<'_>>) {
         return;
     }
 
+    if let Ok(path) = std::env::var("FAKE_AGENT_INPUT_LOG") {
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .and_then(|mut file| writeln!(file, "{line}"));
+    }
+
     if let Some(text) = line.strip_prefix("echo ") {
         writeln!(out, "{text}").ok();
     } else if let Some(question) = line.strip_prefix("ask ") {

@@ -279,6 +279,7 @@ fn stage2_types_roundtrip() {
         setup: None,
         pr: None,
         quota_out: None,
+        next_account: None,
         conversation_id: None,
         restored: false,
         history_truncated: false,

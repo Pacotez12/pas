@@ -16,6 +16,20 @@ pub const DEFAULT_APPEARANCE_DENSITY: &str = "comoda";
 pub const DEFAULT_APPEARANCE_APP_ICON: &str = "dorado";
 pub const DEFAULT_APPEARANCE_TERMINAL_SCHEME: &str = "app";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum KeepAwakeMode {
+    Never,
+    Working,
+    Always,
+}
+
+impl Default for KeepAwakeMode {
+    fn default() -> Self {
+        Self::Working
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error(
@@ -61,6 +75,10 @@ pub struct GeneralSettings {
     pub max_worker_depth: u8,
     #[serde(default = "default_true")]
     pub separate_worktree_history: bool,
+    #[serde(default)]
+    pub keep_awake: KeepAwakeMode,
+    #[serde(default)]
+    pub auto_switch_account: bool,
 }
 
 fn default_general_max_worker_depth() -> u8 {
@@ -78,6 +96,8 @@ impl Default for GeneralSettings {
             scheduled_morning: DEFAULT_SCHEDULED_MORNING.to_string(),
             max_worker_depth: default_general_max_worker_depth(),
             separate_worktree_history: true,
+            keep_awake: KeepAwakeMode::Working,
+            auto_switch_account: false,
         }
     }
 }
@@ -164,6 +184,12 @@ pub struct Config {
 
     #[serde(default = "default_true")]
     pub separate_worktree_history: bool,
+
+    #[serde(default)]
+    pub keep_awake: KeepAwakeMode,
+
+    #[serde(default)]
+    pub auto_switch_account: bool,
 }
 
 impl Default for Config {
@@ -179,6 +205,8 @@ impl Default for Config {
             scheduled_morning: DEFAULT_SCHEDULED_MORNING.to_string(),
             max_worker_depth: DEFAULT_MAX_WORKER_DEPTH,
             separate_worktree_history: true,
+            keep_awake: KeepAwakeMode::Working,
+            auto_switch_account: false,
         }
     }
 }
@@ -211,6 +239,12 @@ struct RawConfig {
 
     #[serde(default = "default_true")]
     separate_worktree_history: bool,
+
+    #[serde(default)]
+    keep_awake: KeepAwakeMode,
+
+    #[serde(default)]
+    auto_switch_account: bool,
 }
 
 impl Config {
@@ -278,6 +312,8 @@ impl Config {
             scheduled_morning: raw.scheduled_morning,
             max_worker_depth: DEFAULT_MAX_WORKER_DEPTH,
             separate_worktree_history: raw.separate_worktree_history,
+            keep_awake: raw.keep_awake,
+            auto_switch_account: raw.auto_switch_account,
         };
         cfg.validate()?;
         Ok(cfg)
@@ -368,6 +404,8 @@ pub fn read_general(path: &Path) -> Result<GeneralSettings, ConfigError> {
             .get("separate_worktree_history")
             .and_then(|item| item.as_bool())
             .unwrap_or(true),
+        keep_awake: cfg.keep_awake,
+        auto_switch_account: cfg.auto_switch_account,
     })
 }
 
@@ -416,6 +454,12 @@ pub fn write_general(path: &Path, general: &GeneralSettings) -> Result<(), Confi
     document["scheduled_morning"] = toml_edit::value(&general.scheduled_morning);
     document["max_worker_depth"] = toml_edit::value(i64::from(general.max_worker_depth));
     document["separate_worktree_history"] = toml_edit::value(general.separate_worktree_history);
+    document["keep_awake"] = toml_edit::value(match general.keep_awake {
+        KeepAwakeMode::Never => "never",
+        KeepAwakeMode::Working => "working",
+        KeepAwakeMode::Always => "always",
+    });
+    document["auto_switch_account"] = toml_edit::value(general.auto_switch_account);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|err| ConfigError::Io {
             path: path.to_path_buf(),

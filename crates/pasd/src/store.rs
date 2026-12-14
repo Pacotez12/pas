@@ -668,6 +668,46 @@ impl Store {
         Ok(accounts)
     }
 
+    pub fn account_order(&self, agent: AgentKind) -> Result<Vec<String>, StoreError> {
+        let conn = self.conn.lock().expect("store lock poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT account_id FROM account_order WHERE agent = ?1 ORDER BY position ASC",
+        )?;
+        let rows = stmt.query_map(params![agent.as_str()], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<String>>>()?)
+    }
+
+    pub fn set_account_order(
+        &self,
+        agent: AgentKind,
+        account_ids: &[String],
+    ) -> Result<Vec<String>, StoreError> {
+        let accounts = self.list_accounts()?;
+        let expected: Vec<String> = accounts
+            .iter()
+            .filter(|account| account.agent == agent)
+            .map(|account| account.id.clone())
+            .collect();
+        let mut supplied = account_ids.to_vec();
+        supplied.sort();
+        let mut sorted_expected = expected.clone();
+        sorted_expected.sort();
+        if supplied != sorted_expected {
+            return Err(StoreError::AccountNotFound);
+        }
+        let conn = self.conn.lock().expect("store lock poisoned");
+        let tx = conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM account_order WHERE agent = ?1", params![agent.as_str()])?;
+        for (position, id) in account_ids.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO account_order(agent, account_id, position) VALUES (?1, ?2, ?3)",
+                params![agent.as_str(), id, position as i64],
+            )?;
+        }
+        tx.commit()?;
+        Ok(account_ids.to_vec())
+    }
+
     pub fn assign_account_color(
         &self,
         id: &str,
@@ -1492,6 +1532,19 @@ fn init_connection(conn: &Connection) -> Result<(), StoreError> {
                 params![crate::usage::scan::USAGE_PARSER_VERSION],
             )?;
         }
+    }
+    if version < 20 {
+        conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE IF NOT EXISTS account_order (
+                 agent TEXT NOT NULL CHECK(agent IN ('claude', 'codex', 'agy')),
+                 account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                 position INTEGER NOT NULL,
+                 PRIMARY KEY(agent, account_id)
+             );
+             PRAGMA user_version = 20;
+             COMMIT;",
+        )?;
     }
     Ok(())
 }
