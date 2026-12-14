@@ -55,6 +55,13 @@ describe("Cuotas · anillos en el borde", () => {
         const rail = b.$('.pas-qedge[aria-label="Cuotas de cuentas"]');
         await rail.waitForDisplayed({ timeout: 10_000 });
         expect(await rail.$$(".pas-qedge-ring-btn")).toHaveLength(1);
+        // el contenido no queda tapado por el riel: ningún hijo de .pas-main pasa su borde izquierdo
+        const [contentRight, railLeft] = (await b.execute(() => {
+          const kids = Array.from(document.querySelectorAll(".pas-main > *"));
+          const right = Math.max(...kids.map((k) => k.getBoundingClientRect().right));
+          return [right, document.querySelector(".pas-qedge")!.getBoundingClientRect().left];
+        })) as [number, number];
+        expect(contentRight).toBeLessThanOrEqual(railLeft + 0.5);
         const ring = rail.$(".pas-qedge-ring-btn");
         await ring.moveTo();
         const pop = b.$('.pas-qedge-pop[role="dialog"]');

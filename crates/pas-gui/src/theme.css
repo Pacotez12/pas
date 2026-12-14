@@ -6898,6 +6898,15 @@ html.pas-reduced-motion .pas-icon-tile.is-swapping {
   cursor: grabbing;
 }
 
+/* el riel flota sobre el borde derecho: el contenido le deja su ancho libre para no quedar tapado */
+.pas-main:has(~ .pas-qedge) {
+  padding-right: 70px;
+}
+
+.pas-main:has(~ .pas-qedge.is-collapsed) {
+  padding-right: 20px;
+}
+
 .pas-qedge .pas-qedge-pop {
   cursor: auto;
 }
