@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use pas_core::protocol::{
     CreateResult, METHOD_SESSION_CREATE, METHOD_SESSION_KILL, METHOD_SESSION_REMOVE,
@@ -71,7 +71,8 @@ fn isolated_manager(data_dir: &std::path::Path) -> Arc<Manager> {
 }
 
 async fn wait_for_search_hits(mgr: &Manager, query: &str) -> Vec<Value> {
-    for _ in 0..40 {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
         let res = dispatch(
             mgr,
             req("search.global", json!({ "q": query, "limit": 20 })),
