@@ -1,4 +1,4 @@
-#[path = "../src/scheduled.rs"]
+#[path = "../../src/scheduled.rs"]
 mod scheduled;
 use scheduled::{Decision, SessionStatus, decide};
 

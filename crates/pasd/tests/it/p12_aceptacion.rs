@@ -112,18 +112,49 @@ async fn ask(mgr: &Manager, id: &str, cmd: &str, needle: &str) -> bool {
     false
 }
 
+fn free_port_base(size: u16) -> u16 {
+    for base in (40000..=60000).step_by(50) {
+        let listeners: Option<Vec<_>> = (0..size)
+            .map(|offset| std::net::TcpListener::bind(("127.0.0.1", base + offset)))
+            .collect::<Result<_, _>>()
+            .ok();
+        if listeners.is_some() {
+            return base;
+        }
+    }
+    panic!("no se encontró un rango de puertos libre para la prueba");
+}
+
 #[tokio::test]
 async fn p12_main_folder_gets_block_8000() {
     let dir = tempdir().unwrap();
     let mgr = Manager::new(200);
     let pid = project(&mgr, dir.path()).await;
+    let base = free_port_base(10);
+    let configured = dispatch(
+        &mgr,
+        req(
+            "ports.set",
+            json!({ "project_id": pid, "base": base, "size": 10 }),
+        ),
+    )
+    .await;
+    assert!(
+        configured.error.is_none(),
+        "ports.set: {:?}",
+        configured.error
+    );
     let id = create_in(&mgr, &pid, dir.path()).await;
     assert!(
         ask(
             &mgr,
             &id,
             "echo puerto=$PAS_PORT segundo=$PAS_PORT_2 rango=$PAS_PORT_RANGE",
-            "puerto=8000 segundo=8001 rango=8000-8009"
+            &format!(
+                "puerto={base} segundo={} rango={base}-{}",
+                base + 1,
+                base + 9
+            )
         )
         .await,
         "{}",

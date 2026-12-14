@@ -2,7 +2,6 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
-use std::sync::{Mutex, OnceLock};
 
 use pas_core::protocol::{GithubItem, ProjectCloneParams, ProjectCreateParams};
 use pasd::discover::discover_projects_fs;
@@ -13,11 +12,8 @@ use pasd::project_ops::{
 use pasd::store::Store;
 use tempfile::tempdir;
 
-static GH_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-
 fn gh_guard() -> std::sync::MutexGuard<'static, ()> {
-    GH_LOCK
-        .get_or_init(|| Mutex::new(()))
+    crate::ENV_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
@@ -105,6 +101,7 @@ fn clear_gh_env() {
 
 #[test]
 fn create_and_clone_register_projects() {
+    let _guard = gh_guard();
     let tmp = tempdir().unwrap();
     let store = Store::open_in_memory().unwrap();
     let created = create_project(

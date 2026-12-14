@@ -1,6 +1,6 @@
 use pasd::ssh::remote_agents::{
-    build_agent_probe_command, build_remote_connection_plan, parse_agent_probe_output,
-    AgentAvailability, RemoteConnectionPlan,
+    AgentAvailability, RemoteConnectionPlan, build_agent_probe_command,
+    build_remote_connection_plan, parse_agent_probe_output,
 };
 use std::path::Path;
 
@@ -50,18 +50,22 @@ fn remote_connection_plan_uses_private_runtime_paths_and_explicit_forward() {
 
 #[test]
 fn remote_connection_plan_rejects_path_traversal_in_version_or_host_id() {
-    assert!(build_remote_connection_plan(
-        "host/alfa",
-        "2.4.0",
-        Path::new("/tmp/pas"),
-        Path::new("/srv/tester"),
-    )
-    .is_err());
-    assert!(build_remote_connection_plan(
-        "host-alfa",
-        "../2.4.0",
-        Path::new("/tmp/pas"),
-        Path::new("/srv/tester"),
-    )
-    .is_err());
+    assert!(
+        build_remote_connection_plan(
+            "host/alfa",
+            "2.4.0",
+            Path::new("/tmp/pas"),
+            Path::new("/srv/tester"),
+        )
+        .is_err()
+    );
+    assert!(
+        build_remote_connection_plan(
+            "host-alfa",
+            "../2.4.0",
+            Path::new("/tmp/pas"),
+            Path::new("/srv/tester"),
+        )
+        .is_err()
+    );
 }

@@ -75,6 +75,9 @@ fn invalid_terminal_scheme_in_file_reads_as_app_and_write_rejects_invalid() {
 
 #[tokio::test]
 async fn config_appearance_rpc_roundtrips_terminal_scheme() {
+    let _env_guard = crate::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let td = tempdir().unwrap();
     let mgr = Manager::with_store(200, Store::open(&td.path().join("pas.db")).unwrap());
     let cfg_dir = td.path().join("cfg");

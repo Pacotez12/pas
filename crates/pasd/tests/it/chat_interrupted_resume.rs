@@ -93,6 +93,9 @@ async fn wait_idle(m: &Manager, id: &str) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn chat_interrumpido_conserva_historial_y_se_retoma_con_load_session() {
+    let _env_guard = crate::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let td = tempdir().unwrap();
     let cwd = td.path().join("repo");
     fs::create_dir_all(&cwd).unwrap();

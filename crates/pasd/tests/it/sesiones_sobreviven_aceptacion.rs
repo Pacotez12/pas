@@ -90,7 +90,8 @@ async fn snapshot_text(m: &Manager, id: &str) -> String {
 }
 
 async fn wait_text(m: &Manager, id: &str, needle: &str) {
-    for _ in 0..100 {
+    // hasta 60 s: en el binario único corre junto a ~500 tests y el historial enorme tarda bajo carga
+    for _ in 0..600 {
         if snapshot_text(m, id).await.contains(needle) {
             return;
         }
@@ -217,6 +218,9 @@ async fn historial_enorme_se_recorta_a_5_mib() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn seguir_conversacion_reanuda_claude_en_la_misma_carpeta() {
+    let _env_guard = crate::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let td = tempdir().unwrap();
     let cwd = td.path().join("pockt");
     fs::create_dir_all(&cwd).unwrap();

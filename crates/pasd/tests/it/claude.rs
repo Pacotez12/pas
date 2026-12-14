@@ -10,6 +10,9 @@ use tempfile::TempDir;
 
 #[tokio::test]
 async fn claude_conversations_lists_titles_newest_first() {
+    let _env_guard = crate::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let tmp = TempDir::new().unwrap();
     let cwd = "/home/x/Proyectos/pockt";
     let proj_dir = tmp.path().join("projects").join("-home-x-Proyectos-pockt");
@@ -74,6 +77,9 @@ async fn claude_conversations_lists_titles_newest_first() {
 
 #[tokio::test]
 async fn claude_conversations_uses_account_config_dir() {
+    let _env_guard = crate::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     use pas_core::protocol::{AccountInfo, ERR_ACCOUNT_NOT_FOUND, METHOD_ACCOUNT_ADD};
 
     let tmp_default = TempDir::new().unwrap();

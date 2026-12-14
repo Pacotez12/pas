@@ -196,6 +196,9 @@ async fn resume_errors_are_clear_and_spanish() {
 
 #[tokio::test]
 async fn resume_opens_a_pas_session_in_the_original_folder() {
+    let _env_guard = crate::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let td = tempdir().unwrap();
     let (mgr, cfg) = setup(td.path()).await;
     let cwd = td.path().join("pockt");

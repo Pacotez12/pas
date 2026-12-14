@@ -1,4 +1,4 @@
-#[path = "../src/quota_exhausted.rs"]
+#[path = "../../src/quota_exhausted.rs"]
 mod quota_exhausted;
 
 use pas_core::protocol::{Quota, QuotaWindow, QuotaWindowKind};

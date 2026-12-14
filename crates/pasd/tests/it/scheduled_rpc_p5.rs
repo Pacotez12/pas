@@ -4,6 +4,9 @@ use serde_json::json;
 
 #[tokio::test]
 async fn scheduled_list_returns_persisted_messages() {
+    let _env_guard = crate::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let dir = tempfile::tempdir().unwrap();
     // This test binary has one test; isolate the constructor's configuration read.
     unsafe {

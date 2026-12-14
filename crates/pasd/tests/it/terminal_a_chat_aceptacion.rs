@@ -71,6 +71,9 @@ async fn state_of(mgr: &Manager, id: &str) -> String {
 
 #[tokio::test]
 async fn terminal_de_claude_pasa_a_chat_con_la_misma_conversacion() {
+    let _env_guard = crate::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let tmp = tempdir().unwrap();
     // claude-agent-acp falso en el PATH.
     let bin_dir = tmp.path().join("bin");

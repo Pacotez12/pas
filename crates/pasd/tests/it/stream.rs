@@ -603,8 +603,14 @@ async fn subscribe_all_gets_created_state_removed() {
     let ev_created = tokio::time::timeout(Duration::from_secs(5), async {
         // power.changed es global y puede intercalarse; no es parte de esta secuencia
         loop {
-            let ev = sub.next_event().await.unwrap().expect("stream cerrado antes de session.created");
-            if ev.method != "power.changed" { break ev; }
+            let ev = sub
+                .next_event()
+                .await
+                .unwrap()
+                .expect("stream cerrado antes de session.created");
+            if ev.method != "power.changed" {
+                break ev;
+            }
         }
     })
     .await
@@ -617,8 +623,14 @@ async fn subscribe_all_gets_created_state_removed() {
     let ev_state = tokio::time::timeout(Duration::from_secs(5), async {
         // power.changed es global y puede intercalarse; no es parte de esta secuencia
         loop {
-            let ev = sub.next_event().await.unwrap().expect("stream cerrado antes de session.state");
-            if ev.method != "power.changed" { break ev; }
+            let ev = sub
+                .next_event()
+                .await
+                .unwrap()
+                .expect("stream cerrado antes de session.state");
+            if ev.method != "power.changed" {
+                break ev;
+            }
         }
     })
     .await

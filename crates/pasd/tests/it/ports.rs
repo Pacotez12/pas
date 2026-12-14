@@ -15,6 +15,19 @@ use pasd::store::Store;
 use serde_json::json;
 use tempfile::tempdir;
 
+fn free_port_base(size: u16) -> u16 {
+    for base in (40000..=60000).step_by(50) {
+        let listeners: Option<Vec<_>> = (0..size)
+            .map(|offset| std::net::TcpListener::bind(("127.0.0.1", base + offset)))
+            .collect::<Result<_, _>>()
+            .ok();
+        if listeners.is_some() {
+            return base;
+        }
+    }
+    panic!("no se encontró un rango de puertos libre para la prueba");
+}
+
 #[test]
 fn main_is_index_0() {
     let cfg = PortCfg::default();
@@ -587,6 +600,7 @@ async fn spawned_session_receives_pas_port_env() {
     let db_path = dir.path().join("pas.db");
     let store = Store::open(&db_path).unwrap();
     let mgr = Manager::with_paths(50, store, None, None);
+    let base = free_port_base(10);
 
     let add_resp = dispatch(
         &mgr,
@@ -599,6 +613,21 @@ async fn spawned_session_receives_pas_port_env() {
     )
     .await;
     let project: ProjectInfo = serde_json::from_value(add_resp.result.unwrap()).unwrap();
+    let configured = dispatch(
+        &mgr,
+        Request {
+            jsonrpc: "2.0".into(),
+            id: 2,
+            method: "ports.set".into(),
+            params: json!({ "project_id": project.id, "base": base, "size": 10 }),
+        },
+    )
+    .await;
+    assert!(
+        configured.error.is_none(),
+        "ports.set: {:?}",
+        configured.error
+    );
 
     let session = mgr
         .create(CreateParams {
@@ -625,7 +654,9 @@ async fn spawned_session_receives_pas_port_env() {
     for _ in 0..30 {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         let txt = session.read(None);
-        if txt.contains("PORT=800") && txt.contains("RANGE=8000-8009") {
+        if txt.contains(&format!("PORT={base}"))
+            && txt.contains(&format!("RANGE={base}-{}", base + 9))
+        {
             found = true;
             break;
         }

@@ -1,4 +1,4 @@
-#[path = "../src/handoff.rs"]
+#[path = "../../src/handoff.rs"]
 mod handoff;
 
 #[test]

@@ -133,6 +133,9 @@ async fn create_chat(m: &Manager, cwd: &Path) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn chips_del_compositor_modos_y_modelo() {
+    let _env_guard = crate::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let td = tempdir().unwrap();
     let cwd = td.path().join("repo");
     fs::create_dir_all(&cwd).unwrap();
