@@ -91,6 +91,30 @@ export const es = {
     quickTerminal: "Terminal rápida (Ctrl+`)",
     changes: "Cambios",
     openPr: "Abrir PR",
+    schedule: "Programar…",
+    scheduleShortcut: "Ctrl+Shift+E",
+    restorePoints: "Puntos de restauración",
+  },
+  terminalMenu: {
+    ariaLabel: "Acciones de la terminal",
+    copy: "Copiar",
+    copyShortcut: "Ctrl+Shift+C",
+    paste: "Pegar",
+    pasteShortcut: "Ctrl+Shift+V",
+    selectAll: "Seleccionar todo",
+    copyContext: "Copiar contexto",
+    find: "Buscar",
+    findShortcut: "Ctrl+F",
+    findPlaceholder: "Buscar en la terminal",
+    clearScreen: "Limpiar pantalla",
+    resetTerminal: "Reiniciar terminal",
+    copiedContextToast: (n: number) =>
+      n === 1
+        ? "Copiada la última línea, lista para pegarle a un agente."
+        : `Copiadas las últimas ${n} líneas, listas para pegarle a un agente.`,
+    emptyContextToast: "La terminal todavía no tiene texto para copiar.",
+    copyError: "No se pudo copiar al portapapeles. Revisá los permisos del sistema.",
+    pasteError: "No se pudo leer el portapapeles. Revisá los permisos del sistema.",
   },
   statusBar: {
     connected: "Conectado a pasd",

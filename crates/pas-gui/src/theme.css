@@ -2579,6 +2579,51 @@ html.pas-reduced-motion .pas-state-icon.is-waiting { animation: none; }
   min-width: 270px;
 }
 
+.pas-term-context-menu {
+  min-width: 250px;
+}
+
+.pas-toast-region {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+  z-index: 45;
+  pointer-events: none;
+  max-width: calc(100% - 28px);
+}
+
+.pas-toast {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surf2) 92%, transparent);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  color: var(--tx);
+  font-size: var(--fs-base);
+  line-height: 1.45;
+  pointer-events: auto;
+  opacity: 1;
+  transform: none;
+  transition: opacity 160ms var(--ease-pas), transform 160ms var(--ease-pas);
+}
+
+@starting-style {
+  .pas-toast {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+.pas-toast-ico {
+  flex: none;
+  color: var(--ok);
+}
+
 .pas-menu-item {
   width: 100%;
   padding: 6px 9px;
@@ -5366,6 +5411,7 @@ html.pas-reduced-motion *::after {
 /* Linear: los elementos dentro de la ventana usan superficie y línea; la elevación queda para overlays. */
 .pas-main *, .pas-sidebar * { box-shadow: none !important; }
 .pas-main .pas-menu, .pas-main .pas-menu *, .pas-sidebar .pas-menu, .pas-sidebar .pas-menu *,
+.pas-main .pas-toast, .pas-main .pas-toast *,
 .pas-main .pas-dialog-card, .pas-main .pas-dialog-card *, .pas-sidebar .pas-dialog-card, .pas-sidebar .pas-dialog-card * { box-shadow: revert !important; }
 
 .pas-session-close-overlay { position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center; padding: 16px; background: var(--overlay); opacity: 1; transition: opacity 150ms var(--ease-pas); }

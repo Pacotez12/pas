@@ -5,6 +5,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { SearchAddon } from "@xterm/addon-search";
 import { Terminal, type ILink, type ILinkProvider } from "@xterm/xterm";
 import {
+  Check,
   ClockCounterClockwise,
   Code,
   Columns,
@@ -13,6 +14,8 @@ import {
   Rows,
   X,
 } from "@phosphor-icons/react";
+import { ContextMenu, type ContextMenuEntry, type MenuAnchor } from "./ContextMenu";
+import { FindBar } from "./FindBar";
 import { QuotaOutBanner } from "./QuotaOutBanner";
 import { SetupProgress } from "./SetupProgress";
 import {
@@ -42,6 +45,14 @@ import { findPathMatchesInLine } from "../state/pathDetect";
 import { createResizeScheduler } from "../state/resizeScheduler";
 import { sessionChangedAtMs, sessionDisplayTitle } from "../state/sidebar";
 import { buildTerminalOptions } from "../state/terminalOptions";
+import {
+  TERMINAL_MODE_RESET_SEQUENCE,
+  buildTerminalContextMenuEntries,
+  extractTerminalContextLines,
+  formatTerminalContext,
+  terminalCursorClientPoint,
+  terminalShortcutAction,
+} from "../state/terminalContextMenu";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { ChangesView } from "./ChangesView";
 import { CheckpointPanel } from "./CheckpointPanel";
@@ -100,6 +111,15 @@ interface TerminalPaneProps {
   onOpenSshTerminal?: (hostId: string) => Promise<void>;
   onOpenSshHostSettings?: (hostId: string) => void;
 }
+
+const TERMINAL_SEARCH_DECORATIONS = {
+  matchBackground: "#3b4760",
+  matchBorder: "#5e8bff",
+  matchOverviewRuler: "#5e8bff",
+  activeMatchBackground: "#5e8bff",
+  activeMatchBorder: "#8fb0ff",
+  activeMatchColorOverviewRuler: "#8fb0ff",
+};
 
 function isPasShortcut(ev: KeyboardEvent): boolean {
   if (ev.type !== "keydown") return false;
@@ -216,6 +236,7 @@ export function TerminalPane({
 }: TerminalPaneProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
+  const searchAddonRef = useRef<SearchAddon | null>(null);
   const restoredRef = useRef(false);
   restoredRef.current = Boolean(session?.restored);
   const fitRef = useRef<FitAddon | null>(null);
@@ -224,6 +245,7 @@ export function TerminalPane({
   const onOpenUrlRef = useRef(onOpenUrl);
   const ctrlHeldRef = useRef(false);
   const existsCacheRef = useRef<Map<string, Promise<OpenExistsResult>>>(new Map());
+  const toastTimerRef = useRef<number | null>(null);
   const [linkTip, setLinkTip] = useState<{
     text: string;
     x: number;
@@ -236,7 +258,20 @@ export function TerminalPane({
   const [busyAction, setBusyAction] = useState<
     "closing" | WorktreeStripBusy
   >(null);
-  const [headerMenu, setHeaderMenu] = useState<{ left: number; top: number } | null>(null);
+  const [headerMenu, setHeaderMenu] = useState<MenuAnchor | null>(null);
+  const [terminalMenu, setTerminalMenu] = useState<
+    (MenuAnchor & { hasSelection: boolean }) | null
+  >(null);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findCount, setFindCount] = useState(0);
+  const [findCurrent, setFindCurrent] = useState(0);
+  const [findFocusTick, setFindFocusTick] = useState(0);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const findOpenRef = useRef(false);
+  findOpenRef.current = findOpen;
+  const findQueryRef = useRef("");
+  findQueryRef.current = findQuery;
   const [editingTitle, setEditingTitle] = useState(false);
   const [cpPanelOpen, setCpPanelOpen] = useState(false);
   const [changesOpen, setChangesOpen] = useState(false);
@@ -260,12 +295,143 @@ export function TerminalPane({
     session?.project_id,
     isRunning,
   );
-  const resolvedProject =
+  const actualProjectName =
     projects.find((p) => p.id === session?.project_id)?.name ||
     projectName ||
+    "";
+  const resolvedProject =
+    actualProjectName ||
     (session?.cwd ? pathBaseName(session.cwd) : "");
+  const displayTitle = sessionDisplayTitle(session?.title || agentName(session));
   const sessionBranch = resolveSessionBranch(session);
   const stateChangedAt = session ? sessionChangedAtMs(session) : nowMs;
+
+  function showToast(message: string) {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setToastMessage(message);
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToastMessage(null);
+    }, 3500);
+  }
+
+  function copyTerminalSelection() {
+    const term = termRef.current;
+    if (!term || !term.hasSelection()) return;
+    const text = term.getSelection();
+    if (!text) return;
+    if (!navigator.clipboard?.writeText) {
+      showToast(es.terminalMenu.copyError);
+      return;
+    }
+    void navigator.clipboard.writeText(text).catch(() => {
+      showToast(es.terminalMenu.copyError);
+    });
+  }
+
+  async function pasteIntoTerminal() {
+    const term = termRef.current;
+    if (!term || !navigator.clipboard?.readText) {
+      showToast(es.terminalMenu.pasteError);
+      return;
+    }
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text && !restoredRef.current) {
+        term.paste(text);
+      }
+    } catch {
+      showToast(es.terminalMenu.pasteError);
+    }
+  }
+
+  function copyTerminalContext() {
+    const term = termRef.current;
+    if (!term) return;
+    const lines = extractTerminalContextLines(term.buffer.active, 200);
+    if (lines.length === 0) {
+      showToast(es.terminalMenu.emptyContextToast);
+      return;
+    }
+    const payload = formatTerminalContext({
+      title: displayTitle,
+      project: actualProjectName || null,
+      folder: sessionFolder || null,
+      lines,
+    });
+    if (!navigator.clipboard?.writeText) {
+      showToast(es.terminalMenu.copyError);
+      return;
+    }
+    void navigator.clipboard
+      .writeText(payload)
+      .then(() => {
+        showToast(es.terminalMenu.copiedContextToast(lines.length));
+      })
+      .catch(() => {
+        showToast(es.terminalMenu.copyError);
+      });
+  }
+
+  function openFindBar() {
+    setFindOpen(true);
+    setFindFocusTick((n) => n + 1);
+  }
+
+  function closeFindBar() {
+    setFindOpen(false);
+    setFindQuery("");
+    setFindCount(0);
+    setFindCurrent(0);
+    searchAddonRef.current?.clearDecorations();
+    termRef.current?.clearSelection();
+    termRef.current?.focus();
+  }
+
+  function openTerminalMenuAt(x: number, y: number, focusFirst: boolean) {
+    setHeaderMenu(null);
+    setTerminalMenu({
+      x,
+      y,
+      focusFirst,
+      hasSelection: termRef.current?.hasSelection() ?? false,
+    });
+  }
+
+  function openTerminalMenuAtCursor() {
+    const term = termRef.current;
+    const host = hostRef.current;
+    if (!term || !host) return;
+    const screenEl = host.querySelector(".xterm-screen") ?? host;
+    const rect = screenEl.getBoundingClientRect();
+    const point = terminalCursorClientPoint(term, rect);
+    openTerminalMenuAt(point.x, point.y, true);
+  }
+
+  const keyActionRefs = useRef({
+    copyTerminalSelection,
+    pasteIntoTerminal,
+    openFindBar,
+    closeFindBar,
+    openTerminalMenuAtCursor,
+  });
+  keyActionRefs.current = {
+    copyTerminalSelection,
+    pasteIntoTerminal,
+    openFindBar,
+    closeFindBar,
+    openTerminalMenuAtCursor,
+  };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   const isExited = stateKind === "exited";
   const isInterrupted = stateKind === "interrupted";
@@ -289,20 +455,13 @@ export function TerminalPane({
     term.loadAddon(fitAddon);
     const searchAddon = new SearchAddon();
     term.loadAddon(searchAddon);
-    term.attachCustomKeyEventHandler((event) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
-        event.preventDefault();
-        const query = window.prompt("Buscar en la terminal", "");
-        if (query) searchAddon.findNext(query, { incremental: true });
-        return false;
-      }
-      if (event.key === "F3") {
-        event.preventDefault();
-        searchAddon.findNext("");
-        return false;
-      }
-      return true;
-    });
+    searchAddonRef.current = searchAddon;
+    const searchResultDisposable = searchAddon.onDidChangeResults(
+      ({ resultIndex, resultCount }) => {
+        setFindCount(resultCount);
+        setFindCurrent(resultIndex >= 0 ? resultIndex : 0);
+      },
+    );
 
     const onKeyDownCtrl = (e: KeyboardEvent) => {
       if (e.key === "Control") ctrlHeldRef.current = true;
@@ -464,7 +623,48 @@ export function TerminalPane({
       // Fallback automático al renderer DOM de xterm.
     }
 
-    term.attachCustomKeyEventHandler((ev) => !isPasShortcut(ev));
+    term.attachCustomKeyEventHandler((ev) => {
+      const action = terminalShortcutAction(ev);
+      if (action === "copy") {
+        ev.preventDefault();
+        keyActionRefs.current.copyTerminalSelection();
+        return false;
+      }
+      if (action === "paste") {
+        ev.preventDefault();
+        void keyActionRefs.current.pasteIntoTerminal();
+        return false;
+      }
+      if (action === "find") {
+        ev.preventDefault();
+        keyActionRefs.current.openFindBar();
+        return false;
+      }
+      if (action === "context-menu") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        keyActionRefs.current.openTerminalMenuAtCursor();
+        return false;
+      }
+      if (ev.type === "keydown" && ev.key === "F3" && findOpenRef.current) {
+        ev.preventDefault();
+        const q = findQueryRef.current.trim();
+        if (q) {
+          if (ev.shiftKey) {
+            searchAddon.findPrevious(q, { decorations: TERMINAL_SEARCH_DECORATIONS });
+          } else {
+            searchAddon.findNext(q, { decorations: TERMINAL_SEARCH_DECORATIONS });
+          }
+        }
+        return false;
+      }
+      if (ev.type === "keydown" && ev.key === "Escape" && findOpenRef.current) {
+        ev.preventDefault();
+        keyActionRefs.current.closeFindBar();
+        return false;
+      }
+      return !isPasShortcut(ev);
+    });
 
     termRef.current = term;
     fitRef.current = fitAddon;
@@ -572,6 +772,7 @@ export function TerminalPane({
       observer.disconnect();
       resizeDisposable.dispose();
       dataDisposable.dispose();
+      searchResultDisposable.dispose();
       filePathLinkDisposable.dispose();
       window.removeEventListener("keydown", onKeyDownCtrl);
       window.removeEventListener("keyup", onKeyUpCtrl);
@@ -584,6 +785,7 @@ export function TerminalPane({
       term.dispose();
       termRef.current = null;
       fitRef.current = null;
+      searchAddonRef.current = null;
     };
   }, [sessionId]);
 
@@ -596,7 +798,7 @@ export function TerminalPane({
       try {
         fit.fit();
         setDims({ cols: term.cols, rows: term.rows });
-        if (isFocused) {
+        if (isFocused && !findOpenRef.current) {
           term.focus();
         }
       } catch {
@@ -631,29 +833,137 @@ export function TerminalPane({
   }, [terminalSettings, session?.restored]);
 
   useEffect(() => {
-    if (!headerMenu) return;
-    const close = () => setHeaderMenu(null);
+    if (!isVisible || !isFocused) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
-        close();
+        openFindBar();
+      } else if (e.key === "Escape" && findOpen) {
+        e.preventDefault();
+        closeFindBar();
       }
     };
-    window.addEventListener("mousedown", close);
     window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("mousedown", close);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [headerMenu]);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [findOpen, isVisible, isFocused]);
 
-  function openHeaderMenuAt(x: number, y: number) {
-    const menuWidth = 270;
-    const menuHeight = 250;
-    const left = Math.max(8, Math.min(x, window.innerWidth - menuWidth - 8));
-    const top = Math.max(8, Math.min(y, window.innerHeight - menuHeight - 8));
-    setHeaderMenu({ left, top });
+  function openHeaderMenuAt(x: number, y: number, focusFirst = false) {
+    setTerminalMenu(null);
+    setHeaderMenu({ x, y, focusFirst });
   }
+
+  const headerMenuEntries: ContextMenuEntry[] = [
+    ...(sessionFolder
+      ? ([
+          {
+            kind: "item",
+            id: "open-folder",
+            label: es.pane.openFolder,
+            icon: <FolderOpen size={16} className="pas-menu-ico" aria-hidden="true" />,
+            onSelect: () => onOpenPath(sessionFolder, "files"),
+          },
+          {
+            kind: "item",
+            id: "open-editor",
+            label: es.contextMenu.openInEditor,
+            icon: <Code size={16} className="pas-menu-ico" aria-hidden="true" />,
+            shortcut: "Alt+E",
+            onSelect: () => onOpenPath(sessionFolder, "editor"),
+          },
+          { kind: "separator" },
+        ] satisfies ContextMenuEntry[])
+      : []),
+    {
+      kind: "item",
+      id: "schedule",
+      label: es.pane.schedule,
+      icon: <ClockCounterClockwise size={16} className="pas-menu-ico" aria-hidden="true" />,
+      shortcut: es.pane.scheduleShortcut,
+      onSelect: () => onSchedule?.(undefined),
+    },
+    {
+      kind: "item",
+      id: "move-to-new-tab",
+      label: es.dock.moveToNewTab,
+      onSelect: () => onMoveToNewTab?.(),
+    },
+    { kind: "separator" },
+    {
+      kind: "item",
+      id: "split-right",
+      label: es.pane.splitRight,
+      icon: <Columns size={16} className="pas-menu-ico" aria-hidden="true" />,
+      shortcut: es.pane.splitRightShortcut,
+      onSelect: () => onSplit("row"),
+    },
+    {
+      kind: "item",
+      id: "split-down",
+      label: es.pane.splitDown,
+      icon: <Rows size={16} className="pas-menu-ico" aria-hidden="true" />,
+      shortcut: es.pane.splitDownShortcut,
+      onSelect: () => onSplit("col"),
+    },
+    {
+      kind: "item",
+      id: "rename",
+      label: es.pane.rename,
+      icon: <PencilSimple size={16} className="pas-menu-ico" aria-hidden="true" />,
+      onSelect: () => setEditingTitle(true),
+    },
+    {
+      kind: "item",
+      id: "restore-points",
+      label: es.pane.restorePoints,
+      icon: <ClockCounterClockwise size={16} className="pas-menu-ico" aria-hidden="true" />,
+      onSelect: () => setCpPanelOpen((v) => !v),
+    },
+    { kind: "separator" },
+    {
+      kind: "item",
+      id: "close-session",
+      label: es.pane.closeSession,
+      icon: <X size={16} className="pas-menu-ico" aria-hidden="true" />,
+      shortcut: es.pane.closeSessionShortcut,
+      onSelect: () => onClose(),
+    },
+    { kind: "separator" },
+    {
+      kind: "info",
+      text: formatTerminalDimensions(dims.cols, dims.rows, agentName(session)),
+    },
+  ];
+
+  const terminalMenuEntries = buildTerminalContextMenuEntries({
+    hasSelection: terminalMenu?.hasSelection ?? false,
+    onCopy: () => {
+      copyTerminalSelection();
+      termRef.current?.focus();
+    },
+    onPaste: () => {
+      termRef.current?.focus();
+      void pasteIntoTerminal();
+    },
+    onSelectAll: () => {
+      termRef.current?.selectAll();
+      termRef.current?.focus();
+    },
+    onCopyContext: () => {
+      copyTerminalContext();
+      termRef.current?.focus();
+    },
+    onFind: () => {
+      openFindBar();
+    },
+    onClear: () => {
+      termRef.current?.clear();
+      termRef.current?.focus();
+    },
+    onReset: () => {
+      termRef.current?.write(TERMINAL_MODE_RESET_SEQUENCE);
+      termRef.current?.focus();
+    },
+  });
 
   return (
     <div
@@ -663,7 +973,10 @@ export function TerminalPane({
       data-rows={dims.rows}
       onMouseDown={(e) => {
         onFocus();
-        if (e.button === 0) {
+        if (
+          e.button === 0 &&
+          !(e.target instanceof Element && e.target.closest(".pas-find-bar"))
+        ) {
           termRef.current?.focus();
         }
       }}
@@ -675,7 +988,7 @@ export function TerminalPane({
         sessionId={sessionId}
         sessionMode="terminal"
         agentLogo={resolveAgentLogoKind(session, undefined)}
-        title={sessionDisplayTitle(session?.title || agentName(session))}
+        title={displayTitle}
         projectName={resolvedProject || undefined}
         branch={sessionBranch}
         state={session?.state}
@@ -686,13 +999,13 @@ export function TerminalPane({
         onContextMenu={(e) => {
           e.preventDefault();
           e.stopPropagation();
-          openHeaderMenuAt(e.clientX, e.clientY);
+          openHeaderMenuAt(e.clientX, e.clientY, false);
         }}
         onKeyDown={(e) => {
           if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
             e.preventDefault();
             const rect = e.currentTarget.getBoundingClientRect();
-            openHeaderMenuAt(rect.left + 16, rect.bottom + 4);
+            openHeaderMenuAt(rect.left + 16, rect.bottom + 4, true);
           }
         }}
         onOpenQuickTerminal={onOpenQuickTerminal}
@@ -758,129 +1071,62 @@ export function TerminalPane({
           onOpenSettings={onOpenSshHostSettings ? () => onOpenSshHostSettings(sshHost.id) : undefined}
         />
       )}
-      {headerMenu && (
-        <div
-          className="pas-menu pas-chat-head-menu"
-          role="menu"
-          style={{ left: headerMenu.left, top: headerMenu.top }}
-          onMouseDown={(e) => e.stopPropagation()}
-        >
-          {sessionFolder && (
-            <>
-              <button
-                type="button"
-                role="menuitem"
-                className="pas-menu-item"
-                onClick={() => {
-                  setHeaderMenu(null);
-                  onOpenPath(sessionFolder, "files");
-                }}
-              >
-                <FolderOpen size={16} aria-hidden="true" />
-                <span>{es.pane.openFolder}</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="pas-menu-item"
-                onClick={() => {
-                  setHeaderMenu(null);
-                  onOpenPath(sessionFolder, "editor");
-                }}
-              >
-                <Code size={16} aria-hidden="true" />
-                <span>{es.contextMenu.openInEditor}</span>
-                <span className="pas-menu-shortcut">Alt+E</span>
-              </button>
-              <div className="pas-menu-sep" />
-            </>
-          )}
-          <button type="button" role="menuitem" className="pas-menu-item" onClick={() => { setHeaderMenu(null); onSchedule?.(undefined); }}>
-            <ClockCounterClockwise size={16} aria-hidden="true" />
-            <span>Programar…</span>
-            <span className="pas-menu-shortcut">Ctrl+Shift+E</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="pas-menu-item"
-            onClick={() => {
-              setHeaderMenu(null);
-              onMoveToNewTab?.();
-            }}
-          >
-            <span>{es.dock.moveToNewTab}</span>
-          </button>
-          <div className="pas-menu-sep" />
-          <button
-            type="button"
-            role="menuitem"
-            className="pas-menu-item"
-            onClick={() => {
-              setHeaderMenu(null);
-              onSplit("row");
-            }}
-          >
-            <Columns size={16} aria-hidden="true" />
-            <span>{es.pane.splitRight}</span>
-            <span className="pas-menu-shortcut">{es.pane.splitRightShortcut}</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="pas-menu-item"
-            onClick={() => {
-              setHeaderMenu(null);
-              onSplit("col");
-            }}
-          >
-            <Rows size={16} aria-hidden="true" />
-            <span>{es.pane.splitDown}</span>
-            <span className="pas-menu-shortcut">{es.pane.splitDownShortcut}</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="pas-menu-item"
-            onClick={() => {
-              setHeaderMenu(null);
-              setEditingTitle(true);
-            }}
-          >
-            <PencilSimple size={16} aria-hidden="true" />
-            <span>{es.pane.rename}</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="pas-menu-item"
-            onClick={() => {
-              setHeaderMenu(null);
-              setCpPanelOpen((v) => !v);
-            }}
-          >
-            <ClockCounterClockwise size={16} aria-hidden="true" />
-            <span>Puntos de restauración</span>
-          </button>
-          <div className="pas-menu-sep" />
-          <button
-            type="button"
-            role="menuitem"
-            className="pas-menu-item"
-            onClick={() => {
-              setHeaderMenu(null);
-              onClose();
-            }}
-          >
-            <X size={16} aria-hidden="true" />
-            <span>{es.pane.closeSession}</span>
-            <span className="pas-menu-shortcut">{es.pane.closeSessionShortcut}</span>
-          </button>
-          <div className="pas-menu-sep" />
-          <div className="pas-menu-info">
-            {formatTerminalDimensions(dims.cols, dims.rows, agentName(session))}
-          </div>
-        </div>
+      <ContextMenu
+        anchor={headerMenu}
+        entries={headerMenuEntries}
+        className="pas-chat-head-menu"
+        ariaLabel={es.pane.moreActions}
+        onClose={() => setHeaderMenu(null)}
+        onEscape={() => termRef.current?.focus()}
+      />
+      <ContextMenu
+        anchor={terminalMenu}
+        entries={terminalMenuEntries}
+        className="pas-term-context-menu"
+        ariaLabel={es.terminalMenu.ariaLabel}
+        onClose={() => setTerminalMenu(null)}
+        onEscape={() => termRef.current?.focus()}
+      />
+      {findOpen && (
+        <FindBar
+          query={findQuery}
+          count={findCount}
+          current={findCurrent}
+          label={es.terminalMenu.findPlaceholder}
+          showFilters={false}
+          focusTick={findFocusTick}
+          onQuery={(q) => {
+            setFindQuery(q);
+            const addon = searchAddonRef.current;
+            if (!addon) return;
+            if (!q.trim()) {
+              addon.clearDecorations();
+              termRef.current?.clearSelection();
+              setFindCount(0);
+              setFindCurrent(0);
+              return;
+            }
+            addon.findNext(q, {
+              incremental: true,
+              decorations: TERMINAL_SEARCH_DECORATIONS,
+            });
+          }}
+          onNext={() => {
+            const q = findQuery.trim();
+            if (!q) return;
+            searchAddonRef.current?.findNext(q, {
+              decorations: TERMINAL_SEARCH_DECORATIONS,
+            });
+          }}
+          onPrevious={() => {
+            const q = findQuery.trim();
+            if (!q) return;
+            searchAddonRef.current?.findPrevious(q, {
+              decorations: TERMINAL_SEARCH_DECORATIONS,
+            });
+          }}
+          onClose={closeFindBar}
+        />
       )}
       {changesOpen ? (
         <ChangesView
@@ -913,6 +1159,20 @@ export function TerminalPane({
         <div
           ref={hostRef}
           className={`pas-terminal-host${isExited ? " is-exited" : ""}`}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onFocus();
+            openTerminalMenuAt(e.clientX, e.clientY, false);
+          }}
+          onKeyDown={(e) => {
+            if (e.defaultPrevented) return;
+            if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+              e.preventDefault();
+              e.stopPropagation();
+              openTerminalMenuAtCursor();
+            }
+          }}
           style={{
             ...(terminalSettings?.padding_x != null
               ? {
@@ -946,6 +1206,14 @@ export function TerminalPane({
             }}
           />
         )}
+        <div className="pas-toast-region" role="status" aria-live="polite">
+          {toastMessage && (
+            <div className="pas-toast">
+              <Check size={16} className="pas-toast-ico" aria-hidden="true" />
+              <span>{toastMessage}</span>
+            </div>
+          )}
+        </div>
       </div>
       )}
       {linkTip && (

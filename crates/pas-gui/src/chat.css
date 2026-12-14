@@ -1149,10 +1149,15 @@ html.pas-reduced-motion .pas-chat-spin {
 }
 
 .pas-term-body-wrap {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
   gap: 12px;
+}
+
+.pas-terminal-pane .pas-find-bar {
+  margin: 8px 12px 0;
 }
 
 .pas-resume-account-picker {

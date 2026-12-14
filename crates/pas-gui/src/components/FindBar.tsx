@@ -9,6 +9,7 @@ export interface FindBarProps {
   current: number;
   who?: ChatFindWho;
   agentName?: string;
+  label?: string;
   showFilters?: boolean;
   searching?: boolean;
   focusTick?: number;
@@ -25,6 +26,7 @@ export function FindBar({
   current,
   who = "any",
   agentName = es.chat.findBar.fallbackAgent,
+  label = es.chat.findBar.label,
   showFilters = true,
   searching = false,
   focusTick = 0,
@@ -59,7 +61,7 @@ export function FindBar({
   ];
 
   return (
-    <div className="pas-find-bar" role="search" aria-label={es.chat.findBar.label}>
+    <div className="pas-find-bar" role="search" aria-label={label}>
       <div className="pas-find-row">
         <div className="pas-find-q">
           <MagnifyingGlass size={16} className="pas-find-ico" aria-hidden="true" />
@@ -79,8 +81,8 @@ export function FindBar({
                 onClose();
               }
             }}
-            placeholder={es.chat.findBar.label}
-            aria-label={es.chat.findBar.label}
+            placeholder={label}
+            aria-label={label}
           />
         </div>
 
