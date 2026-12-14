@@ -8,3 +8,10 @@ members = [
   "tools/fake-agent",
   "tools/fake-acp-agent",
 ]
+
+# Menos info de debug: target/debug pesa bastante menos. Backtraces conservan líneas.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
