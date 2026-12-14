@@ -1054,6 +1054,8 @@ export const api = {
     invoke<void>("session_resize", { id, cols, rows }),
   sessionSnapshot: (id: string) =>
     invoke<{ data_b64: string }>("session_snapshot", { id }),
+  sessionClearScrollback: (id: string) =>
+    invoke<void>("pas_rpc", { method: "session.clear_scrollback", params: { id } }),
   subscribe: (id: string) => invoke<void>("subscribe", { id }),
   unsubscribe: (id: string) => invoke<void>("unsubscribe", { id }),
   reconnect: () => invoke<void>("reconnect"),

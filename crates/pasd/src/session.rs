@@ -303,7 +303,7 @@ pub struct Session {
     conversation_id: Arc<RwLock<Option<String>>>,
     agent: RwLock<Option<AgentKind>>,
     model: RwLock<Option<String>>,
-    restored_history: Option<Vec<u8>>,
+    restored_history: Mutex<Option<Vec<u8>>>,
     restored_chat_history: Vec<ChatEvent>,
     restored: bool,
     history_truncated: bool,
@@ -648,7 +648,7 @@ impl Session {
             conversation_id: Arc::new(RwLock::new(conversation_id)),
             agent: RwLock::new(None),
             model: RwLock::new(None),
-            restored_history: Some(history),
+            restored_history: Mutex::new(Some(history)),
             restored_chat_history,
             restored: true,
             history_truncated,
@@ -796,7 +796,7 @@ impl Session {
             conversation_id,
             agent: RwLock::new(agent),
             model: RwLock::new(None),
-            restored_history: None,
+            restored_history: Mutex::new(None),
             restored_chat_history: Vec::new(),
             restored: false,
             history_truncated: false,
@@ -862,7 +862,7 @@ impl Session {
             conversation_id: Arc::new(RwLock::new(p.env.get("PAS_LOAD_CONVERSATION_ID").cloned())),
             agent: RwLock::new(None),
             model: RwLock::new(None),
-            restored_history: None,
+            restored_history: Mutex::new(None),
             restored_chat_history: Vec::new(),
             restored: false,
             history_truncated: false,
@@ -1074,7 +1074,7 @@ impl Session {
             conversation_id: Arc::new(RwLock::new(None)),
             agent: RwLock::new(None),
             model: RwLock::new(None),
-            restored_history: None,
+            restored_history: Mutex::new(None),
             restored_chat_history: Vec::new(),
             restored: false,
             history_truncated: false,
@@ -1311,7 +1311,12 @@ impl Session {
     }
 
     pub fn snapshot(&self) -> Vec<u8> {
-        if let Some(history) = &self.restored_history {
+        if let Some(history) = self
+            .restored_history
+            .lock()
+            .expect("history lock poisoned")
+            .as_ref()
+        {
             let mut snapshot = Vec::with_capacity(history.len() + 12);
             snapshot.extend_from_slice(b"\x1b[?7l");
             snapshot.extend_from_slice(history);
@@ -1366,6 +1371,19 @@ impl Session {
         out.into_bytes()
     }
 
+    pub fn clear_scrollback(&self) -> Result<(), SessionError> {
+        let mut restored = self.restored_history.lock().expect("history lock poisoned");
+        if let Some(history) = restored.as_mut() {
+            history.clear();
+            return Ok(());
+        }
+        drop(restored);
+        let terminal = self.as_terminal()?;
+        let mut parser = terminal.parser.lock().expect("parser lock poisoned");
+        parser.process(b"\x1b[3J\x1b[2J\x1b[H");
+        Ok(())
+    }
+
     /// true si el scrollback de la terminal se llenó y ya perdió lo más viejo.
     pub fn scrollback_full(&self) -> bool {
         let Some(SessionKind::Terminal(term)) = self.kind.get() else {
@@ -1381,7 +1399,12 @@ impl Session {
     }
 
     pub fn history_for_persistence(&self) -> Vec<u8> {
-        if let Some(history) = &self.restored_history {
+        if let Some(history) = self
+            .restored_history
+            .lock()
+            .expect("history lock poisoned")
+            .as_ref()
+        {
             return history.clone();
         }
         match self.kind.get() {
@@ -1395,7 +1418,12 @@ impl Session {
     }
 
     pub fn read(&self, lines: Option<usize>) -> String {
-        if let Some(history) = &self.restored_history {
+        if let Some(history) = self
+            .restored_history
+            .lock()
+            .expect("history lock poisoned")
+            .as_ref()
+        {
             let text = String::from_utf8_lossy(history);
             return match lines {
                 Some(lines) => text

@@ -115,6 +115,7 @@ export const es = {
     emptyContextToast: "La terminal todavía no tiene texto para copiar.",
     copyError: "No se pudo copiar al portapapeles. Revisá los permisos del sistema.",
     pasteError: "No se pudo leer el portapapeles. Revisá los permisos del sistema.",
+    clearError: "No se pudo limpiar la pantalla en pasd. Revisá la conexión y volvé a intentarlo.",
   },
   statusBar: {
     connected: "Conectado a pasd",

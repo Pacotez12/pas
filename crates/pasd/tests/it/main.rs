@@ -14,6 +14,7 @@ mod chat_arranque_sin_trabajando;
 mod chat_interrupted_resume;
 mod chat_modos_aceptacion;
 mod checkpoint;
+mod clear_scrollback;
 mod checkpoints_api;
 mod claude;
 mod claude_oauth_usage;

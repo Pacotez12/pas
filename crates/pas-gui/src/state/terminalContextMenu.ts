@@ -27,6 +27,20 @@ export interface TerminalBufferLike {
   getLine(index: number): TerminalBufferLineLike | undefined;
 }
 
+export async function clearTerminalSession({
+  clearScrollback,
+  clearTerminal,
+  focus,
+}: {
+  clearScrollback: () => Promise<void>;
+  clearTerminal: () => void;
+  focus: () => void;
+}): Promise<void> {
+  clearTerminal();
+  focus();
+  await clearScrollback();
+}
+
 export function extractTerminalContextLines(
   buffer: TerminalBufferLike,
   maxLines = 200,

@@ -18,6 +18,7 @@ pub const METHOD_WORKER_KEEP_OPEN: &str = "worker.keep_open";
 pub const METHOD_SESSION_INPUT: &str = "session.input";
 pub const METHOD_SESSION_RESIZE: &str = "session.resize";
 pub const METHOD_SESSION_SNAPSHOT: &str = "session.snapshot";
+pub const METHOD_SESSION_CLEAR_SCROLLBACK: &str = "session.clear_scrollback";
 pub const METHOD_SESSION_SUBSCRIBE: &str = "session.subscribe";
 pub const METHOD_SESSION_UNSUBSCRIBE: &str = "session.unsubscribe";
 pub const METHOD_SESSION_SUBSCRIBE_ALL: &str = "session.subscribe_all";

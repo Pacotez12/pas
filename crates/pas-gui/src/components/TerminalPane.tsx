@@ -52,6 +52,7 @@ import { buildTerminalOptions } from "../state/terminalOptions";
 import {
   TERMINAL_MODE_RESET_SEQUENCE,
   buildTerminalContextMenuEntries,
+  clearTerminalSession,
   extractTerminalContextLines,
   formatTerminalContext,
   terminalCursorClientPoint,
@@ -978,8 +979,11 @@ export function TerminalPane({
       openFindBar();
     },
     onClear: () => {
-      termRef.current?.clear();
-      termRef.current?.focus();
+      void clearTerminalSession({
+        clearScrollback: () => api.sessionClearScrollback(sessionId),
+        clearTerminal: () => termRef.current?.clear(),
+        focus: () => termRef.current?.focus(),
+      }).catch(() => showToast(es.terminalMenu.clearError));
     },
     onReset: () => {
       termRef.current?.write(TERMINAL_MODE_RESET_SEQUENCE);

@@ -7,6 +7,7 @@ import { ContextMenu, clampMenuPosition, nextEnabledMenuIndex, firstEnabledMenuI
 import {
   TERMINAL_MODE_RESET_SEQUENCE,
   buildTerminalContextMenuEntries,
+  clearTerminalSession,
   extractTerminalContextLines,
   formatTerminalContext,
   terminalCursorClientPoint,
@@ -92,6 +93,14 @@ describe("menú contextual de la terminal · Copiar contexto", () => {
 });
 
 describe("menú contextual de la terminal · ítems, orden y estado de Copiar", () => {
+  it("la acción Limpiar pantalla llama al RPC de pasd y después limpia xterm", async () => {
+    const onClear = vi.fn(async () => {});
+    const clearTerminal = vi.fn();
+    await clearTerminalSession({ clearScrollback: onClear, clearTerminal, focus: vi.fn() });
+    expect(onClear).toHaveBeenCalledOnce();
+    expect(clearTerminal).toHaveBeenCalledOnce();
+  });
+
   it("renderiza los 7 ítems con sus separadores y deshabilita Copiar cuando no hay selección", () => {
     const entries = buildTerminalContextMenuEntries({
       hasSelection: false,
