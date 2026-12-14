@@ -15,3 +15,9 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Paquetes más chicos: sin símbolos de depuración, LTO y una unidad de código por crate.
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
