@@ -1496,15 +1496,23 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
         METHOD_CHAT_SET_MODEL => {
             let params: ChatSetModelParams = parse_params(req.params)?;
             let session = mgr.get(&params.id)?;
-            let (config_id, opts) = session.chat_set_model(params.value.clone()).await?;
-            let current_val = opts
-                .model
-                .as_ref()
-                .map(|m| m.current.as_str())
-                .unwrap_or(params.value.as_str());
-            mgr.store()
-                .chat_prefs_set_model(&session.info().id, &config_id, current_val)
-                .map_err(store_error_to_rpc)?;
+            let (config_id, opts) = session
+                .chat_set_model(params.config_id.clone(), params.value.clone())
+                .await?;
+            if let Some(effort) = opts.effort.as_ref().filter(|e| e.config_id == config_id) {
+                mgr.store()
+                    .chat_prefs_set_effort(&session.info().id, &effort.current)
+                    .map_err(store_error_to_rpc)?;
+            } else {
+                let current_val = opts
+                    .model
+                    .as_ref()
+                    .map(|m| m.current.as_str())
+                    .unwrap_or(params.value.as_str());
+                mgr.store()
+                    .chat_prefs_set_model(&session.info().id, &config_id, current_val)
+                    .map_err(store_error_to_rpc)?;
+            }
             ok_json(opts)
         }
         METHOD_ACP_STATUS => ok_json(mgr.acp_status()),

@@ -22,7 +22,10 @@ import type {
 } from "../api/pas";
 import { es } from "../i18n/es";
 import {
+  currentModelName,
+  effortLabel,
   formatModelChipLabel,
+  modelLogoKind,
   modeDescription,
   modeLabel,
   modeTone,
@@ -111,19 +114,23 @@ function ModeIcon({ id }: { id: string }) {
 
 export function ChatModelChip({
   model,
+  effort,
   account,
   agentLogoKind,
   fallbackLabel,
   disabled = false,
   onSelectModel,
+  onSelectEffort,
   onNewSessionWithOtherAccount,
 }: {
   model: ChatModelInfo | null | undefined;
+  effort?: ChatModelInfo | null;
   account?: AccountInfo;
   agentLogoKind: AgentLogoKind;
   fallbackLabel: string;
   disabled?: boolean;
   onSelectModel: (value: string) => void;
+  onSelectEffort?: (configId: string, value: string) => void;
   onNewSessionWithOtherAccount: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -142,7 +149,8 @@ export function ChatModelChip({
     );
   }
 
-  const label = formatModelChipLabel({ model }, account?.name, fallbackLabel);
+  const label = formatModelChipLabel({ model, effort }, account?.name, fallbackLabel);
+  const chipLogo = modelLogoKind(model.current, currentModelName(model), agentLogoKind);
 
   return (
     <>
@@ -157,7 +165,7 @@ export function ChatModelChip({
         onClick={() => setOpen((prev) => !prev)}
       >
         <span className="pas-chat-logo-wrap is-sm">
-          <AgentLogo agent={agentLogoKind} size={16} />
+          <AgentLogo agent={chipLogo} size={16} />
         </span>
         <span>{label}</span>
         <CaretDown size={11} className="pas-chat-chip-caret" aria-hidden="true" />
@@ -190,7 +198,7 @@ export function ChatModelChip({
                   }}
                 >
                   <span className="pas-composer-menu-ic">
-                    <AgentLogo agent={agentLogoKind} size={16} />
+                    <AgentLogo agent={modelLogoKind(opt.value, opt.name, agentLogoKind)} size={16} />
                   </span>
                   <span className="pas-composer-menu-text">
                     <b>{opt.name}</b>
@@ -207,6 +215,41 @@ export function ChatModelChip({
                 </button>
               );
             })}
+            {effort && effort.options.length > 0 && (
+              <>
+                <div className="pas-menu-sep" />
+                <div className="pas-composer-menu-head" id="chat-effort-head">
+                  {es.chat.effortMenuTitle}
+                </div>
+                <div
+                  className="pas-seg-ctrl pas-composer-menu-seg"
+                  role="group"
+                  aria-labelledby="chat-effort-head"
+                  data-testid="chat-effort-options"
+                >
+                  {effort.options.map((opt) => {
+                    const selected = opt.value === effort.current;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={selected}
+                        className={`pas-seg-opt${selected ? " is-selected" : ""}`}
+                        onClick={() => {
+                          setOpen(false);
+                          if (!selected) {
+                            onSelectEffort?.(effort.config_id, opt.value);
+                          }
+                        }}
+                      >
+                        {effortLabel(opt.value, opt.name)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
             <div className="pas-menu-sep" />
             <div className="pas-composer-menu-acct">
               <span

@@ -443,7 +443,19 @@ fn default_modes() -> SessionModeState {
     )
 }
 
+// modelo e intensidad actuales; vacío = valor por defecto
+static CURRENT_CFG: std::sync::Mutex<(String, String)> =
+    std::sync::Mutex::new((String::new(), String::new()));
+
 fn default_config_options(current_model: &str) -> Vec<SessionConfigOption> {
+    let effort = {
+        let cfg = CURRENT_CFG.lock().unwrap();
+        if cfg.1.is_empty() {
+            "high".to_string()
+        } else {
+            cfg.1.clone()
+        }
+    };
     vec![
         SessionConfigOption::select(
             "model",
@@ -458,6 +470,16 @@ fn default_config_options(current_model: &str) -> Vec<SessionConfigOption> {
         )
         .category(SessionConfigOptionCategory::Model)
         .description("AI model to use"),
+        SessionConfigOption::select(
+            "thought_level",
+            "Thinking Level",
+            effort,
+            vec![
+                SessionConfigSelectOption::new("low", "Low"),
+                SessionConfigSelectOption::new("high", "High"),
+            ],
+        )
+        .category(SessionConfigOptionCategory::ThoughtLevel),
     ]
 }
 
@@ -557,10 +579,21 @@ async fn main() -> Result<()> {
                 ));
                 let opts = if no_modes() {
                     Vec::new()
-                } else if req.config_id.0.as_ref() == "model" {
-                    default_config_options(&val)
                 } else {
-                    default_config_options("opus")
+                    let model = {
+                        let mut cfg = CURRENT_CFG.lock().unwrap();
+                        match req.config_id.0.as_ref() {
+                            "model" => cfg.0 = val.clone(),
+                            "thought_level" => cfg.1 = val.clone(),
+                            _ => {}
+                        }
+                        if cfg.0.is_empty() {
+                            "opus".to_string()
+                        } else {
+                            cfg.0.clone()
+                        }
+                    };
+                    default_config_options(&model)
                 };
                 responder.respond(SetSessionConfigOptionResponse::new(opts))
             },

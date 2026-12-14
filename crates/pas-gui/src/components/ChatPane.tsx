@@ -1533,10 +1533,10 @@ export function ChatPane({
     }
   }
 
-  async function handleSelectModel(value: string) {
+  async function handleSelectModel(value: string, configId?: string) {
     setLocalError(null);
     try {
-      const updated = await api.chatSetModel(sessionId, value);
+      const updated = await api.chatSetModel(sessionId, value, configId);
       setOptimisticChatOptions(updated);
     } catch (err) {
       setLocalError(
@@ -2160,11 +2160,13 @@ export function ChatPane({
               </button>
               <ChatModelChip
                 model={effectiveChatOptions?.model}
+                effort={effectiveChatOptions?.effort}
                 account={account}
                 agentLogoKind={agentLogoKind}
                 fallbackLabel={agentLabel}
                 disabled={isConnecting || resuming}
                 onSelectModel={(value) => void handleSelectModel(value)}
+                onSelectEffort={(configId, value) => void handleSelectModel(value, configId)}
                 onNewSessionWithOtherAccount={() =>
                   onNewSessionForProjectId?.(session?.project_id ?? null)
                 }

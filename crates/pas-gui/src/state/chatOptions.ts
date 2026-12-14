@@ -1,4 +1,5 @@
 import type { ChatModelInfo, ChatOptions } from "../api/pas";
+import type { AgentLogoKind } from "../components/AgentLogo";
 import { es } from "../i18n/es";
 
 export type ModeTone = "ask" | "edit" | "plan" | "all" | "other";
@@ -67,6 +68,27 @@ export function formatModelChipLabel(
   if (!chatOptions?.model) {
     return fallbackLabel;
   }
-  const name = currentModelName(chatOptions.model);
+  const model = currentModelName(chatOptions.model);
+  const name = chatOptions.effort
+    ? `${model} · ${effortLabel(chatOptions.effort.current, currentModelName(chatOptions.effort))}`
+    : model;
   return accountName ? `${name} · ${accountName}` : name;
+}
+
+const EFFORT_LABELS: Record<string, string> = es.chat.effortLabels;
+
+export function effortLabel(value: string, agentName?: string | null): string {
+  if (value in EFFORT_LABELS) {
+    return EFFORT_LABELS[value];
+  }
+  return agentName && agentName.length > 0 ? agentName : value;
+}
+
+/** agy ofrece modelos de otras marcas (Claude, GPT): cada uno lleva el logo de su marca. */
+export function modelLogoKind(value: string, name: string, fallback: AgentLogoKind): AgentLogoKind {
+  const text = `${value} ${name}`.toLowerCase();
+  if (/claude|opus|sonnet|haiku/.test(text)) return "claude";
+  if (/\bgpt|codex/.test(text)) return "codex";
+  if (/gemini|orchestrator/.test(text)) return "antigravity";
+  return fallback;
 }

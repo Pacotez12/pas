@@ -1526,14 +1526,18 @@ impl Session {
         chat.set_mode(mode_id).await
     }
 
-    pub async fn chat_set_model(&self, value: String) -> Result<(String, ChatOptions), RpcError> {
+    pub async fn chat_set_model(
+        &self,
+        config_id: Option<String>,
+        value: String,
+    ) -> Result<(String, ChatOptions), RpcError> {
         if self.restored && self.mode == Mode::Chat {
             return Err(crate::manager::session_error_to_rpc(SessionError::Restored));
         }
         let chat = self
             .as_chat()
             .map_err(crate::manager::session_error_to_rpc)?;
-        chat.set_model(value).await
+        chat.set_model(config_id, value).await
     }
 
     pub fn state(&self) -> SessionState {

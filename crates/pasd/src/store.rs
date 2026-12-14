@@ -697,7 +697,10 @@ impl Store {
         }
         let conn = self.conn.lock().expect("store lock poisoned");
         let tx = conn.unchecked_transaction()?;
-        tx.execute("DELETE FROM account_order WHERE agent = ?1", params![agent.as_str()])?;
+        tx.execute(
+            "DELETE FROM account_order WHERE agent = ?1",
+            params![agent.as_str()],
+        )?;
         for (position, id) in account_ids.iter().enumerate() {
             tx.execute(
                 "INSERT INTO account_order(agent, account_id, position) VALUES (?1, ?2, ?3)",
@@ -1083,13 +1086,14 @@ impl Store {
     pub fn chat_prefs_get(&self, session_id: &str) -> Result<Option<ChatSessionPrefs>, StoreError> {
         let conn = self.conn.lock().expect("store lock poisoned");
         conn.query_row(
-            "SELECT mode_id, model_config_id, model_value FROM chat_session_prefs WHERE session_id = ?1",
+            "SELECT mode_id, model_config_id, model_value, effort_value FROM chat_session_prefs WHERE session_id = ?1",
             params![session_id],
             |row| {
                 Ok(ChatSessionPrefs {
                     mode_id: row.get(0)?,
                     model_config_id: row.get(1)?,
                     model_value: row.get(2)?,
+                    effort_value: row.get(3)?,
                 })
             },
         )
@@ -1127,6 +1131,17 @@ impl Store {
         Ok(())
     }
 
+    pub fn chat_prefs_set_effort(&self, session_id: &str, value: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().expect("store lock poisoned");
+        conn.execute(
+            "INSERT INTO chat_session_prefs (session_id, effort_value, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(session_id) DO UPDATE SET effort_value = excluded.effort_value, updated_at = excluded.updated_at",
+            params![session_id, value, now_unix_secs()],
+        )?;
+        Ok(())
+    }
+
     pub fn chat_prefs_reassign(
         &self,
         old_session_id: &str,
@@ -1134,23 +1149,25 @@ impl Store {
     ) -> Result<(), StoreError> {
         let mut conn = self.conn.lock().expect("store lock poisoned");
         let tx = conn.transaction()?;
-        let existing: Option<(Option<String>, Option<String>, Option<String>)> = tx
+        #[allow(clippy::type_complexity)]
+        let existing: Option<(Option<String>, Option<String>, Option<String>, Option<String>)> = tx
             .query_row(
-                "SELECT mode_id, model_config_id, model_value FROM chat_session_prefs WHERE session_id = ?1",
+                "SELECT mode_id, model_config_id, model_value, effort_value FROM chat_session_prefs WHERE session_id = ?1",
                 params![old_session_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?;
-        if let Some((mode_id, model_config_id, model_value)) = existing {
+        if let Some((mode_id, model_config_id, model_value, effort_value)) = existing {
             tx.execute(
-                "INSERT INTO chat_session_prefs (session_id, mode_id, model_config_id, model_value, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
+                "INSERT INTO chat_session_prefs (session_id, mode_id, model_config_id, model_value, effort_value, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(session_id) DO UPDATE SET
                      mode_id = COALESCE(excluded.mode_id, chat_session_prefs.mode_id),
                      model_config_id = COALESCE(excluded.model_config_id, chat_session_prefs.model_config_id),
                      model_value = COALESCE(excluded.model_value, chat_session_prefs.model_value),
+                     effort_value = COALESCE(excluded.effort_value, chat_session_prefs.effort_value),
                      updated_at = excluded.updated_at",
-                params![new_session_id, mode_id, model_config_id, model_value, now_unix_secs()],
+                params![new_session_id, mode_id, model_config_id, model_value, effort_value, now_unix_secs()],
             )?;
             tx.execute(
                 "DELETE FROM chat_session_prefs WHERE session_id = ?1",
@@ -1176,6 +1193,7 @@ pub struct ChatSessionPrefs {
     pub mode_id: Option<String>,
     pub model_config_id: Option<String>,
     pub model_value: Option<String>,
+    pub effort_value: Option<String>,
 }
 
 fn init_connection(conn: &Connection) -> Result<(), StoreError> {
@@ -1545,6 +1563,12 @@ fn init_connection(conn: &Connection) -> Result<(), StoreError> {
              PRAGMA user_version = 20;
              COMMIT;",
         )?;
+    }
+    if version < 21 {
+        if !table_has_column(conn, "chat_session_prefs", "effort_value")? {
+            conn.execute_batch("ALTER TABLE chat_session_prefs ADD COLUMN effort_value TEXT;")?;
+        }
+        conn.execute_batch("PRAGMA user_version = 21;")?;
     }
     Ok(())
 }
@@ -3725,12 +3749,14 @@ mod chat_prefs_tests {
 
         store.chat_prefs_set_mode("s1", "plan").unwrap();
         store.chat_prefs_set_model("s1", "model", "sonnet").unwrap();
+        store.chat_prefs_set_effort("s1", "low").unwrap();
         assert_eq!(
             store.chat_prefs_get("s1").unwrap(),
             Some(ChatSessionPrefs {
                 mode_id: Some("plan".into()),
                 model_config_id: Some("model".into()),
                 model_value: Some("sonnet".into()),
+                effort_value: Some("low".into()),
             })
         );
 
@@ -3742,6 +3768,7 @@ mod chat_prefs_tests {
                 mode_id: Some("plan".into()),
                 model_config_id: Some("model".into()),
                 model_value: Some("sonnet".into()),
+                effort_value: Some("low".into()),
             })
         );
 

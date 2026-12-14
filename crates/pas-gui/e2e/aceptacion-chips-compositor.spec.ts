@@ -43,7 +43,7 @@ describe("Chips del compositor", () => {
       await b.waitUntil(async () => (await chip(b, "chat-model-chip")).includes("Opus 5.5"), { timeout: 10_000, timeoutMsg: "el chip no muestra el modelo del agente" });
 
       await b.$('[data-testid="chat-model-chip"]').click();
-      const items = await b.$$('[data-testid="chat-model-menu"] [role="menuitemradio"]');
+      const items = await b.$$('[data-testid="chat-model-menu"] .pas-composer-menu-opt[role="menuitemradio"]');
       const names: string[] = [];
       // El menú entra con 150 ms de animación: esperar a que el texto esté pintado (getText da "" mientras tanto).
       await b.waitUntil(async () => { names.length = 0; for (const it of items) names.push((await txt(b, it)).split("\n")[0].trim()); return names.every((n) => n.length > 0); }, { timeout: 3_000 });
@@ -54,6 +54,15 @@ describe("Chips del compositor", () => {
       expect(await items[0].getAttribute("aria-checked")).toBe("true");
       await pick(b, '[data-testid="chat-model-menu"]', "Sonnet 5.5");
       await b.waitUntil(async () => (await chip(b, "chat-model-chip")).includes("Sonnet 5.5"), { timeout: 5_000, timeoutMsg: "no cambió el modelo" });
+
+      // Intensidad (thought_level del agente): arranca en Alta, se elige Baja y el chip la muestra.
+      expect(await chip(b, "chat-model-chip")).toContain("Sonnet 5.5 · Alta");
+      await b.$('[data-testid="chat-model-chip"]').click();
+      const efforts: string[] = [];
+      for (const it of await b.$$('[data-testid="chat-effort-options"] [role="menuitemradio"]')) efforts.push((await txt(b, it)).trim());
+      expect(efforts).toEqual(["Baja", "Alta"]);
+      await pick(b, '[data-testid="chat-effort-options"]', "Baja");
+      await b.waitUntil(async () => (await chip(b, "chat-model-chip")).includes("Sonnet 5.5 · Baja"), { timeout: 5_000, timeoutMsg: "no cambió la intensidad" });
 
       expect(await chip(b, "chat-mode-chip")).toBe("Pide permiso");
       expect(await b.$('[data-testid="chat-mode-chip"]').getAttribute("data-mode")).toBe("default");

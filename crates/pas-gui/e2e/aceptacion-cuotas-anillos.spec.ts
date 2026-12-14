@@ -63,9 +63,9 @@ describe("Cuotas · anillos en el borde", () => {
         })) as [number, number];
         expect(contentRight).toBeLessThanOrEqual(railLeft + 0.5);
         const ring = rail.$(".pas-qedge-ring-btn");
-        await ring.moveTo();
         const pop = b.$('.pas-qedge-pop[role="dialog"]');
-        await pop.waitForDisplayed({ timeout: 3_000 });
+        // tras cambiar el tamaño de la ventana el primer hover a veces no llega: se repite hasta que abre
+        await b.waitUntil(async () => { await ring.moveTo(); return pop.isDisplayed().catch(() => false); }, { timeout: 6_000, interval: 500, timeoutMsg: "el popover de cuota no abrió con hover" });
         const popText = String(await b.execute(() => document.querySelector(".pas-qedge-pop")?.textContent ?? ""));
         expect(popText).toContain("Sesión de 5 h");
         expect(popText).toContain("7 días");

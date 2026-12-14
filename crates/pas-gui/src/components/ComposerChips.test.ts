@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { AccountInfo, ChatModelInfo, ChatModesInfo } from "../api/pas";
+import { effortLabel, formatModelChipLabel, modelLogoKind } from "../state/chatOptions";
 import { ChatModeChip, ChatModelChip } from "./ComposerChips";
 
 const sampleModel: ChatModelInfo = {
@@ -38,6 +39,62 @@ const sampleAccount: AccountInfo = {
 };
 
 describe("ComposerChips", () => {
+  it("agy: cada modelo lleva el logo de su marca y el chip muestra la intensidad", () => {
+    expect(modelLogoKind("claude-opus-5-5", "Claude Opus 5.5", "antigravity")).toBe("claude");
+    expect(modelLogoKind("claude-sonnet-5-5", "Claude Sonnet 5.5", "antigravity")).toBe("claude");
+    expect(modelLogoKind("gpt-oss-120b", "GPT-OSS 120B", "antigravity")).toBe("codex");
+    expect(modelLogoKind("gemini-4-hydrogen", "Gemini 4 Hydrogen", "antigravity")).toBe("antigravity");
+    expect(modelLogoKind("gemini-pro-orchestrator", "Orchestrator (Carbon)", "claude")).toBe("antigravity");
+    expect(modelLogoKind("raro", "Raro", "command")).toBe("command");
+    expect(effortLabel("low", "Low")).toBe("Baja");
+    expect(effortLabel("xhigh", "Extra")).toBe("Máxima");
+    expect(effortLabel("turbo", "Turbo")).toBe("Turbo");
+
+    const agyModel: ChatModelInfo = {
+      config_id: "model",
+      current: "claude-opus-5-5",
+      options: [
+        { value: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" },
+        { value: "claude-opus-5-5", name: "Claude Opus 5.5" },
+      ],
+    };
+    const effort: ChatModelInfo = {
+      config_id: "thought_level",
+      current: "low",
+      options: [
+        { value: "low", name: "Low" },
+        { value: "high", name: "High" },
+      ],
+    };
+    expect(formatModelChipLabel({ model: agyModel, effort }, "Predeterminada", "agy")).toBe(
+      "Claude Opus 5.5 · Baja · Predeterminada",
+    );
+    const html = renderToStaticMarkup(
+      createElement(ChatModelChip, {
+        model: agyModel,
+        effort,
+        agentLogoKind: "antigravity",
+        fallbackLabel: "agy",
+        onSelectModel: vi.fn(),
+        onSelectEffort: vi.fn(),
+        onNewSessionWithOtherAccount: vi.fn(),
+      }),
+    );
+    expect(html).toContain("Claude Opus 5.5 · Baja");
+    // el logo del chip sigue al modelo actual (Claude), no al agente (agy)
+    expect(html).toContain("#D97757");
+    const geminiHtml = renderToStaticMarkup(
+      createElement(ChatModelChip, {
+        model: { ...agyModel, current: "gemini-4-hydrogen" },
+        agentLogoKind: "antigravity",
+        fallbackLabel: "agy",
+        onSelectModel: vi.fn(),
+        onNewSessionWithOtherAccount: vi.fn(),
+      }),
+    );
+    expect(geminiHtml).not.toContain("#D97757");
+  });
+
   it("renderiza etiqueta estática sin flecha cuando model o modes son null", () => {
     const modelHtml = renderToStaticMarkup(
       createElement(ChatModelChip, {

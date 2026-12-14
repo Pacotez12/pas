@@ -1074,12 +1074,15 @@ pub struct ChatModelInfo {
     pub options: Vec<ChatModelOption>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatOptions {
     #[serde(default)]
     pub modes: Option<ChatModesInfo>,
     #[serde(default)]
     pub model: Option<ChatModelInfo>,
+    /// Intensidad de razonamiento (opción ACP de categoría thought_level), si el agente la ofrece.
+    #[serde(default)]
+    pub effort: Option<ChatModelInfo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1092,6 +1095,9 @@ pub struct ChatSetModeParams {
 pub struct ChatSetModelParams {
     pub id: String,
     pub value: String,
+    /// Opción a cambiar; sin ella se cambia el modelo.
+    #[serde(default)]
+    pub config_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

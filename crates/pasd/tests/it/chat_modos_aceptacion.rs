@@ -173,14 +173,23 @@ async fn chips_del_compositor_modos_y_modelo() {
     assert_eq!(opts["model"]["config_id"], "model");
     assert_eq!(opts["model"]["current"], "opus");
     assert_eq!(opts["model"]["options"][1]["name"], "Sonnet 5.5");
+    assert_eq!(opts["effort"]["config_id"], "thought_level");
+    assert_eq!(opts["effort"]["current"], "high");
     let conv = s["conversation_id"].as_str().unwrap().to_string();
 
     // Cambiar modo y modelo.
     call(&m, "chat.set_mode", json!({ "id": id, "mode_id": "plan" })).await;
     call(&m, "chat.set_model", json!({ "id": id, "value": "sonnet" })).await;
+    call(
+        &m,
+        "chat.set_model",
+        json!({ "id": id, "config_id": "thought_level", "value": "low" }),
+    )
+    .await;
     let s = session_of(&m, &id).await;
     assert_eq!(s["chat_options"]["modes"]["current"], "plan");
     assert_eq!(s["chat_options"]["model"]["current"], "sonnet");
+    assert_eq!(s["chat_options"]["effort"]["current"], "low");
     let txt = fs::read_to_string(&log).unwrap();
     assert!(
         txt.contains(&format!("session/set_mode {conv} plan")),
@@ -190,6 +199,23 @@ async fn chips_del_compositor_modos_y_modelo() {
         txt.contains(&format!("session/set_config_option {conv} model sonnet")),
         "{txt}"
     );
+    assert!(
+        txt.contains(&format!(
+            "session/set_config_option {conv} thought_level low"
+        )),
+        "{txt}"
+    );
+    // Intensidad que el agente no ofrece: error claro y sin llamar al agente.
+    let bad = dispatch(
+        &m,
+        req(
+            "chat.set_model",
+            json!({ "id": id, "config_id": "thought_level", "value": "turbo" }),
+        ),
+    )
+    .await;
+    assert!(bad.error.expect("debió fallar").message.contains("turbo"));
+    assert!(!fs::read_to_string(&log).unwrap().contains("turbo"));
 
     // Modo que el agente no ofrece: error claro y sin llamar al agente.
     let bad = dispatch(
@@ -227,9 +253,16 @@ async fn chips_del_compositor_modos_y_modelo() {
         after.contains(&format!("session/set_config_option {conv} model sonnet")),
         "no se reaplicó el modelo: {txt}"
     );
+    assert!(
+        after.contains(&format!(
+            "session/set_config_option {conv} thought_level low"
+        )),
+        "no se reaplicó la intensidad: {txt}"
+    );
     let s2 = session_of(&m2, &new_id).await;
     assert_eq!(s2["chat_options"]["modes"]["current"], "plan");
     assert_eq!(s2["chat_options"]["model"]["current"], "sonnet");
+    assert_eq!(s2["chat_options"]["effort"]["current"], "low");
     let _ = dispatch(&m2, req("session.kill", json!({ "id": new_id }))).await;
 
     // Agente sin modos ni modelo: chat_options null y set_mode da error claro.

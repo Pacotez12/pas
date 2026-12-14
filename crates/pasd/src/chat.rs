@@ -75,6 +75,7 @@ enum ChatCommand {
         reply: oneshot::Sender<Result<ChatOptions, RpcError>>,
     },
     SetModel {
+        config_id: Option<String>,
         value: String,
         reply: oneshot::Sender<Result<(String, ChatOptions), RpcError>>,
     },
@@ -526,6 +527,36 @@ impl ChatSession {
                                     }
                                 }
                             }
+                            if let Some(ref effort_val) = prefs.effort_value
+                                && let Some(config_id) = initial_opts
+                                    .as_ref()
+                                    .and_then(|o| o.effort.as_ref())
+                                    .filter(|e| e.options.iter().any(|opt| &opt.value == effort_val))
+                                    .map(|e| e.config_id.clone())
+                            {
+                                match cx
+                                    .send_request(SetSessionConfigOptionRequest::new(
+                                        sid.clone(),
+                                        config_id,
+                                        SessionConfigOptionValue::from(SessionConfigValueId::new(
+                                            effort_val.clone(),
+                                        )),
+                                    ))
+                                    .block_task()
+                                    .await
+                                {
+                                    Ok(_) => {
+                                        if let Some(ref mut opts) = initial_opts
+                                            && let Some(ref mut effort) = opts.effort
+                                        {
+                                            effort.current = effort_val.clone();
+                                        }
+                                    }
+                                    Err(err) => {
+                                        tracing::warn!(%err, "no se pudo reaplicar la intensidad guardada al retomar");
+                                    }
+                                }
+                            }
                         }
                         if let Ok(mut guard) = driver_chat_options.lock() {
                             *guard = initial_opts;
@@ -658,10 +689,7 @@ impl ChatSession {
                                                         {
                                                             modes.current = mode_id;
                                                         }
-                                                        guard.clone().unwrap_or(ChatOptions {
-                                                            modes: None,
-                                                            model: None,
-                                                        })
+                                                        guard.clone().unwrap_or_default()
                                                     };
                                                     emit_chat_options_refresh(
                                                         &set_sink.session_id,
@@ -682,12 +710,12 @@ impl ChatSession {
                                             Ok(())
                                         });
                                     }
-                                    ChatCommand::SetModel { value, reply } => {
+                                    ChatCommand::SetModel { config_id: wanted_id, value, reply } => {
                                         let config_id = {
                                             let guard = fg_chat_options
                                                 .lock()
                                                 .expect("chat_options lock poisoned");
-                                            validate_model_change(guard.as_ref(), &value)
+                                            validate_model_change(guard.as_ref(), wanted_id.as_deref(), &value)
                                         };
                                         let config_id = match config_id {
                                             Ok(cid) => cid,
@@ -719,22 +747,25 @@ impl ChatSession {
                                                             .lock()
                                                             .expect("chat_options lock poisoned");
                                                         if let Some(ref mut opts) = *guard {
-                                                            if let Some(extracted) =
-                                                                extract_model(Some(
-                                                                    &resp.config_options,
-                                                                ))
-                                                            {
-                                                                opts.model = Some(extracted);
-                                                            } else if let Some(ref mut model) =
-                                                                opts.model
-                                                            {
-                                                                model.current = value;
+                                                            let fresh_model =
+                                                                extract_model(Some(&resp.config_options));
+                                                            let fresh_effort =
+                                                                extract_effort(Some(&resp.config_options));
+                                                            let target = if opts.effort.as_ref().is_some_and(|e| e.config_id == config_id) {
+                                                                &mut opts.effort
+                                                            } else {
+                                                                &mut opts.model
+                                                            };
+                                                            if let Some(t) = target.as_mut() {
+                                                                t.current = value;
+                                                            }
+                                                            // la respuesta trae la lista completa: otro modelo puede no tener intensidad
+                                                            if !resp.config_options.is_empty() {
+                                                                opts.model = fresh_model;
+                                                                opts.effort = fresh_effort;
                                                             }
                                                         }
-                                                        guard.clone().unwrap_or(ChatOptions {
-                                                            modes: None,
-                                                            model: None,
-                                                        })
+                                                        guard.clone().unwrap_or_default()
                                                     };
                                                     emit_chat_options_refresh(
                                                         &set_sink.session_id,
@@ -747,7 +778,7 @@ impl ChatSession {
                                                     let _ = reply.send(Err(RpcError {
                                                         code: ERR_INVALID_PARAMS,
                                                         message: format!(
-                                                            "No pude cambiar el modelo a \"{value}\": {err}. Elegí otro modelo o probá de nuevo."
+                                                            "No pude cambiar \"{config_id}\" a \"{value}\": {err}. Elegí otra opción o probá de nuevo."
                                                         ),
                                                     }));
                                                 }
@@ -870,7 +901,11 @@ impl ChatSession {
         })?
     }
 
-    pub async fn set_model(&self, value: String) -> Result<(String, ChatOptions), RpcError> {
+    pub async fn set_model(
+        &self,
+        config_id: Option<String>,
+        value: String,
+    ) -> Result<(String, ChatOptions), RpcError> {
         if matches!(*self.state_tx.borrow(), SessionState::Exited { .. }) {
             return Err(RpcError {
                 code: ERR_SESSION_EXITED,
@@ -883,7 +918,11 @@ impl ChatSession {
         let (tx, rx) = oneshot::channel();
         if self
             .cmd_tx
-            .send(ChatCommand::SetModel { value, reply: tx })
+            .send(ChatCommand::SetModel {
+                config_id,
+                value,
+                reply: tx,
+            })
             .is_err()
         {
             return Err(RpcError {
@@ -1168,6 +1207,7 @@ fn handle_session_update(
         SessionUpdate::ConfigOptionUpdate(upd) => {
             if let Some(opts_lock) = chat_options {
                 let next_model = extract_model(Some(&upd.config_options));
+                let next_effort = extract_effort(Some(&upd.config_options));
                 let next_mode_current = extract_mode_current(&upd.config_options);
                 let mut changed = false;
                 if let Ok(mut guard) = opts_lock.lock() {
@@ -1179,6 +1219,10 @@ fn handle_session_update(
                                 opts.model = Some(m);
                                 changed = true;
                             }
+                            if !upd.config_options.is_empty() && opts.effort != next_effort {
+                                opts.effort = next_effort.clone();
+                                changed = true;
+                            }
                             if let Some(ref mode_id) = next_mode_current
                                 && let Some(ref mut modes) = opts.modes
                                 && &modes.current != mode_id
@@ -1188,10 +1232,11 @@ fn handle_session_update(
                             }
                         }
                         None => {
-                            if next_model.is_some() {
+                            if next_model.is_some() || next_effort.is_some() {
                                 *guard = Some(ChatOptions {
                                     modes: None,
                                     model: next_model,
+                                    effort: next_effort,
                                 });
                                 changed = true;
                             }
@@ -1246,11 +1291,27 @@ fn extract_modes(modes: Option<SessionModeState>) -> Option<ChatModesInfo> {
 }
 
 fn extract_model(config_options: Option<&[SessionConfigOption]>) -> Option<ChatModelInfo> {
+    extract_select(config_options, SessionConfigOptionCategory::Model, "model")
+}
+
+fn extract_effort(config_options: Option<&[SessionConfigOption]>) -> Option<ChatModelInfo> {
+    extract_select(
+        config_options,
+        SessionConfigOptionCategory::ThoughtLevel,
+        "thought_level",
+    )
+}
+
+fn extract_select(
+    config_options: Option<&[SessionConfigOption]>,
+    category: SessionConfigOptionCategory,
+    fallback_id: &str,
+) -> Option<ChatModelInfo> {
     let list = config_options?;
     let opt = list
         .iter()
-        .find(|o| matches!(o.category, Some(SessionConfigOptionCategory::Model)))
-        .or_else(|| list.iter().find(|o| o.id.0.as_ref() == "model"))?;
+        .find(|o| o.category.as_ref() == Some(&category))
+        .or_else(|| list.iter().find(|o| o.id.0.as_ref() == fallback_id))?;
     let SessionConfigKind::Select(sel) = &opt.kind else {
         return None;
     };
@@ -1300,10 +1361,15 @@ fn build_chat_options(
 ) -> Option<ChatOptions> {
     let modes = extract_modes(modes);
     let model = extract_model(config_options);
-    if modes.is_none() && model.is_none() {
+    let effort = extract_effort(config_options);
+    if modes.is_none() && model.is_none() && effort.is_none() {
         None
     } else {
-        Some(ChatOptions { modes, model })
+        Some(ChatOptions {
+            modes,
+            model,
+            effort,
+        })
     }
 }
 
@@ -1331,11 +1397,24 @@ fn validate_mode_change(opts: Option<&ChatOptions>, mode_id: &str) -> Result<(),
     })
 }
 
-fn validate_model_change(opts: Option<&ChatOptions>, value: &str) -> Result<String, RpcError> {
-    let Some(model) = opts.and_then(|o| o.model.as_ref()) else {
+fn validate_model_change(
+    opts: Option<&ChatOptions>,
+    config_id: Option<&str>,
+    value: &str,
+) -> Result<String, RpcError> {
+    let target = match config_id {
+        Some(id) => opts.and_then(|o| {
+            [o.model.as_ref(), o.effort.as_ref()]
+                .into_iter()
+                .flatten()
+                .find(|m| m.config_id == id)
+        }),
+        None => opts.and_then(|o| o.model.as_ref()),
+    };
+    let Some(model) = target else {
         return Err(RpcError {
             code: ERR_INVALID_PARAMS,
-            message: "Este agente no permite cambiar el modelo desde pas. Usá la configuración propia del agente.".into(),
+            message: "Este agente no permite cambiar esa opción desde pas. Usá la configuración propia del agente.".into(),
         });
     };
     if model.options.iter().any(|o| o.value == value) {
@@ -1350,7 +1429,7 @@ fn validate_model_change(opts: Option<&ChatOptions>, value: &str) -> Result<Stri
     Err(RpcError {
         code: ERR_INVALID_PARAMS,
         message: format!(
-            "El agente no ofrece el modelo \"{value}\". Elegí uno disponible ({offered}) y probá de nuevo."
+            "El agente no ofrece \"{value}\". Elegí una opción disponible ({offered}) y probá de nuevo."
         ),
     })
 }

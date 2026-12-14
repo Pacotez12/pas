@@ -232,6 +232,7 @@ export interface ChatModelInfo {
 export interface ChatOptions {
   modes?: ChatModesInfo | null;
   model?: ChatModelInfo | null;
+  effort?: ChatModelInfo | null;
 }
 
 export interface GitIdentity {
@@ -955,10 +956,10 @@ export const api = {
       method: "chat.set_mode",
       params: { id, mode_id: modeId },
     }),
-  chatSetModel: (id: string, value: string) =>
+  chatSetModel: (id: string, value: string, configId?: string) =>
     invoke<ChatOptions>("pas_rpc", {
       method: "chat.set_model",
-      params: { id, value },
+      params: configId ? { id, value, config_id: configId } : { id, value },
     }),
   trustGet: (projectId: string, agent: AgentKind) =>
     invoke<{ granted: boolean | null }>("trust_get", { projectId, agent }),

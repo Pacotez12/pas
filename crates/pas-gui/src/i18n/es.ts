@@ -314,6 +314,13 @@ export const es = {
     hideDiff: "Ocultar diff",
     askPermissionChip: "Pide permiso",
     modelMenuTitle: "MODELO",
+    effortMenuTitle: "INTENSIDAD",
+    effortLabels: {
+      low: "Baja",
+      medium: "Media",
+      high: "Alta",
+      xhigh: "Máxima",
+    } as Record<string, string>,
     modeMenuTitle: "QUÉ PUEDE HACER SIN PREGUNTARTE",
     accountLockedNote: (name: string) =>
       `Cuenta: ${name} · no se cambia en una conversación abierta`,

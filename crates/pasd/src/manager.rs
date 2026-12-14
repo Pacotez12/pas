@@ -732,6 +732,9 @@ impl Manager {
                     .store
                     .chat_prefs_set_model(&info.id, &model.config_id, &model.current);
             }
+            if let Some(ref effort) = opts.effort {
+                let _ = self.store.chat_prefs_set_effort(&info.id, &effort.current);
+            }
         }
         if let Ok(bytes) = serde_json::to_vec_pretty(&meta) {
             let _ = write_file_atomic(&dir.join("meta.json"), &bytes);

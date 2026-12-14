@@ -208,3 +208,14 @@ html.pas-reduced-motion .pas-composer-menu {
   transition: opacity 150ms ease;
   transform: none;
 }
+
+/* Intensidad: control segmentado de Ajustes, a lo ancho del menú */
+.pas-composer-menu-seg {
+  display: flex;
+  margin: 0 10px 6px;
+}
+
+.pas-composer-menu-seg .pas-seg-opt {
+  flex: 1 1 0;
+  min-width: 0;
+}
