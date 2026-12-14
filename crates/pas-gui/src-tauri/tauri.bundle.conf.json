@@ -13,6 +13,10 @@
         "files": {
           "/usr/bin/pasd": "../../../target/bundle-bin/pasd",
           "/usr/bin/pas": "../../../target/bundle-bin/pas"
+        },
+        "compression": {
+          "type": "xz",
+          "level": 9
         }
       },
       "deb": {
