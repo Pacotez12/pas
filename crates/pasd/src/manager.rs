@@ -15,14 +15,13 @@ use pas_core::protocol::{
     ERR_INVALID_PARAMS, ERR_NO_CHECKPOINTS, ERR_NOT_A_GIT_REPO, ERR_PERMISSION_NOT_FOUND,
     ERR_SESSION_ACCOUNT_MISSING, ERR_SESSION_EXITED, ERR_SESSION_NOT_FOUND, ERR_SESSION_RUNNING,
     ERR_SPAWN_FAILED, ERR_WAIT_TIMEOUT, ERR_WRONG_SESSION_MODE, EVENT_AGENTS_UPDATE_OUTPUT,
-    EVENT_CHECKPOINT_CHANGED, EVENT_NOTES_CHANGED, EVENT_QUOTA_CHANGED, EVENT_QUOTA_WARNING,
-    EVENT_POWER_CHANGED,
-    EVENT_SESSION_CREATED, EVENT_SESSION_FOCUS_REQUEST, EVENT_SESSION_REMOVED, EVENT_SESSION_STATE,
-    GuiFocusParams, KeybindingsReadResult, Mode, NotesChangedEvent, NotesCreateParams,
-    NotesUpdateParams, Notification, NotifyStatusResult, PlaceRef, QuickInfo, QuickOpenResult,
-    QuotaAccountError, QuotaRefreshNowResult, QuotaReportParams, RpcError, SessionCreatedEvent,
-    SessionFocusRequestEvent, SessionInfo, SessionKind, SessionRemovedEvent, SessionState,
-    SessionStateEvent, SetupConfig, SetupGetParams, SetupGetResult, SetupRetryParams,
+    EVENT_CHECKPOINT_CHANGED, EVENT_NOTES_CHANGED, EVENT_POWER_CHANGED, EVENT_QUOTA_CHANGED,
+    EVENT_QUOTA_WARNING, EVENT_SESSION_CREATED, EVENT_SESSION_FOCUS_REQUEST, EVENT_SESSION_REMOVED,
+    EVENT_SESSION_STATE, GuiFocusParams, KeybindingsReadResult, Mode, NotesChangedEvent,
+    NotesCreateParams, NotesUpdateParams, Notification, NotifyStatusResult, PlaceRef, QuickInfo,
+    QuickOpenResult, QuotaAccountError, QuotaRefreshNowResult, QuotaReportParams, RpcError,
+    SessionCreatedEvent, SessionFocusRequestEvent, SessionInfo, SessionKind, SessionRemovedEvent,
+    SessionState, SessionStateEvent, SetupConfig, SetupGetParams, SetupGetResult, SetupRetryParams,
     SetupSaveParams, SetupSessionParams, SetupSource, SetupState, SetupTrustParams,
     SetupTrustRequired, WorkerControlParams, WorktreeCreateParams, WorktreeState,
 };
@@ -37,11 +36,11 @@ use crate::accounts;
 use crate::acp::{self, AcpEnv, AcpError};
 use crate::checkpoint::{self, ChangeEffect, CheckpointError, Phase};
 use crate::config::{Config, KeepAwakeMode};
-use crate::power::PowerInhibitor;
 use crate::gitdiff::{self, GitDiffError};
 use crate::notes;
 use crate::notify::{FocusState, NoopNotifier, Notifier, NotifyGate, WaitingNotice};
 use crate::open::{Launcher, OpenEnv, SystemLauncher};
+use crate::power::PowerInhibitor;
 use crate::quota::{
     self, CODEX_IDLE_POLL_INTERVAL, CODEX_POLL_INTERVAL, QuotaService, QuotaTracker, QuotaUpdate,
 };
@@ -922,21 +921,39 @@ impl Manager {
     fn schedule_account_switch(&self, session_id: &str) {
         let to = self.next_account_for_session(session_id);
         let Some(to) = to else { return };
-        let Ok(mut pending) = self.account_switch_pending.lock() else { return };
-        if !pending.insert(session_id.to_string()) { return; }
-        let from = self.get(session_id).ok().and_then(|s| s.info().account_id).unwrap_or_default();
+        let Ok(mut pending) = self.account_switch_pending.lock() else {
+            return;
+        };
+        if !pending.insert(session_id.to_string()) {
+            return;
+        }
+        let from = self
+            .get(session_id)
+            .ok()
+            .and_then(|s| s.info().account_id)
+            .unwrap_or_default();
         let deadline_ms = crate::quota::now_unix_millis().saturating_add(5_000) as u64;
         let _ = self.events_tx.send(Notification::new(
             pas_core::protocol::EVENT_ACCOUNT_SWITCH_PENDING,
             json!({ "session_id": session_id, "from": from, "to": to, "deadline_ms": deadline_ms }),
         ));
-        let Some(mgr) = self.self_weak.upgrade() else { return };
+        let Some(mgr) = self.self_weak.upgrade() else {
+            return;
+        };
         let session_id = session_id.to_string();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(5)).await;
-            let should_run = mgr.account_switch_pending.lock().ok().is_some_and(|p| p.contains(&session_id));
-            if !should_run { return; }
-            if let Ok(mut pending) = mgr.account_switch_pending.lock() { pending.remove(&session_id); }
+            let should_run = mgr
+                .account_switch_pending
+                .lock()
+                .ok()
+                .is_some_and(|p| p.contains(&session_id));
+            if !should_run {
+                return;
+            }
+            if let Ok(mut pending) = mgr.account_switch_pending.lock() {
+                pending.remove(&session_id);
+            }
             match mgr.switch_account(&session_id, &to).await {
                 Ok(_) => {}
                 Err(error) => {
@@ -1004,8 +1021,18 @@ impl Manager {
         if self.quota_out(session_id).is_none() {
             return Err(RpcError { code: ERR_INVALID_PARAMS, message: "La sesión todavía no agotó la cuota. Esperá el aviso de cuota y volvé a intentar.".into() });
         }
-        let account = self.store.get_account(account_id).map_err(store_error_to_rpc)?;
-        let agent = old.agent().or_else(|| old_info.command.first().and_then(|c| Path::new(c).file_name()).and_then(|n| n.to_str()).and_then(AgentKind::parse));
+        let account = self
+            .store
+            .get_account(account_id)
+            .map_err(store_error_to_rpc)?;
+        let agent = old.agent().or_else(|| {
+            old_info
+                .command
+                .first()
+                .and_then(|c| Path::new(c).file_name())
+                .and_then(|n| n.to_str())
+                .and_then(AgentKind::parse)
+        });
         if Some(account.agent) != agent {
             return Err(RpcError { code: ERR_INVALID_PARAMS, message: "La cuenta elegida no pertenece al mismo agente. Elegí otra cuenta del agente de esta sesión.".into() });
         }
@@ -1016,15 +1043,24 @@ impl Manager {
         if let Ok(mut used) = self.account_switch_used.lock() {
             let chain = used.remove(session_id).unwrap_or_default();
             let mut chain = chain;
-            if let Some(current) = old_info.account_id { chain.insert(current); }
+            if let Some(current) = old_info.account_id {
+                chain.insert(current);
+            }
             chain.insert(account_id.to_string());
             used.insert(session.info().id.clone(), chain);
         }
-        let _ = session.wait(pas_core::protocol::WaitUntil::Idle, Duration::from_secs(60)).await;
+        let _ = session
+            .wait(pas_core::protocol::WaitUntil::Idle, Duration::from_secs(60))
+            .await;
         if session.info().mode == pas_core::protocol::Mode::Chat {
-            session.chat_prompt("Seguí con lo que estabas haciendo.".to_string()).map_err(session_error_to_rpc)?;
+            session
+                .chat_prompt("Seguí con lo que estabas haciendo.".to_string())
+                .map_err(session_error_to_rpc)?;
         } else {
-            session.send("Seguí con lo que estabas haciendo.", true).await.map_err(session_error_to_rpc)?;
+            session
+                .send("Seguí con lo que estabas haciendo.", true)
+                .await
+                .map_err(session_error_to_rpc)?;
         }
         let _ = self.events_tx.send(Notification::new(
             pas_core::protocol::EVENT_ACCOUNT_SWITCH_DONE,
@@ -2590,6 +2626,10 @@ impl Manager {
         &self.store
     }
 
+    pub fn store_arc(&self) -> Arc<Store> {
+        Arc::clone(&self.store)
+    }
+
     pub fn accounts_dir(&self) -> Option<&Path> {
         self.accounts_dir.as_deref()
     }
@@ -3449,7 +3489,9 @@ impl Manager {
         if !info.restored && self.quota_out(id).is_none() {
             return Err(RpcError {
                 code: ERR_INVALID_PARAMS,
-                message: "Solo podés reanudar una sesión restaurada o una sesión que agotó la cuota.".into(),
+                message:
+                    "Solo podés reanudar una sesión restaurada o una sesión que agotó la cuota."
+                        .into(),
             });
         }
         if !info.cwd.is_dir() {
@@ -3641,7 +3683,10 @@ impl Manager {
                     self.set_quota_out(&info.id, out);
                 }
                 info.quota_out = self.quota_out(&info.id);
-                info.next_account = info.quota_out.as_ref().and_then(|_| self.next_account_for_session(&info.id));
+                info.next_account = info
+                    .quota_out
+                    .as_ref()
+                    .and_then(|_| self.next_account_for_session(&info.id));
                 info
             })
             .filter(|info| include_quick || info.kind != SessionKind::Quick)

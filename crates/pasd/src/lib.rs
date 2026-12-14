@@ -1,6 +1,6 @@
+pub mod account_switch;
 pub mod accounts;
 pub mod acp;
-pub mod account_switch;
 pub mod adoption;
 pub mod agent_trust;
 pub mod agents_version;
@@ -26,6 +26,7 @@ pub mod ports;
 pub mod power;
 pub mod pr;
 pub mod proctree;
+pub mod project_ops;
 pub mod quota;
 pub mod recurring;
 pub mod remote;

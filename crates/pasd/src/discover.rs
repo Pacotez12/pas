@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use pas_core::protocol::{AgentKind, DiscoveredAccount, DiscoveredProject};
@@ -13,7 +14,7 @@ pub const DEFAULT_MAX_RESULTS: usize = 200;
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
 pub const DEFAULT_MAX_DEPTH: usize = 3;
 
-const SKIP_DIR_NAMES: &[&str] = &[".git", "node_modules", "target", "build"];
+const SKIP_DIR_NAMES: &[&str] = &[".git", "node_modules", "target", "build", "workspaces"];
 
 pub fn discover_projects(
     store: &Store,
@@ -64,6 +65,7 @@ pub fn discover_projects_fs(
         Some(dirs) => dirs
             .iter()
             .map(|d| expand_tilde_with_home(d, home.as_deref()))
+            .filter(|d| !d.file_name().is_some_and(|n| n == "workspaces"))
             .collect(),
         None => match home.as_deref() {
             Some(h) => vec![
@@ -99,7 +101,10 @@ pub fn discover_projects_fs(
         }
 
         if canon.join(".git").exists() {
-            if !added.contains(&canon) && found_paths.insert(canon.clone()) {
+            if !added.contains(&canon)
+                && found_paths.insert(canon.clone())
+                && is_user_project(&canon)
+            {
                 let name = canon
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
@@ -110,10 +115,12 @@ pub fn discover_projects_fs(
                 } else {
                     None
                 };
+                let last_commit_at = last_commit_at(&canon);
                 results.push(DiscoveredProject {
                     name,
                     path: canon,
                     remote_key,
+                    last_commit_at,
                 });
             }
             continue;
@@ -138,7 +145,9 @@ pub fn discover_projects_fs(
             }
             let file_name = entry.file_name();
             if let Some(name) = file_name.to_str()
-                && SKIP_DIR_NAMES.contains(&name)
+                && (SKIP_DIR_NAMES.contains(&name)
+                    || name.starts_with('.')
+                    || name.starts_with(".orca-prepar"))
             {
                 continue;
             }
@@ -147,12 +156,56 @@ pub fn discover_projects_fs(
     }
 
     results.sort_by(|a, b| {
-        a.name
-            .to_lowercase()
-            .cmp(&b.name.to_lowercase())
+        b.last_commit_at
+            .cmp(&a.last_commit_at)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
             .then_with(|| a.path.cmp(&b.path))
     });
     results
+}
+
+fn git_output(repo: &Path, args: &[&str]) -> Option<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .output()
+        .ok()?;
+    let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    output
+        .status
+        .success()
+        .then_some(value)
+        .filter(|v| !v.is_empty())
+}
+
+fn last_commit_at(repo: &Path) -> Option<u64> {
+    git_output(repo, &["log", "-1", "--format=%ct"]).and_then(|v| v.parse().ok())
+}
+
+fn is_user_project(repo: &Path) -> bool {
+    let remote = git_output(repo, &["config", "--get", "remote.origin.url"])
+        .unwrap_or_default()
+        .to_lowercase();
+    if remote.contains("github.com/flutter/flutter") {
+        return false;
+    }
+    let email = git_output(repo, &["config", "--local", "--get", "user.email"]);
+    let Some(email) = email.filter(|v| !v.is_empty()) else {
+        return true;
+    };
+    git_output(
+        repo,
+        &[
+            "log",
+            "-1",
+            "--author",
+            &email,
+            "--since=90 days ago",
+            "--format=%H",
+        ],
+    )
+    .is_some()
 }
 
 pub fn discover_accounts(

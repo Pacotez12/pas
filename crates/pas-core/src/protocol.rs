@@ -83,6 +83,11 @@ pub const METHOD_WORKTREE_FETCH: &str = "worktree.fetch";
 pub const METHOD_OPEN_PATH: &str = "open.path";
 pub const METHOD_OPEN_EXISTS: &str = "open.exists";
 pub const METHOD_PROJECT_DISCOVER: &str = "project.discover";
+pub const METHOD_PROJECT_CLONE: &str = "project.clone";
+pub const METHOD_PROJECT_CREATE: &str = "project.create";
+pub const METHOD_GITHUB_LIST: &str = "github.list";
+pub const METHOD_WORKTREE_FROM_PR: &str = "worktree.from_pr";
+pub const METHOD_WORKTREE_FROM_ISSUE: &str = "worktree.from_issue";
 pub const METHOD_ACCOUNT_DISCOVER: &str = "account.discover";
 pub const METHOD_QUICK_OPEN: &str = "quick.open";
 pub const METHOD_QUICK_NEW: &str = "quick.new";
@@ -1292,6 +1297,57 @@ pub struct DiscoveredProject {
     pub path: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_commit_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectCloneParams {
+    pub url: String,
+    pub dest: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectCreateParams {
+    pub name: String,
+    pub dest: PathBuf,
+    #[serde(default)]
+    pub git_init: bool,
+    #[serde(default)]
+    pub github_private: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GithubListParams {
+    pub project_id: String,
+    pub kind: String,
+    #[serde(default)]
+    pub query: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GithubItem {
+    pub number: u64,
+    pub title: String,
+    pub author: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    pub url: String,
+    pub updated: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeFromParams {
+    pub project_id: String,
+    pub number: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeFromIssueResult {
+    pub worktree: WorktreeInfo,
+    pub title: String,
+    pub body: String,
+    pub first_message: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

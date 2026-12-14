@@ -3,42 +3,43 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use pas_core::protocol::{
-    AccountAddParams, AccountOrderParams, AccountRemoveParams, AccountRenameParams, AccountUpdateParams,
-    AcpInstallParams, AgentsUpdateParams, ChatPermissionParams, ChatPromptParams,
-    ChatSetModeParams, ChatSetModelParams, CheckpointListParams, CheckpointSeqParams,
-    ClaudeConversationsParams, CreateParams, CreateResult, DiffGetParams,
+    AccountAddParams, AccountOrderParams, AccountRemoveParams, AccountRenameParams,
+    AccountUpdateParams, AcpInstallParams, AgentsUpdateParams, ChatPermissionParams,
+    ChatPromptParams, ChatSetModeParams, ChatSetModelParams, CheckpointListParams,
+    CheckpointSeqParams, ClaudeConversationsParams, CreateParams, CreateResult, DiffGetParams,
     ERR_ACCOUNT_ALREADY_EXISTS, ERR_ACCOUNT_DIR_INVALID, ERR_ACCOUNT_NOT_FOUND,
     ERR_GROUP_ALREADY_EXISTS, ERR_GROUP_NOT_FOUND, ERR_HOOKS_CONFIG_INVALID, ERR_INVALID_PARAMS,
     ERR_METHOD_NOT_FOUND, ERR_NOT_A_GIT_REPO, ERR_PROJECT_ALREADY_EXISTS, ERR_PROJECT_NOT_FOUND,
-    ERR_WORKTREE_NOT_FOUND, ExternalResumeParams, GroupCreateParams, GroupRenameParams,
-    GuiFocusParams, HookParams, IdParams, InputParams, KeybindingsWriteParams, ListParams,
-    METHOD_ACCOUNT_ADD, METHOD_ACCOUNT_DISCOVER, METHOD_ACCOUNT_INSTALL_HOOKS, METHOD_ACCOUNT_LIST,
-    METHOD_ACCOUNT_ORDER, METHOD_ACCOUNT_ORDER_GET, METHOD_ACCOUNT_REMOVE, METHOD_ACCOUNT_RENAME, METHOD_ACCOUNT_UNINSTALL_HOOKS,
-    METHOD_ACCOUNT_UPDATE, METHOD_ACP_INSTALL, METHOD_ACP_STATUS, METHOD_AGENTS_UPDATE,
-    METHOD_AGENTS_VERSIONS, METHOD_CHAT_CANCEL, METHOD_CHAT_HISTORY, METHOD_CHAT_PERMISSION,
-    METHOD_CHAT_PROMPT, METHOD_CHAT_SET_MODE, METHOD_CHAT_SET_MODEL, METHOD_CHAT_TERMINAL_COMMAND,
+    ERR_WORKTREE_NOT_FOUND, ExternalResumeParams, GithubListParams, GroupCreateParams,
+    GroupRenameParams, GuiFocusParams, HookParams, IdParams, InputParams, KeybindingsWriteParams,
+    ListParams, METHOD_ACCOUNT_ADD, METHOD_ACCOUNT_DISCOVER, METHOD_ACCOUNT_INSTALL_HOOKS,
+    METHOD_ACCOUNT_LIST, METHOD_ACCOUNT_ORDER, METHOD_ACCOUNT_ORDER_GET, METHOD_ACCOUNT_REMOVE,
+    METHOD_ACCOUNT_RENAME, METHOD_ACCOUNT_UNINSTALL_HOOKS, METHOD_ACCOUNT_UPDATE,
+    METHOD_ACP_INSTALL, METHOD_ACP_STATUS, METHOD_AGENTS_UPDATE, METHOD_AGENTS_VERSIONS,
+    METHOD_CHAT_CANCEL, METHOD_CHAT_HISTORY, METHOD_CHAT_PERMISSION, METHOD_CHAT_PROMPT,
+    METHOD_CHAT_SET_MODE, METHOD_CHAT_SET_MODEL, METHOD_CHAT_TERMINAL_COMMAND,
     METHOD_CHECKPOINT_LIST, METHOD_CHECKPOINT_NOTE, METHOD_CHECKPOINT_PLAN,
     METHOD_CHECKPOINT_RESTORE, METHOD_CLAUDE_CONVERSATIONS, METHOD_CONFIG_READ_KEYBINDINGS,
     METHOD_CONFIG_WRITE_KEYBINDINGS, METHOD_CONVERSATION_ADOPT, METHOD_DAEMON_PING,
-    METHOD_DIFF_GET, METHOD_EXTERNAL_LIST, METHOD_EXTERNAL_RESUME, METHOD_GROUP_CREATE,
-    METHOD_GROUP_LIST, METHOD_GROUP_RENAME, METHOD_GUI_FOCUS, METHOD_NOTES_CREATE,
-    METHOD_NOTES_DELETE, METHOD_NOTES_DELETE_SENT, METHOD_NOTES_LIST, METHOD_NOTES_MARK_SENT,
-    METHOD_NOTES_UPDATE, METHOD_NOTIFY_STATUS, METHOD_OPEN_EXISTS, METHOD_OPEN_PATH,
-    METHOD_PORTS_GET, METHOD_PORTS_SET, METHOD_PORTS_UNWATCH, METHOD_PORTS_WATCH,
-    METHOD_POWER_STATUS,
-    METHOD_PROJECT_ADD, METHOD_PROJECT_DISCOVER, METHOD_PROJECT_LIST, METHOD_PROJECT_MOVE,
-    METHOD_PROJECT_REMOVE, METHOD_PROJECT_RENAME, METHOD_PROJECT_UNPIN, METHOD_QUICK_LIST,
-    METHOD_QUICK_NEW, METHOD_QUICK_OPEN, METHOD_QUOTA_LIST, METHOD_QUOTA_REFRESH,
-    METHOD_QUOTA_REFRESH_NOW, METHOD_QUOTA_REFRESH_STATE, METHOD_QUOTA_REPORT,
-    METHOD_RECURRING_CREATE, METHOD_RECURRING_DELETE, METHOD_RECURRING_LIST,
-    METHOD_RECURRING_PREVIEW, METHOD_RECURRING_RUN_NOW, METHOD_RECURRING_SET_ENABLED,
-    METHOD_RECURRING_SKIP_NEXT, METHOD_RECURRING_TRY, METHOD_RECURRING_UPDATE,
-    METHOD_RECURRING_WEEK, METHOD_REPO_ASSOCIATE, METHOD_REPO_GH_ACCOUNTS, METHOD_REPO_GH_REPOS,
-    METHOD_REPO_INSPECT, METHOD_SESSION_CREATE, METHOD_SESSION_HOOK, METHOD_SESSION_INPUT,
-    METHOD_SESSION_KEEP, METHOD_SESSION_KILL, METHOD_SESSION_LIST, METHOD_SESSION_READ,
-    METHOD_SESSION_REMOVE, METHOD_SESSION_RENAME, METHOD_SESSION_RESIZE, METHOD_SESSION_RESUME,
-    METHOD_SESSION_SWITCH_ACCOUNT, METHOD_SESSION_CANCEL_ACCOUNT_SWITCH,
-    METHOD_SESSION_SEND, METHOD_SESSION_SNAPSHOT, METHOD_SESSION_TO_CHAT, METHOD_SESSION_WAIT,
+    METHOD_DIFF_GET, METHOD_EXTERNAL_LIST, METHOD_EXTERNAL_RESUME, METHOD_GITHUB_LIST,
+    METHOD_GROUP_CREATE, METHOD_GROUP_LIST, METHOD_GROUP_RENAME, METHOD_GUI_FOCUS,
+    METHOD_NOTES_CREATE, METHOD_NOTES_DELETE, METHOD_NOTES_DELETE_SENT, METHOD_NOTES_LIST,
+    METHOD_NOTES_MARK_SENT, METHOD_NOTES_UPDATE, METHOD_NOTIFY_STATUS, METHOD_OPEN_EXISTS,
+    METHOD_OPEN_PATH, METHOD_PORTS_GET, METHOD_PORTS_SET, METHOD_PORTS_UNWATCH, METHOD_PORTS_WATCH,
+    METHOD_POWER_STATUS, METHOD_PROJECT_ADD, METHOD_PROJECT_CLONE, METHOD_PROJECT_CREATE,
+    METHOD_PROJECT_DISCOVER, METHOD_PROJECT_LIST, METHOD_PROJECT_MOVE, METHOD_PROJECT_REMOVE,
+    METHOD_PROJECT_RENAME, METHOD_PROJECT_UNPIN, METHOD_QUICK_LIST, METHOD_QUICK_NEW,
+    METHOD_QUICK_OPEN, METHOD_QUOTA_LIST, METHOD_QUOTA_REFRESH, METHOD_QUOTA_REFRESH_NOW,
+    METHOD_QUOTA_REFRESH_STATE, METHOD_QUOTA_REPORT, METHOD_RECURRING_CREATE,
+    METHOD_RECURRING_DELETE, METHOD_RECURRING_LIST, METHOD_RECURRING_PREVIEW,
+    METHOD_RECURRING_RUN_NOW, METHOD_RECURRING_SET_ENABLED, METHOD_RECURRING_SKIP_NEXT,
+    METHOD_RECURRING_TRY, METHOD_RECURRING_UPDATE, METHOD_RECURRING_WEEK, METHOD_REPO_ASSOCIATE,
+    METHOD_REPO_GH_ACCOUNTS, METHOD_REPO_GH_REPOS, METHOD_REPO_INSPECT,
+    METHOD_SESSION_CANCEL_ACCOUNT_SWITCH, METHOD_SESSION_CREATE, METHOD_SESSION_HOOK,
+    METHOD_SESSION_INPUT, METHOD_SESSION_KEEP, METHOD_SESSION_KILL, METHOD_SESSION_LIST,
+    METHOD_SESSION_READ, METHOD_SESSION_REMOVE, METHOD_SESSION_RENAME, METHOD_SESSION_RESIZE,
+    METHOD_SESSION_RESUME, METHOD_SESSION_SEND, METHOD_SESSION_SNAPSHOT,
+    METHOD_SESSION_SWITCH_ACCOUNT, METHOD_SESSION_TO_CHAT, METHOD_SESSION_WAIT,
     METHOD_SETUP_CANCEL, METHOD_SETUP_CONVERT_ORCA_YAML, METHOD_SETUP_GET, METHOD_SETUP_RETRY,
     METHOD_SETUP_SAVE, METHOD_SETUP_SKIP_AND_START, METHOD_SETUP_TEST, METHOD_SETUP_TRUST,
     METHOD_SSH_ANSWER, METHOD_SSH_ASKPASS, METHOD_SSH_CONNECT, METHOD_SSH_DISCONNECT,
@@ -48,21 +49,22 @@ use pas_core::protocol::{
     METHOD_SSH_TUNNEL_STOP, METHOD_SSH_UPLOAD, METHOD_TERMINAL_IMPORT_APPLY,
     METHOD_TERMINAL_IMPORT_PREVIEW, METHOD_TERMINAL_SETTINGS, METHOD_USAGE_QUERY,
     METHOD_USAGE_RESCAN, METHOD_WORKER_AUTO_CLOSE, METHOD_WORKER_KEEP_OPEN,
-    METHOD_WORKTREE_BRANCHES, METHOD_WORKTREE_CREATE, METHOD_WORKTREE_FETCH, METHOD_WORKTREE_LIST,
+    METHOD_WORKTREE_BRANCHES, METHOD_WORKTREE_CREATE, METHOD_WORKTREE_FETCH,
+    METHOD_WORKTREE_FROM_ISSUE, METHOD_WORKTREE_FROM_PR, METHOD_WORKTREE_LIST,
     METHOD_WORKTREE_MERGE, METHOD_WORKTREE_REMOVE, METHOD_WORKTREE_SUGGEST_BRANCH,
     NotesCreateParams, NotesDeleteSentParams, NotesIdParams, NotesListParams, NotesMarkSentParams,
     NotesUpdateParams, OpenExistsParams, OpenPathParams, PingResult, PortsGetParams,
-    PortsSetParams, PortsUnwatchParams, PortsWatchParams, ProjectAddParams, ProjectMoveParams,
-    ProjectRenameParams, QuickListParams, QuickPlaceParams, QuotaRefreshStateParams,
-    QuotaReportParams, ReadParams, ReadResult, RepoAssociateParams, RepoGhReposParams, Request,
-    ResizeParams, Response, ResumeParams, RpcError, SendParams, SendResult, SessionRenameParams,
-    SwitchAccountParams,
-    SetupGetParams, SetupRetryParams, SetupSaveParams, SetupSessionParams, SetupTrustParams,
-    SnapshotResult, SshAnswerParams, SshAskpassParams, SshAskpassResult, SshHostAddParams,
-    SshHostUpdateParams, SshOpenVscodeParams, SshTerminalOpenParams, SshTunnelAddParams,
-    SshTunnelIdParams, SshUploadParams, TerminalImportApplyParams, UsageQueryParams,
-    UsageRescanParams, WaitParams, WorkerControlParams, WorktreeBranchesParams,
-    WorktreeCreateParams, WorktreeFetchParams, WorktreeListParams, WorktreeRemoveParams,
+    PortsSetParams, PortsUnwatchParams, PortsWatchParams, ProjectAddParams, ProjectCloneParams,
+    ProjectCreateParams, ProjectMoveParams, ProjectRenameParams, QuickListParams, QuickPlaceParams,
+    QuotaRefreshStateParams, QuotaReportParams, ReadParams, ReadResult, RepoAssociateParams,
+    RepoGhReposParams, Request, ResizeParams, Response, ResumeParams, RpcError, SendParams,
+    SendResult, SessionRenameParams, SetupGetParams, SetupRetryParams, SetupSaveParams,
+    SetupSessionParams, SetupTrustParams, SnapshotResult, SshAnswerParams, SshAskpassParams,
+    SshAskpassResult, SshHostAddParams, SshHostUpdateParams, SshOpenVscodeParams,
+    SshTerminalOpenParams, SshTunnelAddParams, SshTunnelIdParams, SshUploadParams,
+    SwitchAccountParams, TerminalImportApplyParams, UsageQueryParams, UsageRescanParams,
+    WaitParams, WorkerControlParams, WorktreeBranchesParams, WorktreeCreateParams,
+    WorktreeFetchParams, WorktreeFromParams, WorktreeListParams, WorktreeRemoveParams,
     WorktreeSuggestBranchParams,
 };
 use serde::de::DeserializeOwned;
@@ -75,6 +77,7 @@ use crate::discover;
 use crate::hooks_install::HooksInstallError;
 use crate::manager::{Manager, session_error_to_rpc};
 use crate::open;
+use crate::project_ops;
 use crate::ssh::ssh_error_to_rpc;
 use crate::store::StoreError;
 use crate::worktree;
@@ -119,9 +122,14 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
         }
         METHOD_ACCOUNT_ORDER_GET => {
             #[derive(serde::Deserialize)]
-            struct Params { agent: pas_core::protocol::AgentKind }
+            struct Params {
+                agent: pas_core::protocol::AgentKind,
+            }
             let params: Params = parse_params(req.params)?;
-            let accounts = mgr.store().account_order(params.agent).map_err(store_error_to_rpc)?;
+            let accounts = mgr
+                .store()
+                .account_order(params.agent)
+                .map_err(store_error_to_rpc)?;
             Ok(json!({ "agent": params.agent, "accounts": accounts }))
         }
         "config.appearance_get" => {
@@ -144,7 +152,9 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
             mgr.set_quota_warn_percent(settings.quota_warn_percent as f32);
             Ok(json!({ "settings": settings, "path": path }))
         }
-        METHOD_POWER_STATUS => Ok(serde_json::to_value(mgr.power_status()).unwrap_or_else(|_| json!({}))),
+        METHOD_POWER_STATUS => {
+            Ok(serde_json::to_value(mgr.power_status()).unwrap_or_else(|_| json!({})))
+        }
         "git.identity" => {
             #[derive(serde::Deserialize)]
             struct Params {
@@ -944,7 +954,9 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
         }
         METHOD_SESSION_SWITCH_ACCOUNT => {
             let params: SwitchAccountParams = parse_params(req.params)?;
-            let session = mgr.switch_account(&params.session_id, &params.account).await?;
+            let session = mgr
+                .switch_account(&params.session_id, &params.account)
+                .await?;
             Ok(json!({ "id": session.info().id }))
         }
         METHOD_SESSION_CANCEL_ACCOUNT_SWITCH => {
@@ -1037,6 +1049,59 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
                 .add_project(&params.path, params.name.as_deref())
                 .map_err(store_error_to_rpc)?;
             ok_json(project)
+        }
+        METHOD_PROJECT_CLONE => {
+            let params: ProjectCloneParams = parse_params(req.params)?;
+            let store = mgr.store_arc();
+            let project = tokio::task::spawn_blocking(move || {
+                project_ops::clone_project(&store, params)
+            })
+            .await
+            .map_err(|error| RpcError {
+                code: -32603,
+                message: format!(
+                    "No se pudo clonar el proyecto en segundo plano: {error}. Volvé a intentar."
+                ),
+            })?
+            .map_err(project_ops_error_to_rpc)?;
+            ok_json(project)
+        }
+        METHOD_PROJECT_CREATE => {
+            let params: ProjectCreateParams = parse_params(req.params)?;
+            let store = mgr.store_arc();
+            let project = tokio::task::spawn_blocking(move || {
+                project_ops::create_project(&store, params)
+            })
+            .await
+            .map_err(|error| RpcError {
+                code: -32603,
+                message: format!(
+                    "No se pudo crear el proyecto en segundo plano: {error}. Volvé a intentar."
+                ),
+            })?
+            .map_err(project_ops_error_to_rpc)?;
+            ok_json(project)
+        }
+        METHOD_GITHUB_LIST => {
+            let params: GithubListParams = parse_params(req.params)?;
+            let store = mgr.store_arc();
+            let items = tokio::task::spawn_blocking(move || {
+                project_ops::github_list(
+                    &store,
+                    &params.project_id,
+                    &params.kind,
+                    params.query.as_deref(),
+                )
+            })
+            .await
+            .map_err(|error| RpcError {
+                code: -32603,
+                message: format!(
+                    "No se pudo consultar GitHub en segundo plano: {error}. Volvé a intentar."
+                ),
+            })?
+            .map_err(project_ops_error_to_rpc)?;
+            ok_json(items)
         }
         METHOD_PROJECT_LIST => {
             let projects = mgr.store().list_projects().map_err(store_error_to_rpc)?;
@@ -1472,6 +1537,36 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
                 .map_err(worktree::worktree_error_to_rpc)?;
             ok_json(wt)
         }
+        METHOD_WORKTREE_FROM_PR => {
+            let params: WorktreeFromParams = parse_params(req.params)?;
+            let store = mgr.store_arc();
+            let worktrees_dir = mgr.worktrees_dir();
+            let wt = tokio::task::spawn_blocking(move || project_ops::worktree_from_pr(
+                &store,
+                worktrees_dir.as_deref(),
+                &params.project_id,
+                params.number,
+            ))
+            .await
+            .map_err(|error| RpcError { code: -32603, message: format!("No se pudo crear el worktree del PR en segundo plano: {error}. Volvé a intentar.") })?
+            .map_err(project_ops_error_to_rpc)?;
+            ok_json(wt)
+        }
+        METHOD_WORKTREE_FROM_ISSUE => {
+            let params: WorktreeFromParams = parse_params(req.params)?;
+            let store = mgr.store_arc();
+            let worktrees_dir = mgr.worktrees_dir();
+            let result = tokio::task::spawn_blocking(move || project_ops::worktree_from_issue(
+                &store,
+                worktrees_dir.as_deref(),
+                &params.project_id,
+                params.number,
+            ))
+            .await
+            .map_err(|error| RpcError { code: -32603, message: format!("No se pudo crear el worktree del issue en segundo plano: {error}. Volvé a intentar.") })?
+            .map_err(project_ops_error_to_rpc)?;
+            ok_json(result)
+        }
         METHOD_WORKTREE_LIST => {
             let params: WorktreeListParams = parse_params(req.params)?;
             let list = worktree::list(mgr.store(), &params.project_id)
@@ -1863,6 +1958,13 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
 }
 
 fn config_error_to_rpc(error: config::ConfigError) -> RpcError {
+    RpcError {
+        code: ERR_INVALID_PARAMS,
+        message: error.to_string(),
+    }
+}
+
+fn project_ops_error_to_rpc(error: project_ops::ProjectOpsError) -> RpcError {
     RpcError {
         code: ERR_INVALID_PARAMS,
         message: error.to_string(),
