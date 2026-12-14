@@ -6,18 +6,30 @@ import {
   type AcpAdapterStatus,
   type AgentKind,
   type ClaudeConversation,
+  type GithubItem,
   type ProjectInfo,
   type Quota,
   type SessionInfo,
   type SessionMode,
   type WorktreeBranch,
+  type WorktreeFromIssueResult,
   type WorktreeInfo,
   type WorktreeRequest,
 } from "../api/pas";
 import { es } from "../i18n/es";
+import { type AddProjectTab } from "../state/addProject";
 import { filterAccountsByAgent } from "../state/accounts";
 import { agentOpenMode } from "../state/agentOpenMode";
 import { resolveDialogKey } from "../state/dialog";
+import {
+  createInitialGithubTabState,
+  githubTabResolve,
+  githubTabStartLoading,
+  parseAutoGithubRef,
+  resolveAutoGithubCandidates,
+  type GithubSelection,
+  type GithubTabState,
+} from "../state/githubCreateFrom";
 import type { SplitDir } from "../state/layout";
 import {
   buildExecutionTargets,
@@ -73,8 +85,9 @@ export interface NewSessionDialogProps {
   initialCreateFromTab?: CreateFromTab;
   worktreesByProject?: ReadonlyMap<string, WorktreeInfo[]>;
   selectedProjectIdOverride: string | null;
+  selectedHostIdOverride?: string | null;
   onConsumeProjectIdOverride: () => void;
-  onRequestAddProject: (hostId: string | null) => void;
+  onRequestAddProject: (hostId: string | null, tab?: AddProjectTab) => void;
   onManageProjects?: () => void;
   onGoToSession?: (sessionId: string) => void;
   suppressed?: boolean;
@@ -90,6 +103,11 @@ export interface NewSessionDialogProps {
 
 function emptyTerminalCommand(): string[] {
   return ["bash", "-l"];
+}
+
+function extractErrorText(err: unknown): string {
+  const msg = String(err ?? "");
+  return msg.startsWith("Error: ") ? msg.slice(7) : msg;
 }
 
 function pickInitialAgent(agents?: RemoteAgentAvailability | null): AgentSelection {
@@ -142,6 +160,7 @@ export function NewSessionDialog({
   initialCreateFromTab,
   worktreesByProject,
   selectedProjectIdOverride,
+  selectedHostIdOverride,
   onConsumeProjectIdOverride,
   onRequestAddProject,
   onManageProjects,
@@ -189,6 +208,11 @@ export function NewSessionDialog({
   const [autoInput, setAutoInput] = useState("");
   const [branchQuery, setBranchQuery] = useState("");
   const [selectedRemoteBranch, setSelectedRemoteBranch] = useState<WorktreeBranch | null>(null);
+  const [githubQuery, setGithubQuery] = useState("");
+  const [githubState, setGithubState] = useState<GithubTabState>(() =>
+    createInitialGithubTabState(),
+  );
+  const [githubReloadTick, setGithubReloadTick] = useState(0);
   const [selectedExistingWorktreeId, setSelectedExistingWorktreeId] = useState<string>("");
   const [projectWorktrees, setProjectWorktrees] = useState<WorktreeInfo[]>([]);
 
@@ -331,6 +355,8 @@ export function NewSessionDialog({
     setAutoInput("");
     setBranchQuery("");
     setSelectedRemoteBranch(null);
+    setGithubQuery("");
+    setGithubState(createInitialGithubTabState());
     setSelectedExistingWorktreeId(existingWorktree?.id ?? "");
     setProjectWorktrees([]);
     setWtBranch("");
@@ -374,7 +400,11 @@ export function NewSessionDialog({
     }
 
     const frame = window.requestAnimationFrame(() => {
-      if (initFolder === "new-worktree" && (initialCreateFromTab ?? "auto") === "branches") {
+      if (
+        initFolder === "new-worktree" &&
+        ((initialCreateFromTab ?? "auto") === "branches" ||
+          (initialCreateFromTab ?? "auto") === "github")
+      ) {
         return;
       }
       cardRef.current?.focus();
@@ -397,12 +427,26 @@ export function NewSessionDialog({
 
   useEffect(() => {
     if (!open || !selectedProjectIdOverride) return;
+    if (
+      selectedHostIdOverride !== undefined &&
+      selectedHostIdOverride !== selectedHostId
+    ) {
+      handleSelectHostChange(selectedHostIdOverride);
+      return;
+    }
     if (activeProjects.some((p) => p.id === selectedProjectIdOverride)) {
       setProjectId(selectedProjectIdOverride);
       setConversationId(null);
       onConsumeProjectIdOverride();
     }
-  }, [open, selectedProjectIdOverride, activeProjects, onConsumeProjectIdOverride]);
+  }, [
+    open,
+    selectedProjectIdOverride,
+    selectedHostIdOverride,
+    selectedHostId,
+    activeProjects,
+    onConsumeProjectIdOverride,
+  ]);
 
   const selectedProject = activeProjects.find((p) => p.id === projectId) ?? null;
 
@@ -598,6 +642,74 @@ export function NewSessionDialog({
     activeHostId,
   ]);
 
+  const autoGithubRef = useMemo(
+    () => (createFromTab === "auto" ? parseAutoGithubRef(autoInput) : null),
+    [createFromTab, autoInput],
+  );
+
+  useEffect(() => {
+    const needsGithub =
+      open &&
+      selectedProject &&
+      folderMode === "new-worktree" &&
+      (createFromTab === "github" || autoGithubRef !== null);
+    if (!needsGithub || !selectedProject) return;
+
+    let cancelled = false;
+    const q = createFromTab === "github" ? githubQuery.trim() || null : null;
+    const delayMs = createFromTab === "github" && q ? 200 : 0;
+
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      setGithubState((prev) => githubTabStartLoading(prev));
+
+      const fetchKind = (kind: "pr" | "issue") =>
+        activeHostId
+          ? api.remoteRpc<GithubItem[]>(activeHostId, "github.list", {
+              project_id: selectedProject.id,
+              kind,
+              ...(q ? { query: q } : {}),
+            })
+          : api.githubList({
+              project_id: selectedProject.id,
+              kind,
+              query: q,
+            });
+
+      void Promise.allSettled([fetchKind("pr"), fetchKind("issue")]).then(
+        ([prRes, issueRes]) => {
+          if (cancelled) return;
+          setGithubState((prev) =>
+            githubTabResolve(prev, {
+              prs: prRes.status === "fulfilled" ? prRes.value : [],
+              issues: issueRes.status === "fulfilled" ? issueRes.value : [],
+              prError:
+                prRes.status === "rejected" ? extractErrorText(prRes.reason) : null,
+              issueError:
+                issueRes.status === "rejected"
+                  ? extractErrorText(issueRes.reason)
+                  : null,
+            }),
+          );
+        },
+      );
+    }, delayMs);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    open,
+    selectedProject,
+    activeHostId,
+    folderMode,
+    createFromTab,
+    autoGithubRef !== null,
+    githubQuery,
+    githubReloadTick,
+  ]);
+
   const activeExistingWorktree = useMemo(() => {
     if (existingWorktree && existingWorktree.project_id === projectId) {
       return existingWorktree;
@@ -657,6 +769,9 @@ export function NewSessionDialog({
 
   const autoTitlePlaceholder = useMemo(() => {
     if (folderMode === "new-worktree") {
+      if (createFromTab === "github" && githubState.selected) {
+        return githubState.selected.title || `#${githubState.selected.number}`;
+      }
       if (createFromTab === "auto" && autoInput.trim()) {
         return autoInput.trim();
       }
@@ -671,7 +786,16 @@ export function NewSessionDialog({
           ? splitCommandString(customCmd)[0] || "cmd"
           : PRESET_SHORT[agent];
     return selectedProject ? `${prefix} · ${selectedProject.name}` : prefix;
-  }, [folderMode, createFromTab, autoInput, wtBranch, agent, customCmd, selectedProject]);
+  }, [
+    folderMode,
+    createFromTab,
+    githubState.selected,
+    autoInput,
+    wtBranch,
+    agent,
+    customCmd,
+    selectedProject,
+  ]);
 
   useEffect(() => {
     if (!open || suppressed) return;
@@ -784,6 +908,20 @@ export function NewSessionDialog({
     setWtBranch("");
     setWtBranchTouched(false);
     setSelectedRemoteBranch(null);
+    setGithubQuery("");
+    setGithubState(createInitialGithubTabState());
+    setError(null);
+  }
+
+  function handleSelectGithubItem(selection: GithubSelection) {
+    setGithubState((prev) => ({ ...prev, selected: selection }));
+    if (!wtBranchTouched) {
+      if (selection.kind === "pr" && selection.branch) {
+        setWtBranch(selection.branch);
+      } else if (selection.kind === "issue") {
+        setWtBranch("");
+      }
+    }
     setError(null);
   }
 
@@ -816,6 +954,8 @@ export function NewSessionDialog({
     }
 
     let worktree: WorktreeRequest | null = null;
+    let resolvedFirstMessage: string | null = firstMessage.trim() || null;
+
     if (selectedProject && folderMode === "existing-worktree") {
       if (!activeExistingWorktree) {
         setError(es.newSessionDialog.existingWorktreeSelectError);
@@ -823,7 +963,73 @@ export function NewSessionDialog({
       }
       cwd = activeExistingWorktree.path;
     } else if (selectedProject && folderMode === "new-worktree") {
-      if (createFromTab === "branches") {
+      let githubTarget: GithubSelection | null = null;
+      if (createFromTab === "github") {
+        if (!githubState.selected) {
+          setError(es.newSessionDialog.githubSelectError);
+          return;
+        }
+        githubTarget = githubState.selected;
+      } else if (createFromTab === "auto") {
+        const autoRes = resolveAutoWorktreeTarget(autoInput, wtBranchDetails);
+        if (autoRes.kind === "github-ref") {
+          const candidates = resolveAutoGithubCandidates(
+            autoRes.ref,
+            githubState.prs,
+            githubState.issues,
+          );
+          if (
+            githubState.selected &&
+            githubState.selected.number === autoRes.ref.number
+          ) {
+            githubTarget = githubState.selected;
+          } else if (candidates[0]) {
+            githubTarget = {
+              kind: candidates[0].kind,
+              number: candidates[0].number,
+              ...(candidates[0].title ? { title: candidates[0].title } : {}),
+              ...(candidates[0].kind === "pr"
+                ? { branch: candidates[0].branch ?? null }
+                : {}),
+            };
+          }
+        }
+      }
+
+      if (githubTarget) {
+        setSubmitting(true);
+        try {
+          if (githubTarget.kind === "pr") {
+            const wt = activeHostId
+              ? await api.remoteRpc<WorktreeInfo>(activeHostId, "worktree.from_pr", {
+                  project_id: selectedProject.id,
+                  number: githubTarget.number,
+                })
+              : await api.worktreeFromPr(selectedProject.id, githubTarget.number);
+            cwd = wt.path;
+          } else {
+            const res = activeHostId
+              ? await api.remoteRpc<WorktreeFromIssueResult>(
+                  activeHostId,
+                  "worktree.from_issue",
+                  {
+                    project_id: selectedProject.id,
+                    number: githubTarget.number,
+                  },
+                )
+              : await api.worktreeFromIssue(selectedProject.id, githubTarget.number);
+            cwd = res.worktree.path;
+            if (!resolvedFirstMessage) {
+              resolvedFirstMessage = res.first_message;
+              setFirstMessage(res.first_message);
+            }
+          }
+        } catch (err) {
+          setError(extractErrorText(err));
+          setSubmitting(false);
+          return;
+        }
+      } else if (createFromTab === "branches") {
         if (!selectedRemoteBranch) {
           setError(es.worktreeOpen.invalid);
           return;
@@ -923,7 +1129,7 @@ export function NewSessionDialog({
         worktree,
         openInSplit: canSplit && openInSplit,
         splitDir: defaultSplitDir,
-        firstMessage: firstMessage.trim() || null,
+        firstMessage: resolvedFirstMessage,
         remoteHostId: activeHostId,
       });
 
@@ -942,6 +1148,7 @@ export function NewSessionDialog({
         setWtBranchTouched(next.wtBranchTouched);
         setAutoInput("");
         setSelectedRemoteBranch(null);
+        setGithubState((prev) => ({ ...prev, selected: null }));
         setError(null);
         setCreatedNotice(es.newSessionDialog.createdAnotherNotice);
       } else {
@@ -1013,6 +1220,8 @@ export function NewSessionDialog({
             onSelectProject={(id) => {
               setProjectId(id);
               setSelectedRemoteBranch(null);
+              setGithubQuery("");
+              setGithubState(createInitialGithubTabState());
               setWtBase("");
               setWtBaseTouched(false);
               setWtBranch("");
@@ -1020,7 +1229,7 @@ export function NewSessionDialog({
               setConversationId(null);
               setError(null);
             }}
-            onRequestBrowseFolder={() => onRequestAddProject(activeHostId)}
+            onRequestBrowseFolder={(tab) => onRequestAddProject(activeHostId, tab)}
             onManageProjects={() => {
               onClose();
               onManageProjects?.();
@@ -1132,6 +1341,31 @@ export function NewSessionDialog({
             onAutoInputChange={(value) => {
               setAutoInput(value);
               const resolved = resolveAutoWorktreeTarget(value, wtBranchDetails);
+              if (resolved.kind === "github-ref") {
+                const candidates = resolveAutoGithubCandidates(
+                  resolved.ref,
+                  githubState.prs,
+                  githubState.issues,
+                );
+                if (candidates.length === 1) {
+                  handleSelectGithubItem({
+                    kind: candidates[0].kind,
+                    number: candidates[0].number,
+                    ...(candidates[0].title ? { title: candidates[0].title } : {}),
+                    ...(candidates[0].kind === "pr"
+                      ? { branch: candidates[0].branch ?? null }
+                      : {}),
+                  });
+                } else {
+                  setGithubState((prev) =>
+                    prev.selected?.number === resolved.ref.number
+                      ? prev
+                      : { ...prev, selected: null },
+                  );
+                }
+                return;
+              }
+              setGithubState((prev) => (prev.selected ? { ...prev, selected: null } : prev));
               if (resolved.kind === "new-branch" && !wtBranchTouched) {
                 setWtBranch(resolved.branchName);
               } else if (resolved.kind === "existing-branch" && !wtBranchTouched) {
@@ -1162,6 +1396,15 @@ export function NewSessionDialog({
                   computeBranchDestination(wtRoot, selectedRemoteBranch.name)
                 : computeWorktreePreviewPath(wtSuggestedPath, wtSuggestedBranch, wtBranch)
             }
+            githubPrs={githubState.prs}
+            githubIssues={githubState.issues}
+            githubQuery={githubQuery}
+            onGithubQueryChange={setGithubQuery}
+            githubLoading={githubState.loading}
+            githubError={githubState.error}
+            onRetryGithub={() => setGithubReloadTick((n) => n + 1)}
+            selectedGithub={githubState.selected}
+            onSelectGithub={handleSelectGithubItem}
           />
         )}
 
@@ -1227,6 +1470,18 @@ export function NewSessionDialog({
             setTitle(value);
           }}
           firstMessage={firstMessage}
+          firstMessagePlaceholder={
+            folderMode === "new-worktree" &&
+            ((createFromTab === "github" && githubState.selected?.kind === "issue") ||
+              (createFromTab === "auto" &&
+                autoGithubRef !== null &&
+                githubState.selected?.kind === "issue")) &&
+            githubState.selected
+              ? es.newSessionDialog.githubIssueFirstMessagePlaceholder(
+                  githubState.selected.number,
+                )
+              : undefined
+          }
           onFirstMessageChange={setFirstMessage}
           canSplit={canSplit}
           openInSplit={openInSplit}

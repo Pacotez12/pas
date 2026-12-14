@@ -608,6 +608,23 @@ export interface DiscoveredProject {
   name: string;
   path: string;
   remote_key?: string | null;
+  last_commit_at?: number | null;
+}
+
+export interface GithubItem {
+  number: number;
+  title: string;
+  author: string;
+  branch?: string | null;
+  url: string;
+  updated: string;
+}
+
+export interface WorktreeFromIssueResult {
+  worktree: WorktreeInfo;
+  title: string;
+  body: string;
+  first_message: string;
 }
 
 export interface DiscoveredAccount {
@@ -775,6 +792,30 @@ export const api = {
   listProjects: () => invoke<ProjectInfo[]>("list_projects"),
   addProject: (path: string, name?: string) =>
     invoke<ProjectInfo>("add_project", { path, name: name || null }),
+  projectClone: (url: string, dest: string) =>
+    invoke<ProjectInfo>("pas_rpc", {
+      method: "project.clone",
+      params: { url, dest },
+    }),
+  projectCreate: (params: {
+    name: string;
+    dest: string;
+    git_init: boolean;
+    github_private: boolean;
+  }) => invoke<ProjectInfo>("pas_rpc", { method: "project.create", params }),
+  githubList: (params: {
+    project_id: string;
+    kind: "pr" | "issue";
+    query?: string | null;
+  }) =>
+    invoke<GithubItem[]>("pas_rpc", {
+      method: "github.list",
+      params: {
+        project_id: params.project_id,
+        kind: params.kind,
+        ...(params.query?.trim() ? { query: params.query.trim() } : {}),
+      },
+    }),
   removeProject: (id: string) => invoke<void>("remove_project", { id }),
   renameProject: (id: string, name: string) =>
     invoke<ProjectInfo>("rename_project", { id, name }),
@@ -968,6 +1009,16 @@ export const api = {
       title: params.title ?? null,
       remote: params.remote ?? null,
     }),
+  worktreeFromPr: (projectId: string, number: number) =>
+    invoke<WorktreeInfo>("pas_rpc", {
+      method: "worktree.from_pr",
+      params: { project_id: projectId, number },
+    }),
+  worktreeFromIssue: (projectId: string, number: number) =>
+    invoke<WorktreeFromIssueResult>("pas_rpc", {
+      method: "worktree.from_issue",
+      params: { project_id: projectId, number },
+    }),
   worktreeList: (projectId: string) =>
     invoke<WorktreeListItem[]>("worktree_list", { projectId }),
   worktreeMerge: (id: string) => invoke<WorktreeInfo>("worktree_merge", { id }),
@@ -979,6 +1030,11 @@ export const api = {
   openExists: (cwd: string, path: string) =>
     invoke<OpenExistsResult>("open_exists", { cwd, path }),
   discoverProjects: () => invoke<DiscoveredProject[]>("discover_projects"),
+  fsListDirs: (path?: string) =>
+    invoke<import("../state/ssh").RemoteDirListResult>("pas_rpc", {
+      method: "fs.list_dirs",
+      params: path ? { path } : {},
+    }),
   discoverAccounts: () => invoke<DiscoveredAccount[]>("discover_accounts"),
   usageQuery: (params: { from: number; to: number; account_id?: string | null; agent?: AgentKind | null }) =>
     invoke<UsageQueryResult>("pas_rpc", { method: "usage.query", params }),

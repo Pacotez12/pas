@@ -1,16 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
+  Circle,
   CloudArrowDown,
   FolderSimple,
   GitBranch,
+  GitPullRequest,
+  GithubLogo,
   LockKey,
   MagnifyingGlass,
   Sparkle,
   TextAa,
 } from "@phosphor-icons/react";
-import type { WorktreeBranch } from "../../api/pas";
+import type { GithubItem, WorktreeBranch } from "../../api/pas";
 import { es } from "../../i18n/es";
+import {
+  filterGithubItems,
+  formatGithubItemMeta,
+  mergeGithubItems,
+  resolveAutoGithubCandidates,
+  type GithubSelection,
+} from "../../state/githubCreateFrom";
 import {
   formatBranchAge,
   resolveAutoWorktreeTarget,
@@ -39,6 +49,15 @@ interface CreateFromSectionProps {
   branchQuery: string;
   onBranchQueryChange: (q: string) => void;
   destinationPath?: string;
+  githubPrs?: GithubItem[];
+  githubIssues?: GithubItem[];
+  githubQuery?: string;
+  onGithubQueryChange?: (q: string) => void;
+  githubLoading?: boolean;
+  githubError?: string | null;
+  onRetryGithub?: () => void;
+  selectedGithub?: GithubSelection | null;
+  onSelectGithub?: (selection: GithubSelection) => void;
 }
 
 export function CreateFromSection({
@@ -61,16 +80,34 @@ export function CreateFromSection({
   branchQuery,
   onBranchQueryChange,
   destinationPath = "",
+  githubPrs = [],
+  githubIssues = [],
+  githubQuery = "",
+  onGithubQueryChange,
+  githubLoading = false,
+  githubError = null,
+  onRetryGithub,
+  selectedGithub = null,
+  onSelectGithub,
 }: CreateFromSectionProps) {
   const [baseOpen, setBaseOpen] = useState(false);
   const [baseQuery, setBaseQuery] = useState("");
   const baseWrapRef = useRef<HTMLDivElement | null>(null);
   const branchSearchRef = useRef<HTMLInputElement | null>(null);
+  const githubSearchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (tab !== "branches") return;
     const frame = window.requestAnimationFrame(() => {
       branchSearchRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [tab]);
+
+  useEffect(() => {
+    if (tab !== "github") return;
+    const frame = window.requestAnimationFrame(() => {
+      githubSearchRef.current?.focus();
     });
     return () => window.cancelAnimationFrame(frame);
   }, [tab]);
@@ -104,6 +141,20 @@ export function CreateFromSection({
   const autoResolution = useMemo(
     () => resolveAutoWorktreeTarget(autoInput, branches),
     [autoInput, branches],
+  );
+
+  const autoGithubCandidates = useMemo(() => {
+    if (autoResolution.kind !== "github-ref") return [];
+    return resolveAutoGithubCandidates(autoResolution.ref, githubPrs, githubIssues);
+  }, [autoResolution, githubPrs, githubIssues]);
+
+  const mergedGithubItems = useMemo(
+    () => mergeGithubItems(githubPrs, githubIssues),
+    [githubPrs, githubIssues],
+  );
+  const visibleGithubItems = useMemo(
+    () => filterGithubItems(mergedGithubItems, githubQuery),
+    [mergedGithubItems, githubQuery],
   );
 
   const baseDisplay = baseBranch || es.newSessionDialog.baseBranchPlaceholder;
@@ -184,6 +235,16 @@ export function CreateFromSection({
         <button
           type="button"
           role="tab"
+          aria-selected={tab === "github"}
+          className={`pas-ns-tab${tab === "github" ? " is-on" : ""}`}
+          onClick={() => onTabChange("github")}
+        >
+          <GithubLogo size={14} aria-hidden="true" />
+          <span>{es.newSessionDialog.createFromTabs.github}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={tab === "branches"}
           className={`pas-ns-tab${tab === "branches" ? " is-on" : ""}`}
           onClick={() => onTabChange("branches")}
@@ -216,7 +277,57 @@ export function CreateFromSection({
             />
           </label>
 
-          {autoInput.trim() && (
+          {autoInput.trim() && autoResolution.kind === "github-ref" && (
+            <div
+              className="pas-ns-res pas-ns-auto-list"
+              role="listbox"
+              aria-label={es.newSessionDialog.createFromTabs.github}
+            >
+              {autoGithubCandidates.map((cand, index) => {
+                const isSelected = selectedGithub
+                  ? selectedGithub.kind === cand.kind && selectedGithub.number === cand.number
+                  : index === 0;
+                const label = cand.title
+                  ? `#${cand.number} ${cand.title}`
+                  : cand.kind === "pr"
+                    ? es.newSessionDialog.autoGithubPrFallback(cand.number)
+                    : es.newSessionDialog.autoGithubIssueFallback(cand.number);
+                return (
+                  <button
+                    key={`${cand.kind}:${cand.number}`}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    className={`pas-ns-it${isSelected ? " is-hov" : ""}`}
+                    onClick={() =>
+                      onSelectGithub?.({
+                        kind: cand.kind,
+                        number: cand.number,
+                        ...(cand.title ? { title: cand.title } : {}),
+                        ...(cand.kind === "pr" ? { branch: cand.branch ?? null } : {}),
+                      })
+                    }
+                  >
+                    {cand.kind === "pr" ? (
+                      <GitPullRequest size={14} className="pas-ns-ico-open" aria-hidden="true" />
+                    ) : (
+                      <Circle size={14} className="pas-ns-ico-open" aria-hidden="true" />
+                    )}
+                    <span className="pas-ns-it-name">{label}</span>
+                    <span className="pas-ns-it-meta">
+                      {formatGithubItemMeta(cand.kind, cand.branch)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {autoInput.trim() && autoResolution.kind === "github-ref" && githubError && (
+            <p className="pas-ns-auto-hint">{githubError}</p>
+          )}
+
+          {autoInput.trim() && autoResolution.kind !== "github-ref" && (
             <div className="pas-ns-auto-hint">
               {autoResolution.kind === "new-branch" && (
                 <span>
@@ -253,6 +364,84 @@ export function CreateFromSection({
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {tab === "github" && (
+        <div>
+          <label className="pas-ns-fld pas-ns-search-fld">
+            <MagnifyingGlass size={15} className="pas-ns-ico" aria-hidden="true" />
+            <input
+              ref={githubSearchRef}
+              type="text"
+              value={githubQuery}
+              aria-label={es.newSessionDialog.githubSearchPlaceholder}
+              placeholder={es.newSessionDialog.githubSearchPlaceholder}
+              onChange={(e) => onGithubQueryChange?.(e.target.value)}
+            />
+          </label>
+
+          {githubError && (
+            <div className="pas-wt-warn" role="alert">
+              <span>{githubError}</span>{" "}
+              {onRetryGithub && (
+                <button type="button" className="pas-link-btn" onClick={onRetryGithub}>
+                  {es.worktreeOpen.retry}
+                </button>
+              )}
+            </div>
+          )}
+
+          <div
+            className="pas-ns-res"
+            role="listbox"
+            aria-label={es.newSessionDialog.createFromTabs.github}
+          >
+            {githubLoading && visibleGithubItems.length === 0 ? (
+              <div className="pas-ns-empty">{es.newSessionDialog.githubLoading}</div>
+            ) : visibleGithubItems.length === 0 ? (
+              <div className="pas-ns-empty">
+                {githubQuery.trim()
+                  ? es.newSessionDialog.githubEmptySearch
+                  : es.newSessionDialog.githubEmpty}
+              </div>
+            ) : (
+              visibleGithubItems.map(({ kind, item }) => {
+                const isSel =
+                  selectedGithub?.kind === kind &&
+                  selectedGithub?.number === item.number;
+                const meta = formatGithubItemMeta(kind, item.branch);
+                return (
+                  <button
+                    key={`${kind}:${item.number}`}
+                    type="button"
+                    role="option"
+                    aria-selected={isSel}
+                    title={item.author ? `@${item.author}` : undefined}
+                    className={`pas-ns-it${isSel ? " is-hov" : ""}`}
+                    onClick={() =>
+                      onSelectGithub?.({
+                        kind,
+                        number: item.number,
+                        title: item.title,
+                        ...(kind === "pr" ? { branch: item.branch ?? null } : {}),
+                      })
+                    }
+                  >
+                    {kind === "pr" ? (
+                      <GitPullRequest size={14} className="pas-ns-ico-open" aria-hidden="true" />
+                    ) : (
+                      <Circle size={14} className="pas-ns-ico-open" aria-hidden="true" />
+                    )}
+                    <span className="pas-ns-it-name">
+                      #{item.number} {item.title}
+                    </span>
+                    <span className="pas-ns-it-meta">{meta}</span>
+                  </button>
+                );
+              })
+            )}
+          </div>
         </div>
       )}
 

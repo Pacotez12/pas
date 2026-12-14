@@ -4,12 +4,15 @@ import {
   CaretRight,
   Check,
   FolderOpen,
+  FolderPlus,
   GearSix,
+  Globe,
   MagnifyingGlass,
   Plus,
 } from "@phosphor-icons/react";
 import type { ProjectInfo } from "../../api/pas";
 import { es } from "../../i18n/es";
+import { ADD_PROJECT_SUBMENU_ITEMS, type AddProjectTab } from "../../state/addProject";
 import {
   buildProjectComboItems,
   filterProjects,
@@ -21,7 +24,7 @@ import {
   type ProjectComboItem,
 } from "../../state/newSession";
 
-export function ProjectBadge({ project }: { project: ProjectInfo }) {
+export function ProjectBadge({ project }: { project: { id?: string; name: string } }) {
   const tone = projectToneIndex(project.id || project.name);
   return (
     <span className={`pas-ns-proj-av is-tone-${tone}`} aria-hidden="true">
@@ -37,9 +40,16 @@ interface ProjectComboboxProps {
   recentProjectIds: string[];
   selectedProjectId: string;
   remoteHostName?: string | null;
+  initialSubmenuOpen?: boolean;
   onSelectProject: (projectId: string) => void;
-  onRequestBrowseFolder: () => void;
+  onRequestBrowseFolder: (tab?: AddProjectTab) => void;
   onManageProjects?: () => void;
+}
+
+function SubmenuTabIcon({ tab }: { tab: AddProjectTab }) {
+  if (tab === "clone") return <Globe size={15} aria-hidden="true" />;
+  if (tab === "new") return <FolderPlus size={15} aria-hidden="true" />;
+  return <FolderOpen size={15} aria-hidden="true" />;
 }
 
 export function ProjectCombobox({
@@ -49,13 +59,15 @@ export function ProjectCombobox({
   recentProjectIds,
   selectedProjectId,
   remoteHostName = null,
+  initialSubmenuOpen = false,
   onSelectProject,
   onRequestBrowseFolder,
   onManageProjects,
 }: ProjectComboboxProps) {
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
-  const [submenuOpen, setSubmenuOpen] = useState(false);
+  const [submenuOpen, setSubmenuOpen] = useState(initialSubmenuOpen);
+  const [submenuIndex, setSubmenuIndex] = useState(0);
 
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -85,9 +97,12 @@ export function ProjectCombobox({
   useEffect(() => {
     if (!open) {
       setSubmenuOpen(false);
+      setSubmenuIndex(0);
       setQuery("");
       return;
     }
+    setSubmenuOpen(initialSubmenuOpen);
+    setSubmenuIndex(0);
     const idx = flatItems.findIndex(
       (item) =>
         (item.kind === "project" && item.project.id === selectedProjectId) ||
@@ -98,7 +113,7 @@ export function ProjectCombobox({
       searchRef.current?.focus();
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [open]);
+  }, [open, initialSubmenuOpen]);
 
   useEffect(() => {
     if (!open) return;
@@ -143,17 +158,28 @@ export function ProjectCombobox({
     e.stopPropagation();
 
     if (action === "move-down") {
-      if (submenuOpen) return;
+      if (submenuOpen) {
+        setSubmenuIndex((idx) =>
+          nextComboIndex(idx, 1, ADD_PROJECT_SUBMENU_ITEMS.length),
+        );
+        return;
+      }
       setActiveIndex((idx) => nextComboIndex(idx, 1, flatItems.length));
       return;
     }
     if (action === "move-up") {
-      if (submenuOpen) return;
+      if (submenuOpen) {
+        setSubmenuIndex((idx) =>
+          nextComboIndex(idx, -1, ADD_PROJECT_SUBMENU_ITEMS.length),
+        );
+        return;
+      }
       setActiveIndex((idx) => nextComboIndex(idx, -1, flatItems.length));
       return;
     }
     if (action === "open-submenu") {
       setSubmenuOpen(true);
+      setSubmenuIndex(0);
       return;
     }
     if (action === "close-submenu") {
@@ -167,8 +193,9 @@ export function ProjectCombobox({
     }
     if (action === "select-item") {
       if (submenuOpen) {
+        const chosen = ADD_PROJECT_SUBMENU_ITEMS[submenuIndex] ?? ADD_PROJECT_SUBMENU_ITEMS[0];
         onOpenChange(false);
-        onRequestBrowseFolder();
+        onRequestBrowseFolder(chosen.tab);
         return;
       }
       if (activeItem) activateItem(activeItem);
@@ -364,18 +391,22 @@ export function ProjectCombobox({
                       ? es.newSessionDialog.addProjectRemoteHeading(remoteHostName)
                       : es.newSessionDialog.addProjectLocalHeading}
                   </div>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="pas-ns-it is-hov"
-                    onClick={() => {
-                      onOpenChange(false);
-                      onRequestBrowseFolder();
-                    }}
-                  >
-                    <FolderOpen size={15} aria-hidden="true" />
-                    <span className="pas-ns-it-name">{es.newSessionDialog.browseFolderOption}</span>
-                  </button>
+                  {ADD_PROJECT_SUBMENU_ITEMS.map((sub, idx) => (
+                    <button
+                      key={sub.tab}
+                      type="button"
+                      role="menuitem"
+                      className={`pas-ns-it${idx === submenuIndex ? " is-hov" : ""}`}
+                      onMouseEnter={() => setSubmenuIndex(idx)}
+                      onClick={() => {
+                        onOpenChange(false);
+                        onRequestBrowseFolder(sub.tab);
+                      }}
+                    >
+                      <SubmenuTabIcon tab={sub.tab} />
+                      <span className="pas-ns-it-name">{sub.label}</span>
+                    </button>
+                  ))}
                 </div>
               )}
             </div>

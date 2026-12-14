@@ -43,6 +43,7 @@ interface AdvancedSectionProps {
   titlePlaceholder: string;
   onTitleChange: (value: string) => void;
   firstMessage: string;
+  firstMessagePlaceholder?: string;
   onFirstMessageChange: (value: string) => void;
   canSplit: boolean;
   openInSplit: boolean;
@@ -65,6 +66,7 @@ export function AdvancedSection({
   titlePlaceholder,
   onTitleChange,
   firstMessage,
+  firstMessagePlaceholder,
   onFirstMessageChange,
   canSplit,
   openInSplit,
@@ -222,7 +224,7 @@ export function AdvancedSection({
               className="pas-input pas-ns-ta"
               rows={3}
               value={firstMessage}
-              placeholder={es.newSessionDialog.firstMessagePlaceholder}
+              placeholder={firstMessagePlaceholder || es.newSessionDialog.firstMessagePlaceholder}
               onChange={(e) => onFirstMessageChange(e.target.value)}
             />
           </div>

@@ -147,6 +147,7 @@ import {
   type CreateFromTab,
   type NewSessionFolderMode,
 } from "./state/newSession";
+import { type AddProjectTab } from "./state/addProject";
 
 type TextPromptState =
   | { kind: "rename-project"; project: ProjectInfo }
@@ -296,6 +297,7 @@ export function App() {
   }>({ enabled: false, dir: "row", targetSessionId: null });
   const [addProjectOpen, setAddProjectOpen] = useState(false);
   const [addProjectFromNewSession, setAddProjectFromNewSession] = useState(false);
+  const [addProjectInitialTab, setAddProjectInitialTab] = useState<AddProjectTab>("folder");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [pendingFind, setPendingFind] = useState<{
     sessionId: string;
@@ -318,6 +320,9 @@ export function App() {
   const [pendingNewSessionProjectId, setPendingNewSessionProjectId] = useState<string | null>(
     null,
   );
+  const [pendingNewSessionHostId, setPendingNewSessionHostId] = useState<
+    string | null | undefined
+  >(undefined);
   const [textPrompt, setTextPrompt] = useState<TextPromptState | null>(null);
   const [worktreesByProject, setWorktreesByProject] = useState<
     Map<string, WorktreeListItem[]>
@@ -1856,9 +1861,12 @@ export function App() {
     setProjects(nextProjects);
   }
 
-  async function handleAddProjects(paths: string[]) {
-    if (addProjectRemoteHostId) {
-      const hostId = addProjectRemoteHostId;
+  async function handleAddProjects(
+    paths: string[],
+    targetHostId?: string | null,
+  ): Promise<ProjectInfo | null> {
+    const hostId = targetHostId !== undefined ? targetHostId : addProjectRemoteHostId;
+    if (hostId) {
       let firstCreated: ProjectInfo | null = null;
       for (const p of paths) {
         const created = await api.remoteRpc<ProjectInfo>(hostId, "project.add", { path: p });
@@ -1866,9 +1874,10 @@ export function App() {
       }
       await refreshRemoteHostData(hostId);
       if (addProjectFromNewSession && firstCreated) {
+        setPendingNewSessionHostId(hostId);
         setPendingNewSessionProjectId(firstCreated.id);
       }
-      return;
+      return firstCreated;
     }
     let firstCreated: ProjectInfo | null = null;
     for (const p of paths) {
@@ -1877,7 +1886,21 @@ export function App() {
     }
     await refreshProjectsAndGroups();
     if (addProjectFromNewSession && firstCreated) {
+      setPendingNewSessionHostId(null);
       setPendingNewSessionProjectId(firstCreated.id);
+    }
+    return firstCreated;
+  }
+
+  async function handleProjectCreated(project: ProjectInfo, hostId: string | null) {
+    if (hostId) {
+      await refreshRemoteHostData(hostId);
+    } else {
+      await refreshProjectsAndGroups();
+    }
+    if (addProjectFromNewSession) {
+      setPendingNewSessionHostId(hostId);
+      setPendingNewSessionProjectId(project.id);
     }
   }
 
@@ -2394,6 +2417,8 @@ export function App() {
             onSelectSession={handleSidebarSelectSession}
             onAddProject={() => {
               setAddProjectFromNewSession(false);
+              setAddProjectRemoteHostId(null);
+              setAddProjectInitialTab("folder");
               setAddProjectOpen(true);
             }}
             onOpenProjectPath={(project, target) => {
@@ -2501,6 +2526,7 @@ export function App() {
           onAddProjectForSshHost={(host) => {
             setAddProjectFromNewSession(false);
             setAddProjectRemoteHostId(host.id);
+            setAddProjectInitialTab("folder");
             setAddProjectOpen(true);
           }}
           onSelectRemoteSession={(_hostId, sessionId) => {
@@ -2893,10 +2919,15 @@ export function App() {
             initialCreateFromTab={newSessionInitialCreateFromTab}
             worktreesByProject={worktreesByProject}
             selectedProjectIdOverride={pendingNewSessionProjectId}
-            onConsumeProjectIdOverride={() => setPendingNewSessionProjectId(null)}
-            onRequestAddProject={(hostId) => {
+            selectedHostIdOverride={pendingNewSessionHostId}
+            onConsumeProjectIdOverride={() => {
+              setPendingNewSessionProjectId(null);
+              setPendingNewSessionHostId(undefined);
+            }}
+            onRequestAddProject={(hostId, tab = "folder") => {
               setAddProjectFromNewSession(true);
               setAddProjectRemoteHostId(hostId);
+              setAddProjectInitialTab(tab);
               setAddProjectOpen(true);
             }}
             onManageProjects={() => {
@@ -3060,6 +3091,9 @@ export function App() {
 
       <AddProjectDialog
         open={addProjectOpen}
+        initialTab={addProjectInitialTab}
+        sshHosts={sshHosts}
+        remoteHostsData={remoteHostsData}
         remoteHost={
           addProjectRemoteHostId
             ? (() => {
@@ -3073,11 +3107,13 @@ export function App() {
           setAddProjectOpen(false);
           setAddProjectFromNewSession(false);
           setAddProjectRemoteHostId(null);
+          setAddProjectInitialTab("folder");
           if (!returnToNewSession) {
             setExtraFocusTick((n) => n + 1);
           }
         }}
         onSubmit={handleAddProjects}
+        onProjectCreated={handleProjectCreated}
       />
 
       <CommandPalette
@@ -3131,6 +3167,7 @@ export function App() {
           } else if (actionId === "add-project") {
             setAddProjectFromNewSession(false);
             setAddProjectRemoteHostId(null);
+            setAddProjectInitialTab("folder");
             setAddProjectOpen(true);
           } else if (actionId === "add-ssh-host") {
             setSshSettingsState({ open: true, mode: "add", hostId: null });

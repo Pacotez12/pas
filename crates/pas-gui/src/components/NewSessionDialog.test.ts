@@ -117,7 +117,7 @@ describe("NewSessionDialog (F1)", () => {
     expect(html).toContain("Gestionar proyectos");
   });
 
-  it("abre en Worktree nuevo con Crear desde (Auto, Ramas, Nombre y sin GitHub en F1)", () => {
+  it("abre en Worktree nuevo con Crear desde (Auto, Ramas, GitHub y Nombre)", () => {
     const dlgHtml = renderDialog({
       initialFolderMode: "new-worktree",
       initialCreateFromTab: "branches",
@@ -126,7 +126,7 @@ describe("NewSessionDialog (F1)", () => {
     expect(dlgHtml).toContain("Auto");
     expect(dlgHtml).toContain("Ramas");
     expect(dlgHtml).toContain("Nombre");
-    expect(dlgHtml).not.toContain(">GitHub<");
+    expect(dlgHtml).toContain(">GitHub<");
 
     const ramasHtml = renderToStaticMarkup(
       createElement(CreateFromSection, {

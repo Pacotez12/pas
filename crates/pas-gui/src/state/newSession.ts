@@ -1,9 +1,10 @@
 import type { ProjectInfo, SessionInfo, SessionMode, WorktreeBranch } from "../api/pas";
 import { es } from "../i18n/es";
+import { parseAutoGithubRef, type AutoGithubRef } from "./githubCreateFrom";
 import type { RemoteHostRuntimeData, SshHostView } from "./ssh";
 
 export type NewSessionFolderMode = "main" | "new-worktree" | "existing-worktree";
-export type CreateFromTab = "auto" | "branches" | "name";
+export type CreateFromTab = "auto" | "github" | "branches" | "name";
 export type AgentSelection = "none" | "claude" | "codex" | "agy" | "custom";
 
 export interface ExecutionTarget {
@@ -31,6 +32,7 @@ export type ComboKeyAction =
 
 export type AutoWorktreeTarget =
   | { kind: "suggested" }
+  | { kind: "github-ref"; ref: AutoGithubRef }
   | { kind: "existing-worktree"; branch: WorktreeBranch }
   | { kind: "current-branch"; branch: WorktreeBranch }
   | { kind: "existing-branch"; branch: WorktreeBranch }
@@ -198,6 +200,9 @@ export function resolveAutoWorktreeTarget(
 ): AutoWorktreeTarget {
   const trimmed = rawInput.trim();
   if (!trimmed) return { kind: "suggested" };
+
+  const githubRef = parseAutoGithubRef(trimmed);
+  if (githubRef) return { kind: "github-ref", ref: githubRef };
 
   const localExact = branches.find((b) => !b.remote && b.name === trimmed);
   const remoteFullExact = branches.find(

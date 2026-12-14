@@ -9,6 +9,8 @@ interface ExecutionTargetSelectProps {
   targets: ExecutionTarget[];
   selectedHostId: string | null;
   onSelectHostId: (hostId: string | null) => void;
+  label?: string;
+  labelId?: string;
 }
 
 export function ExecutionTargetSelect({
@@ -17,6 +19,8 @@ export function ExecutionTargetSelect({
   targets,
   selectedHostId,
   onSelectHostId,
+  label = es.newSessionDialog.runInLabel,
+  labelId = "ns-run-in-label",
 }: ExecutionTargetSelectProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const selected =
@@ -35,12 +39,12 @@ export function ExecutionTargetSelect({
 
   return (
     <div className="pas-ns-field" ref={wrapRef}>
-      <label id="ns-run-in-label">{es.newSessionDialog.runInLabel}</label>
+      <label id={labelId}>{label}</label>
       <div className="pas-select-wrap">
         <button
           type="button"
           role="combobox"
-          aria-labelledby="ns-run-in-label"
+          aria-labelledby={labelId}
           aria-expanded={open}
           aria-haspopup="listbox"
           className="pas-ns-fld"
@@ -56,7 +60,7 @@ export function ExecutionTargetSelect({
         </button>
 
         {open && (
-          <div className="pas-ns-popover" role="listbox" aria-labelledby="ns-run-in-label">
+          <div className="pas-ns-popover" role="listbox" aria-labelledby={labelId}>
             <div className="pas-ns-pop-scroll">
               {targets.map((target) => {
                 const isSelected = target.id === selectedHostId;
