@@ -10,6 +10,7 @@ import { SshHostSettings } from "./SshHostSettings";
 import { HostKeyChangedConfirmActions, SshPromptDialog } from "./SshPromptDialog";
 import { SshRemoteInstallDialog } from "./SshRemoteInstallDialog";
 import { NewSessionDialog } from "./NewSessionDialog";
+import { AgentAccountSection } from "./newSession/AgentAccountSection";
 import { AddProjectDialog } from "./ProjectDialogs";
 import { StatusBar } from "./StatusBar";
 import { QuotaEdgePopover, QuotaEdgeRail } from "./QuotaEdgeRail";
@@ -511,7 +512,7 @@ describe("Sidebar lista remota bajo el host y rótulo de cuotas", () => {
 
 describe("NewSessionDialog y AddProjectDialog dentro de un host SSH", () => {
   it("deshabilita agentes que faltan en el servidor con No está instalado en {host}.", () => {
-    const html = renderToStaticMarkup(
+    const dlgHtml = renderToStaticMarkup(
       createElement(NewSessionDialog, {
         open: true,
         projects: [],
@@ -529,8 +530,39 @@ describe("NewSessionDialog y AddProjectDialog dentro de un host SSH", () => {
         remoteHost: {
           id: "h1",
           name: "srv-alfa",
+          agents: { claude: false, codex: true, agy: false },
+        },
+      }),
+    );
+    expect(dlgHtml).toContain("Nueva sesión en srv-alfa");
+    expect(dlgHtml).toContain("Codex");
+
+    const html = renderToStaticMarkup(
+      createElement(AgentAccountSection, {
+        agent: "claude",
+        onAgentChange: vi.fn(),
+        accountId: null,
+        onAccountChange: vi.fn(),
+        agentAccounts: [],
+        quotasByAccountId: new Map(),
+        mode: "terminal",
+        onModeChange: vi.fn(),
+        customCmd: "",
+        onCustomCmdChange: vi.fn(),
+        remoteHost: {
+          id: "h1",
+          name: "srv-alfa",
           agents: { claude: true, codex: false, agy: false },
         },
+        currentAdapter: null,
+        adapterMissing: false,
+        installCommand: null,
+        confirmInstallAgent: null,
+        onRequestInstall: vi.fn(),
+        installingAdapter: false,
+        installError: null,
+        onInstallAdapter: vi.fn(),
+        agentMenuOpen: true,
       }),
     );
     expect(html).toContain("No está instalado en srv-alfa.");

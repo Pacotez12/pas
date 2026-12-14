@@ -19,7 +19,6 @@ import {
   type SessionInfo,
   type TerminalCfg,
   type WorktreeInfo,
-  type WorktreeBranch,
   type WorktreeListItem,
   type WorktreeStatus,
 } from "./api/pas";
@@ -51,7 +50,6 @@ import { SplitLayout } from "./components/SplitLayout";
 import { Tabs } from "./components/Tabs";
 import {
   WorktreeMergeErrorDialog,
-  OpenWorktreeDialog,
   WorktreeRemoveConfirmDialog,
   WorktreesDialog,
 } from "./components/WorktreeDialogs";
@@ -139,8 +137,11 @@ import {
 } from "./state/ssh";
 import { isConfirmLossError, worktreeHasLoss } from "./state/worktree";
 import { closeSessionNeedsConfirmation } from "./state/sessionClose";
-import { buildNewSessionCommand } from "./state/sessionCommand";
-import { agentOpenMode } from "./state/agentOpenMode";
+import {
+  sendFirstMessageAfterReady,
+  type CreateFromTab,
+  type NewSessionFolderMode,
+} from "./state/newSession";
 
 type TextPromptState =
   | { kind: "rename-project"; project: ProjectInfo }
@@ -315,13 +316,13 @@ export function App() {
     Map<string, PlacePortsSnapshot[]>
   >(() => new Map());
   const [worktreesLoading, setWorktreesLoading] = useState(false);
-  const [openWorktreeProject, setOpenWorktreeProject] = useState<ProjectInfo | null>(null);
   const [associateRepoProject, setAssociateRepoProject] = useState<ProjectInfo | null>(null);
-  const [openWorktreeBranches, setOpenWorktreeBranches] = useState<WorktreeBranch[]>([]);
-  const [openWorktreeRoot, setOpenWorktreeRoot] = useState<string | null>(null);
-  const [openWorktreeLoading, setOpenWorktreeLoading] = useState(false);
-  const [openWorktreeError, setOpenWorktreeError] = useState<string | null>(null);
-  const [openWorktreeSubmitting, setOpenWorktreeSubmitting] = useState(false);
+  const [newSessionInitialFolderMode, setNewSessionInitialFolderMode] = useState<
+    NewSessionFolderMode | undefined
+  >(undefined);
+  const [newSessionInitialCreateFromTab, setNewSessionInitialCreateFromTab] = useState<
+    CreateFromTab | undefined
+  >(undefined);
   const [worktreeBusyId, setWorktreeBusyId] = useState<string | null>(null);
   const [confirmRemoveTarget, setConfirmRemoveTarget] = useState<{
     item: WorktreeListItem;
@@ -1144,9 +1145,12 @@ export function App() {
       splitOpts?: { dir: SplitDir; targetSessionId: string | null },
       existingWt: WorktreeInfo | null = null,
       remoteHostId: string | null = null,
+      dialogPreset?: { folderMode?: NewSessionFolderMode; createFromTab?: CreateFromTab },
     ) => {
       setNewSessionRemoteHostId(remoteHostId);
       setNewSessionExistingWorktree(existingWt);
+      setNewSessionInitialFolderMode(dialogPreset?.folderMode);
+      setNewSessionInitialCreateFromTab(dialogPreset?.createFromTab);
       setNewSessionSplit({
         enabled: Boolean(splitOpts && splitOpts.targetSessionId),
         dir: splitOpts?.dir ?? "row",
@@ -1175,6 +1179,8 @@ export function App() {
   const closeNewSessionModal = useCallback(() => {
     setNewSessionRemoteHostId(null);
     setNewSessionExistingWorktree(null);
+    setNewSessionInitialFolderMode(undefined);
+    setNewSessionInitialCreateFromTab(undefined);
     setNewSessionDialog((prev) => closeDialog(prev));
   }, []);
 
@@ -1546,8 +1552,10 @@ export function App() {
   }, [allSessions]);
 
   async function handleCreateSession(form: NewSessionFormResult) {
-    if (newSessionRemoteHostId) {
-      const hostId = newSessionRemoteHostId;
+    const targetRemoteHostId =
+      form.remoteHostId !== undefined ? form.remoteHostId : newSessionRemoteHostId;
+    if (targetRemoteHostId) {
+      const hostId = targetRemoteHostId;
       const remoteData = remoteHostsData.get(hostId);
       const agent = form.command[0]?.split(/[\\/]/).pop() as AgentKind | undefined;
       if (form.projectId && (agent === "claude" || agent === "codex" || agent === "agy")) {
@@ -1578,6 +1586,22 @@ export function App() {
         mode: form.mode,
         worktree: form.worktree ?? null,
       });
+      if (form.firstMessage) {
+        void sendFirstMessageAfterReady({
+          sessionId: created.id,
+          mode: form.mode,
+          text: form.firstMessage,
+          remoteHostId: hostId,
+          deps: {
+            sessionWait: api.sessionWait,
+            sessionSend: api.sessionSend,
+            chatPrompt: api.chatPrompt,
+            remoteRpc: api.remoteRpc,
+          },
+        }).catch((err) => {
+          setErrorBanner(es.newSessionDialog.errorFirstMessage(String(err)));
+        });
+      }
       await refreshRemoteHostData(hostId);
       setAccountsViewOpen(false);
 
@@ -1608,6 +1632,22 @@ export function App() {
       mode: form.mode,
       worktree: form.worktree,
     });
+    if (form.firstMessage) {
+      void sendFirstMessageAfterReady({
+        sessionId: created.id,
+        mode: form.mode,
+        text: form.firstMessage,
+        remoteHostId: null,
+        deps: {
+          sessionWait: api.sessionWait,
+          sessionSend: api.sessionSend,
+          chatPrompt: api.chatPrompt,
+          remoteRpc: api.remoteRpc,
+        },
+      }).catch((err) => {
+        setErrorBanner(es.newSessionDialog.errorFirstMessage(String(err)));
+      });
+    }
     const refreshed = await api.listSessions();
     setSessions((prev) => mergeCreatedSessions(prev, refreshed));
     if (form.projectId && form.worktree) {
@@ -1726,34 +1766,16 @@ export function App() {
     }
   }
 
-  async function handleOpenWorktreeDialog(project: ProjectInfo) {
-    setOpenWorktreeProject(project); setOpenWorktreeLoading(true); setOpenWorktreeError(null);
-    try {
-      const result = await api.worktreeBranches(project.id);
-      setOpenWorktreeBranches(result.branch_details ?? result.branches.map((name) => ({ name, remote: null, current: name === result.current, worktree_path: null, last_commit_at: null })));
-      setOpenWorktreeRoot(result.worktrees_root ?? null);
-      const remotes = result.remotes ?? [...new Set((result.branch_details ?? []).map((branch) => branch.remote).filter((remote): remote is string => Boolean(remote)))];
-      void Promise.all(remotes.map(async (remote) => ({ remote, result: await api.worktreeFetch(project.id, remote).catch(() => ({ ok: false })) })))
-        .then((updates) => { const failed = updates.find((update) => !update.result.ok); if (failed) setOpenWorktreeError(es.worktreeOpen.offline(failed.remote)); });
-    } catch { setOpenWorktreeError(es.worktreeOpen.loadError); }
-    finally { setOpenWorktreeLoading(false); }
-  }
-
-  async function handleOpenSelectedWorktree(branch: WorktreeBranch, accountId: string) {
-    if (!openWorktreeProject) return;
-    const existing = (worktreesByProject.get(openWorktreeProject.id) ?? []).find((item) => item.branch === branch.name && item.state !== "removed");
-    setOpenWorktreeSubmitting(true);
-    try {
-      const worktree = existing ?? await api.worktreeCreate({ projectId: openWorktreeProject.id, branch: branch.name, remote: branch.remote ? `${branch.remote}/${branch.name}` : null });
-      const account = accounts.find((item) => item.id === accountId);
-      if (!account) return;
-      setOpenWorktreeProject(null);
-      await handleCreateSession({ projectId: openWorktreeProject.id, accountId, command: buildNewSessionCommand(account.agent, "", null), title: null, cwd: worktree.path, mode: agentOpenMode(account.agent), worktree: null, openInSplit: false, splitDir: "row" });
-    } catch (err) {
-      const text = String(err);
-      setOpenWorktreeError(text.includes("BRANCH_EXISTS") ? es.worktreeOpen.branchExists : text.includes("DIRTY_MAIN") ? es.worktreeOpen.dirty : text.includes("INVALID") ? es.worktreeOpen.invalid : es.worktreeOpen.branchError);
-    }
-    finally { setOpenWorktreeSubmitting(false); }
+  function handleOpenWorktreeDialog(project: ProjectInfo) {
+    const remoteHostId =
+      Array.from(remoteHostsDataRef.current.entries()).find(([, data]) =>
+        data.projects.some((p) => p.id === project.id),
+      )?.[0] ?? null;
+    setPendingNewSessionProjectId(project.id);
+    openNewSessionModal(undefined, null, remoteHostId, {
+      folderMode: "new-worktree",
+      createFromTab: "branches",
+    });
   }
 
   async function openConfirmRemoveForWorktree(
@@ -2701,27 +2723,42 @@ export function App() {
         return (
           <NewSessionDialog
             open={newSessionDialog.open}
-            projects={activeRemoteHost ? activeRemoteData?.projects ?? [] : projects}
-            accounts={activeRemoteHost ? activeRemoteData?.accounts ?? [] : accounts}
-            quotasByAccountId={
-              activeRemoteHost
-                ? activeRemoteData?.quotasByAccountId ?? new Map()
-                : quotasByAccountId
-            }
+            projects={projects}
+            sessions={sessions}
+            accounts={accounts}
+            quotasByAccountId={quotasByAccountId}
             defaultProjectId={activeRemoteHost ? null : activeSession?.project_id ?? null}
             defaultAccountId={activeRemoteHost ? null : activeSession?.account_id ?? null}
             existingWorktree={activeRemoteHost ? null : newSessionExistingWorktree}
+            initialFolderMode={newSessionInitialFolderMode}
+            initialCreateFromTab={newSessionInitialCreateFromTab}
+            worktreesByProject={worktreesByProject}
             selectedProjectIdOverride={pendingNewSessionProjectId}
             onConsumeProjectIdOverride={() => setPendingNewSessionProjectId(null)}
-            onRequestAddProject={() => {
+            onRequestAddProject={(hostId) => {
               setAddProjectFromNewSession(true);
-              setAddProjectRemoteHostId(newSessionRemoteHostId);
+              setAddProjectRemoteHostId(hostId);
               setAddProjectOpen(true);
+            }}
+            onManageProjects={() => {
+              setSidebarCollapsed(false);
+              setSidebarViewMode("project");
+            }}
+            onGoToSession={(sessionId) => {
+              setAccountsViewOpen(false);
+              setOverviewOpen(false);
+              setSettingsViewOpen(false);
+              setExtensionsViewOpen(false);
+              setUsageViewOpen(false);
+              setRecurringViewOpen(false);
+              setLayout((prev) => openSessionTab(prev, sessionId));
             }}
             suppressed={addProjectOpen}
             canSplit={activeSessionId !== null}
             defaultOpenInSplit={newSessionSplit.enabled}
             defaultSplitDir={newSessionSplit.dir}
+            sshHosts={sshHosts}
+            remoteHostsData={remoteHostsData}
             remoteHost={
               activeRemoteHost
                 ? {
@@ -2789,18 +2826,6 @@ export function App() {
             linked && linked.state.state === "exited" ? linked.id : null;
           return handleRequestRemoveWorktree(item, exitedId);
         }}
-      />
-      <OpenWorktreeDialog
-        project={openWorktreeProject}
-        branches={openWorktreeBranches}
-        loading={openWorktreeLoading}
-        error={openWorktreeError}
-        submitting={openWorktreeSubmitting}
-        onRetry={() => openWorktreeProject && void handleOpenWorktreeDialog(openWorktreeProject)}
-        onClose={() => setOpenWorktreeProject(null)}
-        onOpen={handleOpenSelectedWorktree}
-        accounts={accounts}
-        worktreesRoot={openWorktreeRoot}
       />
 
       <AssociateRepoDialog

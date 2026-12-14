@@ -1,15 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import {
-  CaretDown,
-  ChatCircle,
-  Check,
-  FolderPlus,
-  GitBranch,
-  Terminal,
-  TerminalWindow,
-  WarningCircle,
-} from "@phosphor-icons/react";
-import { AgentLogo } from "./AgentLogo";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { GitBranch, X } from "@phosphor-icons/react";
 import {
   api,
   type AccountInfo,
@@ -18,52 +8,43 @@ import {
   type ClaudeConversation,
   type ProjectInfo,
   type Quota,
+  type SessionInfo,
   type SessionMode,
+  type WorktreeBranch,
   type WorktreeInfo,
   type WorktreeRequest,
 } from "../api/pas";
 import { es } from "../i18n/es";
 import { filterAccountsByAgent } from "../state/accounts";
-import { buildAgentCardOptions, resolveDialogKey } from "../state/dialog";
+import { agentOpenMode } from "../state/agentOpenMode";
+import { resolveDialogKey } from "../state/dialog";
 import type { SplitDir } from "../state/layout";
+import {
+  buildExecutionTargets,
+  computeBranchDestination,
+  formatWorktreeBranchError,
+  getRecentProjects,
+  isSubmitShortcut,
+  resetForCreateAnother,
+  resolveAutoWorktreeTarget,
+  shortenHomePath,
+  type AgentSelection,
+  type CreateFromTab,
+  type NewSessionFolderMode,
+} from "../state/newSession";
+import { computeWorktreePreviewPath } from "../state/worktree";
 import {
   buildNewSessionCommand,
   PRESET_SHORT,
   splitCommandString,
   type AgentPreset,
 } from "../state/sessionCommand";
-import { computeWorktreePreviewPath } from "../state/worktree";
-import { agentOpenMode } from "../state/agentOpenMode";
-import type { RemoteAgentAvailability } from "../state/ssh";
-
-const MONTHS_ES = [
-  "ene",
-  "feb",
-  "mar",
-  "abr",
-  "may",
-  "jun",
-  "jul",
-  "ago",
-  "sep",
-  "oct",
-  "nov",
-  "dic",
-];
-
-function formatConvDateShort(epochSec: number): string {
-  if (!epochSec) return "";
-  const d = new Date(epochSec * 1000);
-  return `${d.getDate()} ${MONTHS_ES[d.getMonth()]}`;
-}
-
-function formatConvDateFull(epochSec: number): string {
-  if (!epochSec) return "";
-  const d = new Date(epochSec * 1000);
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  return `${d.getDate()} ${MONTHS_ES[d.getMonth()]} ${hh}:${mm}`;
-}
+import type { RemoteAgentAvailability, RemoteHostRuntimeData, SshHostView } from "../state/ssh";
+import { AdvancedSection } from "./newSession/AdvancedSection";
+import { AgentAccountSection } from "./newSession/AgentAccountSection";
+import { CreateFromSection } from "./newSession/CreateFromSection";
+import { ExecutionTargetSelect } from "./newSession/ExecutionTargetSelect";
+import { ProjectCombobox } from "./newSession/ProjectCombobox";
 
 export interface NewSessionFormResult {
   projectId: string | null;
@@ -75,89 +56,231 @@ export interface NewSessionFormResult {
   worktree: WorktreeRequest | null;
   openInSplit: boolean;
   splitDir: SplitDir;
+  firstMessage?: string | null;
+  remoteHostId?: string | null;
 }
 
-interface NewSessionDialogProps {
+export interface NewSessionDialogProps {
   open: boolean;
   projects: ProjectInfo[];
+  sessions?: SessionInfo[];
   accounts: AccountInfo[];
   quotasByAccountId: Map<string, Quota | null>;
   defaultProjectId: string | null;
   defaultAccountId?: string | null;
   existingWorktree?: WorktreeInfo | null;
+  initialFolderMode?: NewSessionFolderMode;
+  initialCreateFromTab?: CreateFromTab;
+  worktreesByProject?: ReadonlyMap<string, WorktreeInfo[]>;
   selectedProjectIdOverride: string | null;
   onConsumeProjectIdOverride: () => void;
-  onRequestAddProject: () => void;
+  onRequestAddProject: (hostId: string | null) => void;
+  onManageProjects?: () => void;
+  onGoToSession?: (sessionId: string) => void;
   suppressed?: boolean;
   canSplit: boolean;
   defaultOpenInSplit: boolean;
   defaultSplitDir: SplitDir;
   remoteHost?: { id: string; name: string; agents?: RemoteAgentAvailability | null } | null;
+  sshHosts?: SshHostView[];
+  remoteHostsData?: ReadonlyMap<string, RemoteHostRuntimeData>;
   onClose: () => void;
   onSubmit: (data: NewSessionFormResult) => Promise<void>;
 }
 
-function shortenPath(path: string): string {
-  const homeMatch = path.match(/^\/home\/[^/]+(.*)$/);
-  return homeMatch ? `~${homeMatch[1]}` : path;
+function emptyTerminalCommand(): string[] {
+  return ["bash", "-l"];
+}
+
+function pickInitialAgent(agents?: RemoteAgentAvailability | null): AgentSelection {
+  if (!agents) return "claude";
+  const first = (["claude", "codex", "agy"] as const).find((k) => agents[k]);
+  return first ?? "none";
+}
+
+function computeInitialProjectId(
+  projects: ProjectInfo[],
+  defaultProjectId: string | null,
+  existingWorktree: WorktreeInfo | null,
+  selectedProjectIdOverride: string | null,
+): string {
+  if (selectedProjectIdOverride && projects.some((p) => p.id === selectedProjectIdOverride)) {
+    return selectedProjectIdOverride;
+  }
+  if (existingWorktree && projects.some((p) => p.id === existingWorktree.project_id)) {
+    return existingWorktree.project_id;
+  }
+  if (defaultProjectId && projects.some((p) => p.id === defaultProjectId)) {
+    return defaultProjectId;
+  }
+  return projects[0]?.id ?? "";
+}
+
+function computeInitialAccountId(
+  accounts: AccountInfo[],
+  agent: AgentSelection,
+  defaultAccountId: string | null,
+): string | null {
+  if (agent === "none" || agent === "custom") return null;
+  const agentAccts = filterAccountsByAgent(accounts, agent);
+  if (defaultAccountId && agentAccts.some((a) => a.id === defaultAccountId)) {
+    return defaultAccountId;
+  }
+  return agentAccts[0]?.id ?? null;
 }
 
 export function NewSessionDialog({
   open,
   projects,
+  sessions = [],
   accounts,
   quotasByAccountId,
   defaultProjectId,
   defaultAccountId = null,
   existingWorktree = null,
+  initialFolderMode,
+  initialCreateFromTab,
+  worktreesByProject,
   selectedProjectIdOverride,
   onConsumeProjectIdOverride,
   onRequestAddProject,
+  onManageProjects,
+  onGoToSession,
   suppressed = false,
   canSplit,
   defaultOpenInSplit,
   defaultSplitDir,
   remoteHost = null,
+  sshHosts = [],
+  remoteHostsData,
   onClose,
   onSubmit,
 }: NewSessionDialogProps) {
-  const [mode, setMode] = useState<SessionMode>("terminal");
-  const [projectId, setProjectId] = useState<string>("");
-  const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [agent, setAgent] = useState<AgentPreset>("claude");
-  const [folderMode, setFolderMode] = useState<"main" | "worktree">("main");
+  const initialHostId = remoteHost?.id ?? null;
+  const initialProjectsList =
+    initialHostId && remoteHostsData?.get(initialHostId)
+      ? remoteHostsData.get(initialHostId)!.projects
+      : projects;
+  const initialAccountsList =
+    initialHostId && remoteHostsData?.get(initialHostId)
+      ? remoteHostsData.get(initialHostId)!.accounts
+      : accounts;
+  const initialAgentValue = pickInitialAgent(remoteHost?.agents ?? null);
+
+  const [selectedHostId, setSelectedHostId] = useState<string | null>(initialHostId);
+  const [projectOpen, setProjectOpen] = useState(false);
+  const [runInOpen, setRunInOpen] = useState(false);
+  const [projectId, setProjectId] = useState(() =>
+    computeInitialProjectId(
+      initialProjectsList,
+      defaultProjectId,
+      existingWorktree,
+      selectedProjectIdOverride,
+    ),
+  );
+  const [customCwd, setCustomCwd] = useState("");
+
+  const [folderMode, setFolderMode] = useState<NewSessionFolderMode>(() =>
+    existingWorktree ? "existing-worktree" : initialFolderMode ?? "main",
+  );
+  const [createFromTab, setCreateFromTab] = useState<CreateFromTab>(
+    () => initialCreateFromTab ?? "auto",
+  );
+  const [autoInput, setAutoInput] = useState("");
+  const [branchQuery, setBranchQuery] = useState("");
+  const [selectedRemoteBranch, setSelectedRemoteBranch] = useState<WorktreeBranch | null>(null);
+  const [selectedExistingWorktreeId, setSelectedExistingWorktreeId] = useState<string>("");
+  const [projectWorktrees, setProjectWorktrees] = useState<WorktreeInfo[]>([]);
+
   const [wtBranch, setWtBranch] = useState("");
   const [wtBranchTouched, setWtBranchTouched] = useState(false);
   const [wtBase, setWtBase] = useState("");
   const [wtBaseTouched, setWtBaseTouched] = useState(false);
   const [wtBranches, setWtBranches] = useState<string[]>([]);
-  const [baseDropdownOpen, setBaseDropdownOpen] = useState(false);
+  const [wtBranchDetails, setWtBranchDetails] = useState<WorktreeBranch[]>([]);
+  const [wtBranchesLoading, setWtBranchesLoading] = useState(false);
+  const [wtBranchesError, setWtBranchesError] = useState<string | null>(null);
+  const [wtBranchesReloadTick, setWtBranchesReloadTick] = useState(0);
   const [wtSuggestedBranch, setWtSuggestedBranch] = useState("");
   const [wtSuggestedPath, setWtSuggestedPath] = useState("");
-  const [wtLoadingSuggest, setWtLoadingSuggest] = useState(false);
-  const [accountId, setAccountId] = useState<string | null>(null);
+  const [wtRoot, setWtRoot] = useState<string | null>(null);
+
+  const [agent, setAgent] = useState<AgentSelection>(initialAgentValue);
+  const [mode, setMode] = useState<SessionMode>(() =>
+    initialAgentValue === "none" || initialAgentValue === "custom"
+      ? "terminal"
+      : agentOpenMode(initialAgentValue),
+  );
+  const [accountId, setAccountId] = useState<string | null>(() =>
+    computeInitialAccountId(initialAccountsList, initialAgentValue, defaultAccountId),
+  );
   const [customCmd, setCustomCmd] = useState("");
-  const [customCwd, setCustomCwd] = useState("");
+
   const [conversations, setConversations] = useState<ClaudeConversation[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
-  const [convDropdownOpen, setConvDropdownOpen] = useState(false);
   const [loadingConvs, setLoadingConvs] = useState(false);
   const [acpStatuses, setAcpStatuses] = useState<AcpAdapterStatus[]>([]);
   const [pasDataDir, setPasDataDir] = useState("~/.local/share/pas");
   const [confirmInstallAgent, setConfirmInstallAgent] = useState<AgentKind | null>(null);
   const [installingAdapter, setInstallingAdapter] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
+
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [titleTouched, setTitleTouched] = useState(false);
+  const [firstMessage, setFirstMessage] = useState("");
   const [openInSplit, setOpenInSplit] = useState(false);
+  const [createAnother, setCreateAnother] = useState(false);
+  const [createdNotice, setCreatedNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const cardRef = useRef<HTMLFormElement | null>(null);
-  const selectWrapRef = useRef<HTMLDivElement | null>(null);
-  const convSelectWrapRef = useRef<HTMLDivElement | null>(null);
-  const baseSelectWrapRef = useRef<HTMLDivElement | null>(null);
   const wasOpenRef = useRef(false);
+
+  const activeHostId = selectedHostId;
+  const activeRemoteRuntime = activeHostId ? remoteHostsData?.get(activeHostId) ?? null : null;
+  const activeRemoteHost = useMemo(() => {
+    if (!activeHostId) return null;
+    if (remoteHost && remoteHost.id === activeHostId) return remoteHost;
+    const ssh = sshHosts.find((h) => h.id === activeHostId);
+    if (!ssh) return null;
+    return {
+      id: ssh.id,
+      name: ssh.name,
+      agents: activeRemoteRuntime?.agents ?? activeRemoteRuntime?.probe?.agents ?? null,
+    };
+  }, [activeHostId, remoteHost, sshHosts, activeRemoteRuntime]);
+
+  const activeProjects = useMemo(() => {
+    if (activeHostId && activeRemoteRuntime) return activeRemoteRuntime.projects;
+    return projects;
+  }, [activeHostId, activeRemoteRuntime, projects]);
+
+  const activeAccounts = useMemo(() => {
+    if (activeHostId && activeRemoteRuntime) return activeRemoteRuntime.accounts;
+    return accounts;
+  }, [activeHostId, activeRemoteRuntime, accounts]);
+
+  const activeQuotas = useMemo(() => {
+    if (activeHostId && activeRemoteRuntime) return activeRemoteRuntime.quotasByAccountId;
+    return quotasByAccountId;
+  }, [activeHostId, activeRemoteRuntime, quotasByAccountId]);
+
+  const activeSessions = useMemo(() => {
+    if (activeHostId && activeRemoteRuntime) return activeRemoteRuntime.sessions;
+    return sessions;
+  }, [activeHostId, activeRemoteRuntime, sessions]);
+
+  const recentProjectIds = useMemo(
+    () => getRecentProjects(activeProjects, activeSessions, 3).map((p) => p.id),
+    [activeProjects, activeSessions],
+  );
+
+  const executionTargets = useMemo(
+    () => buildExecutionTargets(sshHosts, remoteHostsData, remoteHost),
+    [sshHosts, remoteHostsData, remoteHost],
+  );
 
   useEffect(() => {
     if (!open) {
@@ -167,65 +290,88 @@ export function NewSessionDialog({
     if (wasOpenRef.current) return;
     wasOpenRef.current = true;
 
-    const initialProject =
-      existingWorktree && projects.some((p) => p.id === existingWorktree.project_id)
+    const initHostId = remoteHost?.id ?? null;
+    const initProjects =
+      initHostId && remoteHostsData?.get(initHostId)
+        ? remoteHostsData.get(initHostId)!.projects
+        : projects;
+    const initAccounts =
+      initHostId && remoteHostsData?.get(initHostId)
+        ? remoteHostsData.get(initHostId)!.accounts
+        : accounts;
+
+    const initProjId =
+      existingWorktree && initProjects.some((p) => p.id === existingWorktree.project_id)
         ? existingWorktree.project_id
-        : defaultProjectId && projects.some((p) => p.id === defaultProjectId)
+        : defaultProjectId && initProjects.some((p) => p.id === defaultProjectId)
           ? defaultProjectId
-          : projects[0]?.id ?? "";
-    const initialAgent: AgentPreset = remoteHost?.agents
-      ? (["claude", "codex", "agy"] as const).find((k) => remoteHost.agents?.[k]) ?? "custom"
-      : "claude";
-    const agentAccts = initialAgent === "custom" ? [] : filterAccountsByAgent(accounts, initialAgent);
-    const initialAccount =
+          : initProjects[0]?.id ?? "";
+
+    const initAgent = pickInitialAgent(remoteHost?.agents ?? null);
+    const agentAccts =
+      initAgent === "none" || initAgent === "custom"
+        ? []
+        : filterAccountsByAgent(initAccounts, initAgent);
+    const initAcctId =
       defaultAccountId && agentAccts.some((a) => a.id === defaultAccountId)
         ? defaultAccountId
         : agentAccts[0]?.id ?? null;
 
-    setMode(initialAgent === "custom" ? "terminal" : agentOpenMode(initialAgent));
-    setProjectId(initialProject);
-    setDropdownOpen(false);
-    setConvDropdownOpen(false);
-    setAgent(initialAgent);
-    setFolderMode("main");
+    const initFolder: NewSessionFolderMode = existingWorktree
+      ? "existing-worktree"
+      : initialFolderMode ?? "main";
+
+    setSelectedHostId(initHostId);
+    setProjectOpen(false);
+    setRunInOpen(false);
+    setProjectId(initProjId);
+    setCustomCwd("");
+    setFolderMode(initFolder);
+    setCreateFromTab(initialCreateFromTab ?? "auto");
+    setAutoInput("");
+    setBranchQuery("");
+    setSelectedRemoteBranch(null);
+    setSelectedExistingWorktreeId(existingWorktree?.id ?? "");
+    setProjectWorktrees([]);
     setWtBranch("");
     setWtBranchTouched(false);
     setWtBase("");
     setWtBaseTouched(false);
     setWtBranches([]);
-    setBaseDropdownOpen(false);
+    setWtBranchDetails([]);
+    setWtBranchesError(null);
     setWtSuggestedBranch("");
     setWtSuggestedPath("");
-    setWtLoadingSuggest(false);
-    setAccountId(initialAccount);
+    setWtRoot(null);
+    setAgent(initAgent);
+    setMode(
+      initAgent === "none" || initAgent === "custom"
+        ? "terminal"
+        : agentOpenMode(initAgent),
+    );
+    setAccountId(initAcctId);
     setCustomCmd("");
-    setCustomCwd("");
     setConversations([]);
     setConversationId(null);
     setConfirmInstallAgent(null);
     setInstallingAdapter(false);
     setInstallError(null);
+    setAdvancedOpen(false);
+    setTitle("");
     setTitleTouched(false);
+    setFirstMessage("");
     setOpenInSplit(canSplit && defaultOpenInSplit);
+    setCreateAnother(false);
+    setCreatedNotice(null);
     setError(null);
     setSubmitting(false);
 
-    const acpPromise = remoteHost
-      ? api.remoteRpc<AcpAdapterStatus[]>(remoteHost.id, "acp.status", {})
-      : api.acpStatus();
-    void acpPromise
-      .then((list) => setAcpStatuses(list))
-      .catch(() => setAcpStatuses([]));
-    if (!remoteHost) {
+    if (!initHostId) {
       void api
         .pasDataDir()
         .then((dir) => setPasDataDir(dir))
         .catch(() => {});
     }
-
-    const proj = projects.find((p) => p.id === initialProject);
-    const titlePrefix = initialAgent === "custom" ? "cmd" : PRESET_SHORT[initialAgent];
-    setTitle(proj ? `${titlePrefix} · ${proj.name}` : titlePrefix);
 
     const frame = window.requestAnimationFrame(() => {
       cardRef.current?.focus();
@@ -238,81 +384,177 @@ export function NewSessionDialog({
     defaultProjectId,
     defaultAccountId,
     existingWorktree,
+    initialFolderMode,
+    initialCreateFromTab,
     canSplit,
     defaultOpenInSplit,
     remoteHost,
+    remoteHostsData,
   ]);
 
   useEffect(() => {
     if (!open || !selectedProjectIdOverride) return;
-    if (projects.some((p) => p.id === selectedProjectIdOverride)) {
+    if (activeProjects.some((p) => p.id === selectedProjectIdOverride)) {
       setProjectId(selectedProjectIdOverride);
       setConversationId(null);
       onConsumeProjectIdOverride();
     }
-  }, [open, selectedProjectIdOverride, projects, onConsumeProjectIdOverride]);
+  }, [open, selectedProjectIdOverride, activeProjects, onConsumeProjectIdOverride]);
 
-  const selectedProject = projects.find((p) => p.id === projectId) ?? null;
-  const effectiveCwd = existingWorktree
-    ? existingWorktree.path
-    : selectedProject
-      ? selectedProject.path
-      : customCwd.trim();
-  const agentAccounts = filterAccountsByAgent(accounts, agent);
-  const selectedAccount =
-    agentAccounts.find((a) => a.id === accountId) ?? null;
+  const selectedProject = activeProjects.find((p) => p.id === projectId) ?? null;
 
   useEffect(() => {
-    if (!selectedProject && folderMode === "worktree") {
-      setFolderMode("main");
-    }
-  }, [selectedProject, folderMode]);
+    if (!open) return;
+    let cancelled = false;
+    const acpPromise = activeHostId
+      ? api.remoteRpc<AcpAdapterStatus[]>(activeHostId, "acp.status", {})
+      : api.acpStatus();
+    void acpPromise
+      .then((list) => {
+        if (!cancelled) setAcpStatuses(list);
+      })
+      .catch(() => {
+        if (!cancelled) setAcpStatuses([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, activeHostId]);
 
   useEffect(() => {
-    if (!open || existingWorktree || !selectedProject) {
+    if (!open || !selectedProject) {
+      setProjectWorktrees([]);
       return;
     }
+    const cached = worktreesByProject?.get(selectedProject.id);
+    if (cached) {
+      setProjectWorktrees(cached.filter((w) => w.state !== "removed"));
+    }
     let cancelled = false;
-    const branchesReq = remoteHost
-      ? api.remoteRpc<{ current: string | null; branches: string[] }>(
-          remoteHost.id,
-          "worktree.branches",
-          { project_id: selectedProject.id },
-        )
+    const listReq = activeHostId
+      ? api.remoteRpc<WorktreeInfo[]>(activeHostId, "worktree.list", {
+          project_id: selectedProject.id,
+        })
+      : api.worktreeList(selectedProject.id);
+    void listReq
+      .then((list) => {
+        if (cancelled) return;
+        const active = list.filter((w) => w.state !== "removed");
+        setProjectWorktrees(active);
+        setSelectedExistingWorktreeId((prev) =>
+          prev && active.some((w) => w.id === prev) ? prev : active[0]?.id ?? "",
+        );
+      })
+      .catch(() => {
+        if (!cancelled && !cached) setProjectWorktrees([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, selectedProject, activeHostId, worktreesByProject]);
+
+  useEffect(() => {
+    if (!open || !selectedProject) return;
+    let cancelled = false;
+    setWtBranchesLoading(true);
+    setWtBranchesError(null);
+
+        const branchesReq = activeHostId
+      ? api.remoteRpc<{
+          current: string | null;
+          branches: string[];
+          remotes?: string[];
+          branch_details?: WorktreeBranch[];
+          worktrees_root?: string | null;
+        }>(activeHostId, "worktree.branches", { project_id: selectedProject.id })
       : api.worktreeBranches(selectedProject.id);
+
     void branchesReq
       .then((res) => {
         if (cancelled) return;
+        const details =
+          res.branch_details ??
+          res.branches.map((name) => ({
+            name,
+            remote: null,
+            current: name === res.current,
+            worktree_path: null,
+            last_commit_at: null,
+          }));
+        setWtBranchDetails(details);
         setWtBranches(res.branches);
-        if (!wtBaseTouched && res.current) {
-          setWtBase(res.current);
-        } else if (!wtBaseTouched && !res.current && res.branches[0]) {
-          setWtBase(res.branches[0]);
+        setWtRoot(res.worktrees_root ?? null);
+        const remotes =
+          res.remotes ??
+          [...new Set(details.map((b) => b.remote).filter((r): r is string => Boolean(r)))];
+        if (!wtBaseTouched) {
+          const defaultName = res.current ?? res.branches[0] ?? "";
+          const hasOriginMatch =
+            defaultName &&
+            details.some((b) => b.remote === "origin" && b.name === defaultName);
+          if (hasOriginMatch) {
+            setWtBase(`origin/${defaultName}`);
+          } else {
+            setWtBase(defaultName);
+          }
+        }
+        if (folderMode === "new-worktree" && createFromTab === "branches" && remotes.length > 0) {
+          void Promise.all(
+            remotes.map(async (remote) => ({
+              remote,
+              result: await (activeHostId
+                ? api.remoteRpc<{ ok: boolean }>(activeHostId, "worktree.fetch", {
+                    project_id: selectedProject.id,
+                    remote,
+                  })
+                : api.worktreeFetch(selectedProject.id, remote)
+              ).catch(() => ({ ok: false })),
+            })),
+          ).then((updates) => {
+            if (cancelled) return;
+            const failed = updates.find((u) => !u.result.ok);
+            if (failed) setWtBranchesError(es.worktreeOpen.offline(failed.remote));
+          });
         }
       })
       .catch(() => {
         if (!cancelled) {
           setWtBranches([]);
+          setWtBranchDetails([]);
+          setWtBranchesError(es.worktreeOpen.loadError);
         }
+      })
+      .finally(() => {
+        if (!cancelled) setWtBranchesLoading(false);
       });
+
     return () => {
       cancelled = true;
     };
-  }, [open, existingWorktree, selectedProject, wtBaseTouched, remoteHost]);
+  }, [
+    open,
+    selectedProject,
+    activeHostId,
+    wtBaseTouched,
+    folderMode,
+    createFromTab,
+    wtBranchesReloadTick,
+  ]);
 
   useEffect(() => {
-    if (!open || existingWorktree || !selectedProject || folderMode !== "worktree") {
-      return;
-    }
+    if (!open || !selectedProject || folderMode !== "new-worktree") return;
     let cancelled = false;
-    setWtLoadingSuggest(true);
     const agentForSuggest =
-      agent === "custom" ? splitCommandString(customCmd)[0] || null : agent;
+      agent === "none"
+        ? "term"
+        : agent === "custom"
+          ? splitCommandString(customCmd)[0] || null
+          : agent;
     const titleForSuggest = titleTouched ? title.trim() || null : null;
 
-    const suggestReq = remoteHost
+    const suggestReq = activeHostId
       ? api.remoteRpc<{ branch: string; base: string; path: string }>(
-          remoteHost.id,
+          activeHostId,
           "worktree.suggest_branch",
           {
             project_id: selectedProject.id,
@@ -325,47 +567,60 @@ export function NewSessionDialog({
           agent: agentForSuggest,
           title: titleForSuggest,
         });
+
     void suggestReq
       .then((res) => {
         if (cancelled) return;
         setWtSuggestedBranch(res.branch);
         setWtSuggestedPath(res.path);
-        if (!wtBranchTouched) {
+        if (!wtBranchTouched && createFromTab !== "auto") {
           setWtBranch(res.branch);
         }
-        if (!wtBaseTouched) {
-          setWtBase(res.base);
-        }
       })
-      .catch(() => {
-        if (cancelled) return;
-        setWtSuggestedPath("");
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setWtLoadingSuggest(false);
-        }
-      });
+      .catch(() => {});
 
     return () => {
       cancelled = true;
     };
   }, [
     open,
-    existingWorktree,
     selectedProject,
     folderMode,
+    createFromTab,
     agent,
     customCmd,
     title,
     titleTouched,
     wtBranchTouched,
-    wtBaseTouched,
-    remoteHost,
+    activeHostId,
   ]);
 
+  const activeExistingWorktree = useMemo(() => {
+    if (existingWorktree && existingWorktree.project_id === projectId) {
+      return existingWorktree;
+    }
+    return projectWorktrees.find((w) => w.id === selectedExistingWorktreeId) ?? null;
+  }, [existingWorktree, projectId, projectWorktrees, selectedExistingWorktreeId]);
+
+  const effectiveCwd =
+    folderMode === "existing-worktree" && activeExistingWorktree
+      ? activeExistingWorktree.path
+      : selectedProject
+        ? selectedProject.path
+        : customCwd.trim();
+
+  const agentAccounts = useMemo(
+    () =>
+      agent === "none" || agent === "custom"
+        ? []
+        : filterAccountsByAgent(activeAccounts, agent),
+    [activeAccounts, agent],
+  );
+
   useEffect(() => {
-    if (!open || mode !== "terminal" || agent !== "claude") return;
+    if (!open || mode !== "terminal" || agent !== "claude" || folderMode === "new-worktree") {
+      return;
+    }
     setConversationId(null);
     if (!effectiveCwd) {
       setConversations([]);
@@ -375,55 +630,62 @@ export function NewSessionDialog({
 
     let cancelled = false;
     setLoadingConvs(true);
-    const convsReq = remoteHost
-      ? api.remoteRpc<ClaudeConversation[]>(remoteHost.id, "claude.conversations", {
+    const convsReq = activeHostId
+      ? api.remoteRpc<ClaudeConversation[]>(activeHostId, "claude.conversations", {
           cwd: effectiveCwd,
           account_id: accountId,
         })
       : api.claudeConversations(effectiveCwd, accountId);
+
     void convsReq
       .then((list) => {
-        if (!cancelled) {
-          setConversations(list);
-        }
+        if (!cancelled) setConversations(list);
       })
       .catch(() => {
-        if (!cancelled) {
-          setConversations([]);
-        }
+        if (!cancelled) setConversations([]);
       })
       .finally(() => {
-        if (!cancelled) {
-          setLoadingConvs(false);
-        }
+        if (!cancelled) setLoadingConvs(false);
       });
-
     return () => {
       cancelled = true;
     };
-  }, [open, mode, agent, effectiveCwd, accountId, remoteHost]);
+  }, [open, mode, agent, folderMode, effectiveCwd, accountId, activeHostId]);
 
-  useEffect(() => {
-    if (!open || titleTouched) return;
-    const proj = projects.find((p) => p.id === projectId);
+  const autoTitlePlaceholder = useMemo(() => {
+    if (folderMode === "new-worktree") {
+      if (createFromTab === "auto" && autoInput.trim()) {
+        return autoInput.trim();
+      }
+      if (wtBranch.trim()) {
+        return wtBranch.split("/").pop() || wtBranch.trim();
+      }
+    }
     const prefix =
-      agent === "custom"
-        ? splitCommandString(customCmd)[0] || "cmd"
-        : PRESET_SHORT[agent];
-    setTitle(proj ? `${prefix} · ${proj.name}` : prefix);
-  }, [open, projectId, agent, customCmd, projects, titleTouched]);
+      agent === "none"
+        ? "bash"
+        : agent === "custom"
+          ? splitCommandString(customCmd)[0] || "cmd"
+          : PRESET_SHORT[agent];
+    return selectedProject ? `${prefix} · ${selectedProject.name}` : prefix;
+  }, [folderMode, createFromTab, autoInput, wtBranch, agent, customCmd, selectedProject]);
 
   useEffect(() => {
     if (!open || suppressed) return;
-    const anyDropdownOpen = dropdownOpen || convDropdownOpen || baseDropdownOpen;
+    const anyOpen = projectOpen || runInOpen;
     const onKey = (e: KeyboardEvent) => {
-      const action = resolveDialogKey(e.key, anyDropdownOpen);
+      if (isSubmitShortcut(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        void submitForm();
+        return;
+      }
+      const action = resolveDialogKey(e.key, anyOpen);
       if (action === "close-dropdown") {
         e.preventDefault();
         e.stopPropagation();
-        setDropdownOpen(false);
-        setConvDropdownOpen(false);
-        setBaseDropdownOpen(false);
+        setProjectOpen(false);
+        setRunInOpen(false);
       } else if (action === "close-dialog") {
         e.preventDefault();
         e.stopPropagation();
@@ -432,46 +694,10 @@ export function NewSessionDialog({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [
-    open,
-    suppressed,
-    dropdownOpen,
-    convDropdownOpen,
-    baseDropdownOpen,
-    onClose,
-  ]);
-
-  useEffect(() => {
-    if (!dropdownOpen && !convDropdownOpen && !baseDropdownOpen) return;
-    const onMouseDown = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (dropdownOpen && selectWrapRef.current && !selectWrapRef.current.contains(target)) {
-        setDropdownOpen(false);
-      }
-      if (
-        convDropdownOpen &&
-        convSelectWrapRef.current &&
-        !convSelectWrapRef.current.contains(target)
-      ) {
-        setConvDropdownOpen(false);
-      }
-      if (
-        baseDropdownOpen &&
-        baseSelectWrapRef.current &&
-        !baseSelectWrapRef.current.contains(target)
-      ) {
-        setBaseDropdownOpen(false);
-      }
-    };
-    window.addEventListener("mousedown", onMouseDown);
-    return () => window.removeEventListener("mousedown", onMouseDown);
-  }, [dropdownOpen, convDropdownOpen, baseDropdownOpen]);
-
-  const selectedConversation =
-    conversations.find((c) => c.id === conversationId) ?? null;
+  });
 
   const chatAgentKind: AgentKind | null =
-    mode === "chat" && agent !== "custom" ? agent : null;
+    mode === "chat" && agent !== "none" && agent !== "custom" ? agent : null;
   const currentAdapter = chatAgentKind
     ? acpStatuses.find((s) => s.agent === chatAgentKind) ?? null
     : null;
@@ -485,10 +711,10 @@ export function NewSessionDialog({
     setInstallingAdapter(true);
     setInstallError(null);
     try {
-      if (remoteHost) {
-        await api.remoteRpc(remoteHost.id, "acp.install", { agent: targetAgent });
+      if (activeHostId) {
+        await api.remoteRpc(activeHostId, "acp.install", { agent: targetAgent });
         const updated = await api.remoteRpc<AcpAdapterStatus[]>(
-          remoteHost.id,
+          activeHostId,
           "acp.status",
           {},
         );
@@ -506,59 +732,233 @@ export function NewSessionDialog({
     }
   }
 
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    setError(null);
-
-    const effectiveAgent: AgentPreset =
-      mode === "chat" && agent === "custom" ? "claude" : agent;
-    const command = buildNewSessionCommand(
-      effectiveAgent,
-      customCmd,
-      mode === "terminal" ? conversationId : null,
+  function handleGoToWorktreeBranch(branch: WorktreeBranch) {
+    const wt = projectWorktrees.find((w) => w.branch === branch.name);
+    if (wt?.session_id && onGoToSession) {
+      onGoToSession(wt.session_id);
+      onClose();
+      return;
+    }
+    const matchingSession = activeSessions.find(
+      (s) =>
+        branch.worktree_path &&
+        s.cwd === branch.worktree_path &&
+        s.state.state !== "exited",
     );
+    if (matchingSession && onGoToSession) {
+      onGoToSession(matchingSession.id);
+      onClose();
+      return;
+    }
+    if (wt) {
+      setFolderMode("existing-worktree");
+      setSelectedExistingWorktreeId(wt.id);
+      return;
+    }
+    setFolderMode("existing-worktree");
+  }
+
+  function handleSelectHostChange(nextHostId: string | null) {
+    setSelectedHostId(nextHostId);
+    const nextRuntime = nextHostId ? remoteHostsData?.get(nextHostId) ?? null : null;
+    const nextProjects = nextRuntime ? nextRuntime.projects : projects;
+    const nextAccounts = nextRuntime ? nextRuntime.accounts : accounts;
+    const nextAgents = nextRuntime?.agents ?? nextRuntime?.probe?.agents ?? null;
+
+    setProjectId(nextProjects[0]?.id ?? "");
+    const nextAgent = pickInitialAgent(nextAgents);
+    setAgent(nextAgent);
+    setMode(
+      nextAgent === "none" || nextAgent === "custom" ? "terminal" : agentOpenMode(nextAgent),
+    );
+    const accts =
+      nextAgent === "none" || nextAgent === "custom"
+        ? []
+        : filterAccountsByAgent(nextAccounts, nextAgent);
+    setAccountId(accts[0]?.id ?? null);
+    setWtBase("");
+    setWtBaseTouched(false);
+    setWtBranch("");
+    setWtBranchTouched(false);
+    setSelectedRemoteBranch(null);
+    setError(null);
+  }
+
+  async function submitForm() {
+    if (submitting || installingAdapter || (mode === "chat" && adapterMissing)) return;
+    setError(null);
+    setCreatedNotice(null);
+
+    const effectiveMode: SessionMode =
+      agent === "none" || agent === "custom" ? "terminal" : mode;
+    const command =
+      agent === "none"
+        ? emptyTerminalCommand()
+        : buildNewSessionCommand(
+            agent as AgentPreset,
+            customCmd,
+            effectiveMode === "terminal" && folderMode !== "new-worktree"
+              ? conversationId
+              : null,
+          );
     if (command.length === 0) {
       setError(es.newSessionDialog.errorNoCommand);
       return;
     }
 
-    const cwd = existingWorktree
-      ? existingWorktree.path
-      : selectedProject
-        ? selectedProject.path
-        : customCwd.trim();
+    let cwd = selectedProject ? selectedProject.path : customCwd.trim();
     if (!cwd) {
       setError(es.newSessionDialog.errorNoCwd);
       return;
     }
 
-    const worktree: WorktreeRequest | null =
-      !existingWorktree && selectedProject && folderMode === "worktree"
-        ? {
+    let worktree: WorktreeRequest | null = null;
+    if (selectedProject && folderMode === "existing-worktree") {
+      if (!activeExistingWorktree) {
+        setError(es.newSessionDialog.existingWorktreeSelectError);
+        return;
+      }
+      cwd = activeExistingWorktree.path;
+    } else if (selectedProject && folderMode === "new-worktree") {
+      if (createFromTab === "branches") {
+        if (!selectedRemoteBranch) {
+          setError(es.worktreeOpen.invalid);
+          return;
+        }
+        if (selectedRemoteBranch.worktree_path) {
+          cwd = selectedRemoteBranch.worktree_path;
+        } else if (selectedRemoteBranch.remote) {
+          setSubmitting(true);
+          try {
+            const wt = activeHostId
+              ? await api.remoteRpc<WorktreeInfo>(activeHostId, "worktree.create", {
+                  project_id: selectedProject.id,
+                  branch: selectedRemoteBranch.name,
+                  remote: `${selectedRemoteBranch.remote}/${selectedRemoteBranch.name}`,
+                })
+              : await api.worktreeCreate({
+                  projectId: selectedProject.id,
+                  branch: selectedRemoteBranch.name,
+                  remote: `${selectedRemoteBranch.remote}/${selectedRemoteBranch.name}`,
+                });
+            cwd = wt.path;
+          } catch (err) {
+            setError(formatWorktreeBranchError(err));
+            setSubmitting(false);
+            return;
+          }
+        } else {
+          worktree = { branch: selectedRemoteBranch.name, base: null };
+        }
+      } else if (createFromTab === "auto") {
+        const resolved = resolveAutoWorktreeTarget(autoInput, wtBranchDetails);
+        if (resolved.kind === "current-branch") {
+          setError(es.newSessionDialog.autoHintCurrentBranch(resolved.branch.name));
+          return;
+        }
+        if (resolved.kind === "existing-worktree" && resolved.branch.worktree_path) {
+          cwd = resolved.branch.worktree_path;
+        } else if (resolved.kind === "existing-branch") {
+          if (resolved.branch.remote) {
+            setSubmitting(true);
+            try {
+              const wt = activeHostId
+                ? await api.remoteRpc<WorktreeInfo>(activeHostId, "worktree.create", {
+                    project_id: selectedProject.id,
+                    branch: resolved.branch.name,
+                    remote: `${resolved.branch.remote}/${resolved.branch.name}`,
+                  })
+                : await api.worktreeCreate({
+                    projectId: selectedProject.id,
+                    branch: resolved.branch.name,
+                    remote: `${resolved.branch.remote}/${resolved.branch.name}`,
+                  });
+              cwd = wt.path;
+            } catch (err) {
+              setError(formatWorktreeBranchError(err));
+              setSubmitting(false);
+              return;
+            }
+          } else {
+            worktree = { branch: resolved.branch.name, base: null };
+          }
+        } else if (resolved.kind === "new-branch") {
+          worktree = {
+            branch: wtBranchTouched
+              ? wtBranch.trim() || resolved.branchName
+              : resolved.branchName,
+            base: wtBase.trim() || null,
+          };
+        } else {
+          worktree = {
             branch: wtBranch.trim() || null,
             base: wtBase.trim() || null,
-          }
-        : null;
+          };
+        }
+      } else {
+        worktree = {
+          branch: wtBranch.trim() || null,
+          base: wtBase.trim() || null,
+        };
+      }
+    }
+
+    const selectedAccount =
+      agentAccounts.find((a) => a.id === accountId) ?? null;
+    const effectiveTitle = title.trim() || (titleTouched ? null : null);
 
     setSubmitting(true);
     try {
       await onSubmit({
         projectId: selectedProject ? selectedProject.id : null,
-        accountId: effectiveAgent === "custom" ? null : selectedAccount?.id ?? null,
+        accountId:
+          agent === "none" || agent === "custom" ? null : selectedAccount?.id ?? null,
         command,
-        title: title.trim() || null,
+        title: effectiveTitle,
         cwd,
-        mode,
+        mode: effectiveMode,
         worktree,
         openInSplit: canSplit && openInSplit,
         splitDir: defaultSplitDir,
+        firstMessage: firstMessage.trim() || null,
+        remoteHostId: activeHostId,
       });
-      onClose();
+
+      if (createAnother) {
+        const next = resetForCreateAnother({
+          title,
+          titleTouched,
+          firstMessage,
+          wtBranch,
+          wtBranchTouched,
+        });
+        setTitle(next.title);
+        setTitleTouched(next.titleTouched);
+        setFirstMessage(next.firstMessage);
+        setWtBranch(next.wtBranch);
+        setWtBranchTouched(next.wtBranchTouched);
+        setAutoInput("");
+        setSelectedRemoteBranch(null);
+        setError(null);
+        setCreatedNotice(es.newSessionDialog.createdAnotherNotice);
+      } else {
+        onClose();
+      }
     } catch (err) {
-      setError(String(err));
+      const msg = String(err);
+      setError(
+        msg.includes("BRANCH_EXISTS") || msg.includes("DIRTY_MAIN") || msg.includes("INVALID")
+          ? formatWorktreeBranchError(err)
+          : msg,
+      );
     } finally {
       setSubmitting(false);
     }
+  }
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    void submitForm();
   }
 
   if (!open) return null;
@@ -576,238 +976,68 @@ export function NewSessionDialog({
       <form
         ref={cardRef}
         tabIndex={-1}
-        className="pas-dialog-card is-wide"
+        className="pas-dialog-card pas-ns-card"
         style={{ outline: "none" }}
         onSubmit={handleSubmit}
       >
-        <h4 id="new-session-title">
-          {remoteHost ? es.sshRemote.remoteNewSessionTitle(remoteHost.name) : es.newSessionDialog.title}
-        </h4>
-
-        <div className="pas-field">
-          <label>{es.newSessionDialog.agentLabel}</label>
-          <div
-            className={`pas-ag-grid${mode === "chat" ? " is-three" : ""}`}
-            role="radiogroup"
-            aria-label={es.newSessionDialog.agentLabel}
+        <div className="pas-ns-head">
+          <h4 id="new-session-title">
+            {activeRemoteHost
+              ? es.sshRemote.remoteNewSessionTitle(activeRemoteHost.name)
+              : es.newSessionDialog.title}
+          </h4>
+          <button
+            type="button"
+            className="pas-ns-x"
+            aria-label={es.newSessionDialog.close}
+            onClick={onClose}
           >
-            {buildAgentCardOptions({
-              accounts,
-              selectedAccountId: accountId ?? "",
-              labels: es.newSessionDialog.agentCardLabels,
-              emptyAccountSublabel: es.newSessionDialog.emptyAccountSublabel,
-              agySublabel: es.newSessionDialog.agySublabel,
-              customSublabel: es.newSessionDialog.customSublabel,
-              remoteHost,
-            })
-              .map((card) => (
-                <button
-                  key={card.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={agent === card.value}
-                  disabled={card.disabled}
-                  className={`pas-ag-card${agent === card.value ? " is-active" : ""}${card.disabled ? " is-disabled" : ""}`}
-                  data-agent={card.value === "custom" ? undefined : card.value}
-                  onClick={() => {
-                    if (card.disabled) return;
-                    setAgent(card.value);
-                    setMode(card.value === "custom" ? "terminal" : agentOpenMode(card.value));
-                    const nextAccounts = filterAccountsByAgent(accounts, card.value);
-                    setAccountId(nextAccounts[0]?.id ?? null);
-                    setConvDropdownOpen(false);
-                    setConfirmInstallAgent(null);
-                    setInstallError(null);
-                    setError(null);
-                  }}
-                >
-                  {card.value === "custom" ? (
-                    <Terminal size={22} />
-                  ) : (
-                    <AgentLogo
-                      agent={card.value === "agy" ? "antigravity" : card.value}
-                      size={22}
-                    />
-                  )}
-                  <span className="pas-ag-card-label">{card.label}</span>
-                  {card.sublabel && (
-                    <small className="pas-ag-card-sub">{card.sublabel}</small>
-                  )}
-                </button>
-              ))}
-          </div>
+            <X size={16} aria-hidden="true" />
+          </button>
         </div>
 
-        <div className={selectedProject && !existingWorktree ? "pas-two" : undefined}>
-          <div className="pas-field">
-            <label>{es.newSessionDialog.modeLabel}</label>
-            <div className="pas-seg2" role="radiogroup" aria-label={es.newSessionDialog.modeLabel}>
-              {(["terminal", "chat"] as SessionMode[]).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  role="radio"
-                  aria-checked={mode === m}
-                  className={`pas-seg2-btn${mode === m ? " is-active" : ""}`}
-                  onClick={() => {
-                    setMode(m);
-                    setConfirmInstallAgent(null);
-                    setInstallError(null);
-                    setError(null);
-                    if (m === "chat" && agent === "custom") {
-                      setAgent("claude");
-                      const nextAccounts = filterAccountsByAgent(accounts, "claude");
-                      setAccountId(nextAccounts[0]?.id ?? null);
-                    }
-                  }}
-                >
-                  {m === "terminal" ? (
-                    <TerminalWindow size={16} aria-hidden="true" />
-                  ) : (
-                    <ChatCircle size={16} aria-hidden="true" />
-                  )}
-                  <span>{es.newSessionDialog.modes[m]}</span>
-                </button>
-              ))}
-            </div>
-          </div>
+        <div className="pas-ns-g2">
+          <ProjectCombobox
+            open={projectOpen}
+            onOpenChange={(next) => {
+              if (next) setRunInOpen(false);
+              setProjectOpen(next);
+            }}
+            projects={activeProjects}
+            recentProjectIds={recentProjectIds}
+            selectedProjectId={projectId}
+            remoteHostName={activeRemoteHost?.name ?? null}
+            onSelectProject={(id) => {
+              setProjectId(id);
+              setSelectedRemoteBranch(null);
+              setWtBase("");
+              setWtBaseTouched(false);
+              setWtBranch("");
+              setWtBranchTouched(false);
+              setConversationId(null);
+              setError(null);
+            }}
+            onRequestBrowseFolder={() => onRequestAddProject(activeHostId)}
+            onManageProjects={() => {
+              onClose();
+              onManageProjects?.();
+            }}
+          />
 
-          {!existingWorktree && selectedProject && (
-            <div className="pas-field">
-              <label>{es.newSessionDialog.folderLabel}</label>
-              <div
-                className="pas-seg2"
-                role="radiogroup"
-                aria-label={es.newSessionDialog.folderLabel}
-              >
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={folderMode === "main"}
-                  className={`pas-seg2-btn${folderMode === "main" ? " is-active" : ""}`}
-                  onClick={() => {
-                    setFolderMode("main");
-                    setError(null);
-                  }}
-                >
-                  {es.newSessionDialog.folderMainRepo}
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={folderMode === "worktree"}
-                  className={`pas-seg2-btn${folderMode === "worktree" ? " is-active" : ""}`}
-                  onClick={() => {
-                    setFolderMode("worktree");
-                    setError(null);
-                  }}
-                >
-                  {es.newSessionDialog.folderNewWorktree}
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className="pas-field">
-          <label id="ns-project-label">{es.newSessionDialog.projectLabel}</label>
-          <div ref={selectWrapRef} className="pas-select-wrap">
-            <button
-              type="button"
-              role="combobox"
-              aria-labelledby="ns-project-label"
-              aria-expanded={dropdownOpen}
-              aria-haspopup="listbox"
-              className="pas-select-trigger"
-              onClick={() => {
-                setConvDropdownOpen(false);
-                setDropdownOpen((v) => !v);
-              }}
-            >
-              <span className="pas-select-label">
-                {selectedProject ? (
-                  <>
-                    <span>{selectedProject.name}</span>
-                    <span className="pas-select-option-path">
-                      {shortenPath(selectedProject.path)}
-                      {wtBase ? ` · ${wtBase}` : ""}
-                    </span>
-                  </>
-                ) : (
-                  es.newSessionDialog.noProjectOption
-                )}
-              </span>
-              <CaretDown size={16} className="pas-select-chevron" />
-            </button>
-
-            {dropdownOpen && (
-              <div className="pas-select-menu" role="listbox">
-                {projects.map((p) => {
-                  const isSelected = p.id === projectId;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      role="option"
-                      aria-selected={isSelected}
-                      className={`pas-select-option${isSelected ? " is-selected" : ""}`}
-                      onClick={() => {
-                        setProjectId(p.id);
-                        setDropdownOpen(false);
-                      }}
-                    >
-                      <span className="pas-select-option-text">
-                        {p.name}{" "}
-                        <span className="pas-select-option-path">
-                          {shortenPath(p.path)}
-                        </span>
-                      </span>
-                      {isSelected && (
-                        <Check size={16} style={{ color: "var(--acc)", flex: "none" }} />
-                      )}
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={projectId === ""}
-                  className={`pas-select-option${projectId === "" ? " is-selected" : ""}`}
-                  onClick={() => {
-                    setProjectId("");
-                    setDropdownOpen(false);
-                  }}
-                >
-                  <span className="pas-select-option-text">
-                    {es.newSessionDialog.noProjectOption}
-                  </span>
-                  {projectId === "" && (
-                    <Check size={16} style={{ color: "var(--acc)", flex: "none" }} />
-                  )}
-                </button>
-                <div className="pas-menu-sep" />
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={false}
-                  className="pas-select-option is-accent"
-                  onClick={() => {
-                    setDropdownOpen(false);
-                    onRequestAddProject();
-                  }}
-                >
-                  <FolderPlus size={16} style={{ flex: "none" }} />
-                  <span className="pas-select-option-text">
-                    {es.newSessionDialog.addProjectOption}
-                  </span>
-                </button>
-              </div>
-            )}
-          </div>
+          <ExecutionTargetSelect
+            open={runInOpen}
+            onOpenChange={(next) => {
+              if (next) setProjectOpen(false);
+              setRunInOpen(next);
+            }}
+            targets={executionTargets}
+            selectedHostId={activeHostId}
+            onSelectHostId={handleSelectHostChange}
+          />
         </div>
 
         {!selectedProject && (
-          <div className="pas-field">
+          <div className="pas-ns-field">
             <label htmlFor="ns-cwd">{es.newSessionDialog.cwdLabel}</label>
             <input
               id="ns-cwd"
@@ -820,390 +1050,224 @@ export function NewSessionDialog({
           </div>
         )}
 
-        {mode === "chat" && adapterMissing && currentAdapter && (
-          <div className="pas-adapter-alert" role="status">
-            <div className="pas-adapter-alert-head">
-              <WarningCircle size={16} style={{ flex: "none", marginTop: 1 }} />
-              <span>
-                {currentAdapter.agent === "agy"
-                  ? es.newSessionDialog.adapterMissingAgy
-                  : es.newSessionDialog.adapterMissing(
-                      es.newSessionDialog.agents[currentAdapter.agent],
-                      currentAdapter.bin,
-                    )}
-              </span>
+        {selectedProject && (
+          <div className="pas-ns-section">
+            <div className="pas-ns-lbl" id="ns-where-label">
+              {es.newSessionDialog.whereLabel}
             </div>
-
-            {currentAdapter.package && installCommand && (
-              confirmInstallAgent === currentAdapter.agent ? (
-                <div className="pas-adapter-confirm">
-                  <p className="pas-adapter-confirm-intro">
-                    {es.newSessionDialog.installAdapterConfirmIntro}
-                  </p>
-                  <div className="pas-hooks-path">{installCommand}</div>
-                  {installError && <p className="pas-field-error">{installError}</p>}
-                  <div className="pas-adapter-confirm-actions">
-                    <button
-                      type="button"
-                      className="pas-btn pas-btn-sm"
-                      disabled={installingAdapter}
-                      onClick={() => {
-                        setConfirmInstallAgent(null);
-                        setInstallError(null);
-                      }}
-                    >
-                      {es.newSessionDialog.cancel}
-                    </button>
-                    <button
-                      type="button"
-                      className="pas-btn pas-btn-sm is-primary"
-                      disabled={installingAdapter}
-                      onClick={() => void handleInstallAdapter(currentAdapter.agent)}
-                    >
-                      {installingAdapter
-                        ? es.newSessionDialog.installingAdapter
-                        : es.newSessionDialog.installAdapterConfirmButton}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="pas-adapter-alert-actions">
-                  <button
-                    type="button"
-                    className="pas-btn pas-btn-sm is-primary"
-                    onClick={() => {
-                      setInstallError(null);
-                      setConfirmInstallAgent(currentAdapter.agent);
-                    }}
-                  >
-                    {es.newSessionDialog.installAdapterButton}
-                  </button>
-                </div>
-              )
-            )}
-          </div>
-        )}
-
-        {agent !== "custom" && (
-          <div className="pas-field">
-            <label id="ns-account-label">{es.newSessionDialog.accountLabel}</label>
-            {agentAccounts.length === 0 ? (
-              <div className="pas-select-trigger" aria-live="polite">
-                {agent === "agy" ? es.newSessionDialog.agySystemAccount : es.newSessionDialog.noAccountOption}
-              </div>
-            ) : (
-              <div className="pas-account-choices" role="radiogroup" aria-labelledby="ns-account-label">
-                {agentAccounts.map((acc, index) => {
-                  const isSelected = acc.id === accountId;
-                  const quota = quotasByAccountId.get(acc.id);
-                  const quotaWindows = quota
-                    ? [
-                        quota.five_h && { text: `5 h ${Math.round(quota.five_h.used_percent)} %`, percent: quota.five_h.used_percent },
-                        quota.week && { text: `7 d ${Math.round(quota.week.used_percent)} %`, percent: quota.week.used_percent },
-                      ].filter((window): window is { text: string; percent: number } => Boolean(window))
-                    : [];
-                  return (
-                    <button
-                      key={acc.id}
-                      type="button"
-                      role="radio"
-                      aria-labelledby="ns-account-label"
-                      data-testid="account-choice"
-                      data-account-id={acc.id}
-                      aria-checked={isSelected}
-                      className={`pas-account-choice${isSelected ? " is-selected" : ""}`}
-                      onClick={() => setAccountId(acc.id)}
-                      onKeyDown={(event) => {
-                        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-                        event.preventDefault();
-                        const next = event.key === "ArrowDown"
-                          ? (index + 1) % agentAccounts.length
-                          : (index - 1 + agentAccounts.length) % agentAccounts.length;
-                        setAccountId(agentAccounts[next].id);
-                        document.querySelector<HTMLButtonElement>(`[data-testid="account-choice"][data-account-id="${agentAccounts[next].id}"]`)?.focus();
-                      }}
-                    >
-                      <span className="pas-account-choice-main">
-                        <strong>{acc.name}</strong>
-                        <span
-                          className={`pas-account-choice-email${acc.identity?.email ? "" : " is-missing"}`}
-                        >
-                          {acc.identity?.email ?? "sin correo"}
-                        </span>
-                      </span>
-                      {acc.identity?.plan && (
-                        <span className="pas-account-choice-plan">{acc.identity.plan}</span>
-                      )}
-                      <span className="pas-account-choice-quota">
-                        {quotaWindows.length > 0
-                          ? quotaWindows.map((window, quotaIndex) => (
-                              <span key={window.text}>
-                                {quotaIndex > 0 ? " · " : ""}
-                                <span className={window.percent >= 100 ? "is-error" : window.percent >= 80 ? "is-needed" : undefined}>
-                                  {window.text}
-                                </span>
-                              </span>
-                            ))
-                          : es.quota.noData}
-                      </span>
-                      <span className="pas-account-choice-check" aria-hidden="true">
-                        {isSelected ? <Check size={16} /> : null}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {existingWorktree && (
-          <div className="pas-field">
-            <label>{es.newSessionDialog.folderLabel}</label>
-            <div className="pas-input" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span className="pas-br">
-                <GitBranch size={12} />
-                <span>{existingWorktree.branch}</span>
-              </span>
-              <span className="pas-wt-path" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {shortenPath(existingWorktree.path)}
-              </span>
-            </div>
-          </div>
-        )}
-
-        {!existingWorktree && selectedProject && folderMode === "worktree" && (
-              <>
-                <div className="pas-wt-row">
-                  <div className="pas-field pas-wt-col-branch">
-                    <label htmlFor="ns-wt-branch">
-                      {es.newSessionDialog.branchNewLabel}
-                    </label>
-                    <input
-                      id="ns-wt-branch"
-                      className="pas-input pas-input-mono"
-                      type="text"
-                      value={wtBranch}
-                      placeholder={es.newSessionDialog.branchPlaceholder}
-                      onChange={(e) => {
-                        setWtBranchTouched(true);
-                        setWtBranch(e.target.value);
-                      }}
-                    />
-                  </div>
-                  <div className="pas-field pas-wt-col-base">
-                    <label id="ns-wt-base-label">
-                      {es.newSessionDialog.baseBranchLabel}
-                    </label>
-                    <div ref={baseSelectWrapRef} className="pas-select-wrap">
-                      <button
-                        id="ns-wt-base"
-                        type="button"
-                        role="combobox"
-                        aria-labelledby="ns-wt-base-label"
-                        aria-expanded={baseDropdownOpen}
-                        aria-haspopup="listbox"
-                        className="pas-select-trigger"
-                        disabled={wtBranches.length === 0 && !wtBase}
-                        onClick={() => {
-                          setDropdownOpen(false);
-                          setConvDropdownOpen(false);
-                          setBaseDropdownOpen((v) => !v);
-                        }}
-                      >
-                        <span className="pas-select-label">
-                          {wtBase || es.newSessionDialog.baseBranchPlaceholder}
-                        </span>
-                        <CaretDown size={16} className="pas-select-chevron" />
-                      </button>
-
-                      {baseDropdownOpen && wtBranches.length > 0 && (
-                        <div className="pas-select-menu" role="listbox">
-                          {wtBranches.map((br) => {
-                            const isSelected = br === wtBase;
-                            return (
-                              <button
-                                key={br}
-                                type="button"
-                                role="option"
-                                aria-selected={isSelected}
-                                className={`pas-select-option${isSelected ? " is-selected" : ""}`}
-                                onClick={() => {
-                                  setWtBaseTouched(true);
-                                  setWtBase(br);
-                                  setBaseDropdownOpen(false);
-                                }}
-                              >
-                                <span className="pas-select-option-text">{br}</span>
-                                {isSelected && (
-                                  <Check
-                                    size={16}
-                                    style={{ color: "var(--acc)", flex: "none" }}
-                                  />
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-                <div className="pas-wt-hint">
-                  {wtLoadingSuggest && !wtSuggestedPath ? (
-                    es.newSessionDialog.worktreeLoadingSuggestion
-                  ) : wtSuggestedPath ? (
-                    <>
-                      {es.newSessionDialog.worktreeDestinationHint}{" "}
-                      <span className="pas-wt-path">
-                        {shortenPath(
-                          computeWorktreePreviewPath(
-                            wtSuggestedPath,
-                            wtSuggestedBranch,
-                            wtBranch,
-                          ),
-                        )}
-                      </span>
-                    </>
-                  ) : null}
-                </div>
-              </>
-        )}
-
-        {agent === "custom" && (
-          <div className="pas-field">
-            <label htmlFor="ns-cmd">{es.newSessionDialog.commandLabel}</label>
-            <input
-              id="ns-cmd"
-              className="pas-input"
-              type="text"
-              autoFocus
-              value={customCmd}
-              placeholder={es.newSessionDialog.commandPlaceholder}
-              onChange={(e) => setCustomCmd(e.target.value)}
-            />
-          </div>
-        )}
-
-        <div
-          className={
-            mode === "terminal" && agent === "claude" && folderMode === "main"
-              ? "pas-two"
-              : undefined
-          }
-        >
-          {mode === "terminal" && agent === "claude" && folderMode === "main" && (
-            <div className="pas-field">
-              <label id="ns-conv-label">{es.newSessionDialog.conversationLabel}</label>
-              <div ref={convSelectWrapRef} className="pas-select-wrap">
+            <div className="pas-ns-seg" role="radiogroup" aria-labelledby="ns-where-label">
+              {(
+                [
+                  ["main", es.newSessionDialog.whereMainFolder],
+                  ["new-worktree", es.newSessionDialog.whereNewWorktree],
+                  ["existing-worktree", es.newSessionDialog.whereExistingWorktree],
+                ] as const
+              ).map(([value, label]) => (
                 <button
+                  key={value}
                   type="button"
-                  role="combobox"
-                  aria-labelledby="ns-conv-label"
-                  aria-expanded={convDropdownOpen}
-                  aria-haspopup="listbox"
-                  className="pas-select-trigger"
+                  role="radio"
+                  aria-checked={folderMode === value}
+                  className={`pas-ns-seg-btn${folderMode === value ? " is-on" : ""}`}
                   onClick={() => {
-                    setDropdownOpen(false);
-                    setConvDropdownOpen((v) => !v);
+                    setFolderMode(value);
+                    setError(null);
                   }}
                 >
-                  <span className="pas-select-label">
-                    {selectedConversation
-                      ? `${selectedConversation.title}${
-                          selectedConversation.modified_at
-                            ? ` · ${formatConvDateShort(selectedConversation.modified_at)}`
-                            : ""
-                        }`
-                      : loadingConvs
-                        ? es.newSessionDialog.loadingConversations
-                        : es.newSessionDialog.newConversation}
-                  </span>
-                  <CaretDown size={16} className="pas-select-chevron" />
+                  {label}
                 </button>
-
-                {convDropdownOpen && (
-                  <div className="pas-select-menu" role="listbox">
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={conversationId === null}
-                      className={`pas-select-option${conversationId === null ? " is-selected" : ""}`}
-                      onClick={() => {
-                        setConversationId(null);
-                        setConvDropdownOpen(false);
-                      }}
-                    >
-                      <span className="pas-select-option-text">
-                        {es.newSessionDialog.newConversation}
-                      </span>
-                      {conversationId === null && (
-                        <Check size={16} style={{ color: "var(--acc)", flex: "none" }} />
-                      )}
-                    </button>
-                    {conversations.map((conv) => {
-                      const isSelected = conv.id === conversationId;
-                      return (
-                        <button
-                          key={conv.id}
-                          type="button"
-                          role="option"
-                          aria-selected={isSelected}
-                          className={`pas-select-option${isSelected ? " is-selected" : ""}`}
-                          onClick={() => {
-                            setConversationId(conv.id);
-                            setConvDropdownOpen(false);
-                          }}
-                        >
-                          <span className="pas-select-option-text">{conv.title}</span>
-                          <span className="pas-select-option-meta">
-                            {formatConvDateFull(conv.modified_at)}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+              ))}
             </div>
-          )}
-
-          <div className="pas-field">
-            <label htmlFor="ns-title">{es.newSessionDialog.titleLabel}</label>
-            <input
-              id="ns-title"
-              className="pas-input"
-              type="text"
-              value={title}
-              placeholder={es.newSessionDialog.titlePlaceholder}
-              onChange={(e) => {
-                setTitleTouched(true);
-                setTitle(e.target.value);
-              }}
-            />
           </div>
-        </div>
-
-        {canSplit && (
-          <label className="pas-check">
-            <input
-              type="checkbox"
-              checked={openInSplit}
-              onChange={(e) => setOpenInSplit(e.target.checked)}
-            />
-            <span>{es.newSessionDialog.openInSplit}</span>
-          </label>
         )}
 
-        {error && <p className="pas-field-error">{error}</p>}
+        {selectedProject && folderMode === "existing-worktree" && (
+          <div className="pas-ns-section">
+            <div className="pas-ns-res" role="listbox" aria-label={es.newSessionDialog.whereExistingWorktree}>
+              {projectWorktrees.length === 0 ? (
+                <div className="pas-ns-empty">{es.newSessionDialog.existingWorktreesEmpty}</div>
+              ) : (
+                projectWorktrees.map((wt) => {
+                  const isSel = activeExistingWorktree?.id === wt.id;
+                  return (
+                    <button
+                      key={wt.id}
+                      type="button"
+                      role="option"
+                      aria-selected={isSel}
+                      className={`pas-ns-it${isSel ? " is-hov" : ""}`}
+                      onClick={() => {
+                        setSelectedExistingWorktreeId(wt.id);
+                        setError(null);
+                      }}
+                    >
+                      <GitBranch size={14} aria-hidden="true" />
+                      <code className="pas-ns-branch-code">{wt.branch}</code>
+                      <span className="pas-ns-it-meta">{shortenHomePath(wt.path)}</span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
 
-        <div className="pas-dialog-actions">
-          <span className="pas-dialog-kbd-hint">
-            <b>{es.newSessionDialog.shortcutEnter}</b>{" "}
-            {es.newSessionDialog.shortcutEnterLabel} ·{" "}
-            <b>{es.newSessionDialog.shortcutEsc}</b>{" "}
-            {es.newSessionDialog.shortcutEscLabel}
-          </span>
+        {selectedProject && folderMode === "new-worktree" && (
+          <CreateFromSection
+            tab={createFromTab}
+            onTabChange={(nextTab) => {
+              setCreateFromTab(nextTab);
+              setError(null);
+            }}
+            baseBranch={wtBase}
+            availableBaseBranches={wtBranches}
+            onBaseBranchChange={(nextBase) => {
+              setWtBaseTouched(true);
+              setWtBase(nextBase);
+            }}
+            autoInput={autoInput}
+            onAutoInputChange={(value) => {
+              setAutoInput(value);
+              const resolved = resolveAutoWorktreeTarget(value, wtBranchDetails);
+              if (resolved.kind === "new-branch" && !wtBranchTouched) {
+                setWtBranch(resolved.branchName);
+              } else if (resolved.kind === "existing-branch" && !wtBranchTouched) {
+                setWtBranch(resolved.branch.name);
+              }
+            }}
+            nameInput={wtBranch}
+            onNameInputChange={(value) => {
+              setWtBranchTouched(true);
+              setWtBranch(value);
+            }}
+            branches={wtBranchDetails}
+            branchesLoading={wtBranchesLoading}
+            branchesError={wtBranchesError}
+            onRetryBranches={() => setWtBranchesReloadTick((n) => n + 1)}
+            selectedBranch={selectedRemoteBranch}
+            onSelectBranch={(br) => {
+              setSelectedRemoteBranch(br);
+              if (!wtBranchTouched) setWtBranch(br.name);
+              setError(null);
+            }}
+            onGoToExistingWorktree={handleGoToWorktreeBranch}
+            branchQuery={branchQuery}
+            onBranchQueryChange={setBranchQuery}
+            destinationPath={
+              selectedRemoteBranch
+                ? selectedRemoteBranch.worktree_path ||
+                  computeBranchDestination(wtRoot, selectedRemoteBranch.name)
+                : computeWorktreePreviewPath(wtSuggestedPath, wtSuggestedBranch, wtBranch)
+            }
+          />
+        )}
+
+        <AgentAccountSection
+          agent={agent}
+          onAgentChange={(nextAgent) => {
+            setAgent(nextAgent);
+            setMode(
+              nextAgent === "none" || nextAgent === "custom"
+                ? "terminal"
+                : agentOpenMode(nextAgent),
+            );
+            const nextAccounts =
+              nextAgent === "none" || nextAgent === "custom"
+                ? []
+                : filterAccountsByAgent(activeAccounts, nextAgent);
+            setAccountId(nextAccounts[0]?.id ?? null);
+            setConfirmInstallAgent(null);
+            setInstallError(null);
+            setError(null);
+          }}
+          accountId={accountId}
+          onAccountChange={setAccountId}
+          agentAccounts={agentAccounts}
+          quotasByAccountId={activeQuotas}
+          mode={mode}
+          onModeChange={(nextMode) => {
+            setMode(nextMode);
+            setConfirmInstallAgent(null);
+            setInstallError(null);
+            setError(null);
+          }}
+          customCmd={customCmd}
+          onCustomCmdChange={setCustomCmd}
+          remoteHost={activeRemoteHost}
+          currentAdapter={currentAdapter}
+          adapterMissing={adapterMissing}
+          installCommand={installCommand}
+          confirmInstallAgent={confirmInstallAgent}
+          onRequestInstall={(target) => {
+            setInstallError(null);
+            setConfirmInstallAgent(target);
+          }}
+          installingAdapter={installingAdapter}
+          installError={installError}
+          onInstallAdapter={(target) => void handleInstallAdapter(target)}
+        />
+
+        <AdvancedSection
+          expanded={advancedOpen}
+          onToggle={() => setAdvancedOpen((v) => !v)}
+          showNewBranchField={Boolean(selectedProject && folderMode === "new-worktree")}
+          wtBranch={wtBranch}
+          wtBranchPlaceholder={wtSuggestedBranch}
+          onWtBranchChange={(value) => {
+            setWtBranchTouched(true);
+            setWtBranch(value);
+          }}
+          title={title}
+          titlePlaceholder={autoTitlePlaceholder}
+          onTitleChange={(value) => {
+            setTitleTouched(true);
+            setTitle(value);
+          }}
+          firstMessage={firstMessage}
+          onFirstMessageChange={setFirstMessage}
+          canSplit={canSplit}
+          openInSplit={openInSplit}
+          onOpenInSplitChange={setOpenInSplit}
+          showConversationPicker={
+            agent === "claude" && mode === "terminal" && folderMode !== "new-worktree"
+          }
+          conversations={conversations}
+          conversationId={conversationId}
+          loadingConvs={loadingConvs}
+          onConversationChange={setConversationId}
+        />
+
+        {createdNotice && (
+          <p className="pas-ns-notice" role="status">
+            {createdNotice}
+          </p>
+        )}
+        {error && (
+          <p className="pas-field-error" role="alert">
+            {error}
+          </p>
+        )}
+
+        <div className="pas-ns-foot">
+          <div className="pas-ns-sw-wrap">
+            <button
+              id="ns-create-another"
+              type="button"
+              role="switch"
+              aria-checked={createAnother}
+              aria-labelledby="ns-create-another-lbl"
+              className={`pas-ns-sw${createAnother ? " is-on" : ""}`}
+              onClick={() => setCreateAnother((v) => !v)}
+            />
+            <label
+              id="ns-create-another-lbl"
+              htmlFor="ns-create-another"
+              className="pas-ns-sw-lbl"
+            >
+              {es.newSessionDialog.createAnother}
+            </label>
+          </div>
+
           <button type="button" className="pas-btn" onClick={onClose}>
             {es.newSessionDialog.cancel}
           </button>
@@ -1212,11 +1276,10 @@ export function NewSessionDialog({
             className="pas-btn is-primary"
             disabled={submitting || installingAdapter || (mode === "chat" && adapterMissing)}
           >
-            {submitting
-              ? es.newSessionDialog.submitting
-              : mode === "chat"
-                ? es.newSessionDialog.submitChat
-                : es.newSessionDialog.submit}
+            <span>
+              {submitting ? es.newSessionDialog.submitting : es.newSessionDialog.submit}
+            </span>
+            <kbd>{es.newSessionDialog.shortcutCtrlEnter}</kbd>
           </button>
         </div>
       </form>
