@@ -95,6 +95,9 @@ fn chat_types_roundtrip() {
         ChatEvent::AgentChunk {
             text: "mundo".into(),
         },
+        ChatEvent::ThoughtChunk {
+            text: "a ver".into(),
+        },
         ChatEvent::AgentMessageEnd,
         ChatEvent::ToolCall {
             id: "tc-1".into(),

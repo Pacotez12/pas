@@ -14,6 +14,8 @@ describe("chatOptions", () => {
   it("modeLabel en castellano y fallback del agente", () => {
     expect(modeLabel("default", "Manual")).toBe("Pide permiso");
     expect(modeLabel("acceptEdits", "Accept edits")).toBe("Acepta ediciones");
+    expect(modeLabel("accept-edits", "Accept edits")).toBe("Acepta ediciones");
+    expect(modeTone("accept-edits")).toBe("edit");
     expect(modeLabel("plan", "Plan")).toBe("Planifica");
     expect(modeLabel("bypassPermissions", "Bypass permissions")).toBe("Permite todo");
     expect(modeLabel("auto", "Auto")).toBe("Decide el agente");

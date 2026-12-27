@@ -1012,6 +1012,10 @@ pub enum ChatEvent {
     AgentChunk {
         text: String,
     },
+    /// Razonamiento del agente antes de responder o usar una herramienta.
+    ThoughtChunk {
+        text: String,
+    },
     AgentMessageEnd,
     ToolCall {
         id: String,

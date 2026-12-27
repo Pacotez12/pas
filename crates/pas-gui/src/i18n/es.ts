@@ -299,7 +299,10 @@ export const es = {
     activityTitle: "Actividad",
     activitySteps: (n: number) => (n === 1 ? "1 paso" : `${n} pasos`),
     turnTitle: (n: number) => `Turno ${n}`,
-    turnFinished: (clock: string) => `Terminó en ${clock}`,
+    thinking: "Pensando…",
+    working: "Trabajando…",
+    reasoning: "Razonamiento",
+    turnFinished: (clock: string | null) => (clock ? `Terminó en ${clock}` : "Terminó"),
     turnFilesCount: (n: number) => (n === 1 ? "1 archivo" : `${n} archivos`),
     undoTurn: "Deshacer turno",
     viewChanges: "Ver cambios",
@@ -331,6 +334,7 @@ export const es = {
     modeLabels: {
       default: "Pide permiso",
       acceptEdits: "Acepta ediciones",
+      "accept-edits": "Acepta ediciones",
       plan: "Planifica",
       bypassPermissions: "Permite todo",
       auto: "Decide el agente",
@@ -338,6 +342,7 @@ export const es = {
     modeDescriptions: {
       default: "Te pregunta antes de editar o ejecutar.",
       acceptEdits: "Edita archivos solo; para comandos te pregunta.",
+      "accept-edits": "Edita archivos solo; para comandos te pregunta.",
       plan: "Solo lee y arma un plan. No cambia nada.",
       bypassPermissions: "No pregunta nada. Usalo solo en proyectos que confiás.",
       auto: "El agente decide cuándo pedirte permiso.",

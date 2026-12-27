@@ -226,6 +226,24 @@ html.pas-reduced-motion .pas-chat-spin {
   padding: 5px 0 2px 15px;
 }
 
+.pas-chat-thought-body {
+  margin: 5px 0 2px 5px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line-strong);
+  color: var(--mu);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.pas-chat-working {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--mu);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
 .pas-chat-file-row,
 .pas-chat-tool {
   min-height: 28px;
@@ -303,7 +321,7 @@ html.pas-reduced-motion .pas-chat-spin {
 .pas-chat-perm { border: 1px solid var(--line); padding: 12px; }
 .pas-chat-perm-head { display: flex; align-items: center; gap: 7px; }
 .pas-perm-hand { color: var(--need); flex: none; }
-.pas-perm-command { margin-top: 9px; padding: 8px 9px; background: var(--surf-inset); border: 1px solid var(--line); overflow-x: auto; }
+.pas-perm-command { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 9px; padding: 8px 9px; background: var(--surf-inset); border: 1px solid var(--line); overflow-x: auto; }
 .pas-chat-perm-actions { display: flex; align-items: center; gap: 8px; margin-top: 11px; }
 .pas-chat-perm-actions .pas-btn:last-child { margin-left: auto; background: transparent; border-color: transparent; }
 

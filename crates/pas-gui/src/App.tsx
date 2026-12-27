@@ -2847,7 +2847,7 @@ export function App() {
           </div>
           <StatusBar
             needsCount={statusGroups.needs.length}
-            workingCount={statusGroups.working.length}
+            workingCount={sessions.filter((s) => s.state.state === "running").length}
             shortcutLabel={nextWaitingShortcut || undefined}
             onJumpNextWaiting={handleJumpNextWaiting}
             accounts={allQuotaAccounts}

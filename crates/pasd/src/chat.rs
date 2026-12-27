@@ -374,10 +374,8 @@ impl ChatSession {
                             return responder.respond(RequestPermissionResponse::new(outcome));
                         }
 
-                        let detail = req.tool_call.fields.raw_input.as_ref().map(|v| match v {
-                            Value::String(s) => s.clone(),
-                            other => other.to_string(),
-                        });
+                        let (title, detail) =
+                            permission_text(title, req.tool_call.fields.raw_input.as_ref());
 
                         let (tx, rx) = oneshot::channel::<PermissionChoice>();
                         let request_id = {
@@ -1062,6 +1060,50 @@ fn permission_decision_key(
     (tool_key, already_allowed)
 }
 
+/// Título y detalle legibles de un permiso. El comando y todo parámetro que no sea ruido conocido quedan a la
+/// vista: es lo que el usuario aprueba.
+fn permission_text(title: String, raw_input: Option<&Value>) -> (String, Option<String>) {
+    const COMMAND: [&str; 2] = ["CommandLine", "command"];
+    const SUMMARY: [&str; 2] = ["toolSummary", "description"];
+    const NOISE: [&str; 4] = [
+        "toolAction",
+        "WaitMsBeforeAsync",
+        "NotificationTimeoutSeconds",
+        "timeout",
+    ];
+    let map = match raw_input {
+        None | Some(Value::Null) => return (title, None),
+        Some(Value::Object(map)) => map,
+        Some(Value::String(s)) => return (title, Some(s.clone())),
+        Some(other) => return (title, Some(other.to_string())),
+    };
+    let text = |keys: &[&str]| {
+        keys.iter()
+            .find_map(|k| map.get(*k).and_then(Value::as_str))
+            .filter(|s| !s.trim().is_empty())
+    };
+    let command = text(&COMMAND);
+    // El resumen reemplaza al título solo si el comando queda visible en el detalle.
+    let summary = command.and_then(|_| text(&SUMMARY));
+    let mut lines: Vec<String> = command.map(str::to_string).into_iter().collect();
+    for (key, value) in map {
+        let shown = (command.is_some() && COMMAND.contains(&key.as_str()))
+            || (summary.is_some() && SUMMARY.contains(&key.as_str()))
+            || NOISE.contains(&key.as_str());
+        if !shown {
+            let value = value
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| value.to_string());
+            lines.push(format!("{key}: {value}"));
+        }
+    }
+    let title = summary.map(str::to_string).unwrap_or(title);
+    let detail = lines.join("\n");
+    let detail = (!detail.is_empty() && detail != title).then_some(detail);
+    (title, detail)
+}
+
 fn is_auto_reviewed_approved(meta: Option<&agent_client_protocol::v1::schema::Meta>) -> bool {
     meta.and_then(|m| m.get("antigravity"))
         .and_then(|v| v.get("autoReview"))
@@ -1091,6 +1133,13 @@ fn handle_session_update(
                 if let Some(dir) = chat_dir {
                     scan_named_visuals(dir, &chunk_text, seen_visuals, sink);
                 }
+            }
+        }
+        SessionUpdate::AgentThoughtChunk(chunk) => {
+            if let ContentBlock::Text(text) = chunk.content
+                && !text.text.is_empty()
+            {
+                sink.emit(ChatEvent::ThoughtChunk { text: text.text });
             }
         }
         SessionUpdate::ToolCall(tc) => {
@@ -1701,6 +1750,30 @@ mod tests {
             ))
             .is_none()
         );
+    }
+
+    #[test]
+    fn permission_text_is_readable_and_hides_nothing_relevant() {
+        let cmd = |v: Value| permission_text("ls".into(), Some(&v));
+        assert_eq!(
+            cmd(json!({"CommandLine": "ls", "WaitMsBeforeAsync": 5, "toolSummary": "Listar"})),
+            ("Listar".into(), Some("ls".into()))
+        );
+        // Sin resumen el comando no se repite; lo que cambia el alcance siempre se ve.
+        assert_eq!(cmd(json!({"command": "ls"})), ("ls".into(), None));
+        assert_eq!(
+            cmd(json!({"command": "ls", "Cwd": "/etc", "sudo": true})),
+            ("ls".into(), Some("ls\nCwd: /etc\nsudo: true".into()))
+        );
+        assert_eq!(
+            permission_text("Editar".into(), Some(&json!({"path": "a.txt"}))),
+            ("Editar".into(), Some("path: a.txt".into()))
+        );
+        assert_eq!(
+            cmd(json!("npm test")),
+            ("ls".into(), Some("npm test".into()))
+        );
+        assert_eq!(cmd(json!({})), ("ls".into(), None));
     }
 
     #[test]

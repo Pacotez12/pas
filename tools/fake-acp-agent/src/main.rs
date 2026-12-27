@@ -30,6 +30,9 @@ enum Step {
         #[serde(default)]
         text: Option<String>,
     },
+    Thought {
+        text: String,
+    },
     Tool {
         #[serde(default)]
         id: Option<String>,
@@ -60,7 +63,7 @@ enum Step {
         #[serde(default)]
         name: Option<String>,
         #[serde(default)]
-        detail: Option<String>,
+        detail: Option<serde_json::Value>,
         #[serde(default)]
         after_allow: Option<String>,
         #[serde(default)]
@@ -202,6 +205,14 @@ async fn run_prompt_steps(
                     send_text_chunk(&cx, &session_id, text)?;
                 }
             }
+            Step::Thought { text } => {
+                cx.send_notification(SessionNotification::new(
+                    session_id.clone(),
+                    SessionUpdate::AgentThoughtChunk(ContentChunk::new(ContentBlock::Text(
+                        TextContent::new(text),
+                    ))),
+                ))?;
+            }
             Step::Tool {
                 id,
                 title,
@@ -284,7 +295,7 @@ async fn run_prompt_steps(
                     fields = fields.name(name);
                 }
                 if let Some(detail) = detail {
-                    fields = fields.raw_input(serde_json::Value::String(detail));
+                    fields = fields.raw_input(detail);
                 }
                 let options = vec![
                     PermissionOption::new(

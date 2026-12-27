@@ -49,6 +49,8 @@ import {
   resolveQueuedChatAction,
   resolveSessionBranch,
   splitActivityCommand,
+  finishedTurnClock,
+  visiblePermissions,
   formatTurnDuration,
   summarizeTurnActivity,
   type ChatItem,
@@ -385,6 +387,55 @@ export function ToolRow({
   );
 }
 
+/** Razonamiento del agente: abierto mientras lo escribe, plegado después. */
+export function ThoughtRow({
+  item,
+  live,
+  onOpenFile,
+  onOpenUrl,
+}: {
+  item: Extract<ChatItem, { kind: "thought" }>;
+  live: boolean;
+  onOpenFile: (rawPath: string, line?: number) => void;
+  onOpenUrl: (url: string) => void;
+}) {
+  const [choice, setChoice] = useState<boolean | null>(null);
+  const expanded = choice ?? live;
+  return (
+    <div className="pas-chat-activity-summary pas-chat-thought">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        className="pas-chat-activity-toggle"
+        onClick={() => setChoice(!expanded)}
+      >
+        {expanded ? <CaretDown size={11} aria-hidden="true" /> : <CaretRight size={11} aria-hidden="true" />}
+        <span>{es.chat.reasoning}</span>
+      </button>
+      {expanded && (
+        <div className="pas-chat-thought-body">
+          <ChatMarkdown text={item.text} onOpenFile={onOpenFile} onOpenUrl={onOpenUrl} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Última línea del turno en curso: dice que el agente sigue y hace cuánto. */
+export function TurnActivity({ turn, clock }: { turn: Turn; clock: string }) {
+  const last = turn.items[turn.items.length - 1];
+  const working =
+    turn.tools.some((tool) => tool.status === "in_progress") ||
+    (last?.kind === "agent" && last.streaming);
+  return (
+    <div className="pas-chat-working" data-testid="chat-working">
+      <span className="pas-chat-spin" aria-hidden="true" />
+      <span role="status">{working ? es.chat.working : es.chat.thinking}</span>
+      <span>{clock}</span>
+    </div>
+  );
+}
+
 function ActivitySummary({
   tools,
   diffs,
@@ -556,7 +607,7 @@ export function TaskCard({
 }: {
   turn: Turn;
   isTurnRunning: boolean;
-  turnClock: string;
+  turnClock: string | null;
   checkpoint?: CheckpointInfo;
   onUndoCheckpoint?: (checkpoint: CheckpointInfo) => void;
   onOpenFile: (rawPath: string, line?: number) => void;
@@ -625,6 +676,13 @@ export function TaskCard({
       );
       continue;
     }
+    if (item.kind === "thought") {
+      flushTools();
+      renderedBlocks.push(
+        <ThoughtRow key={item.key} item={item} live={isTurnRunning && item.streaming} onOpenFile={onOpenFile} onOpenUrl={onOpenUrl} />,
+      );
+      continue;
+    }
     if (item.kind === "tool") {
       const isHidden = hiddenTools.includes(item);
       if (isHidden) {
@@ -658,7 +716,7 @@ export function TaskCard({
   return (
     <div className="pas-chat-thread-work" data-turn-index={turn.index}>
       {renderedBlocks}
-      {(turn.tools.length > 0 || hasDiffs || plan) && <div className="pas-chat-turn-end">
+      {!isTurnRunning && (turn.tools.length > 0 || hasDiffs || plan) && <div className="pas-chat-turn-end">
         <Check size={14} weight="bold" className="pas-turn-check" aria-hidden="true" />
         <span>{es.chat.turnFinished(turnClock)}</span>
         {totals && <><span>·</span><span>{es.chat.turnFilesCount(totals.files)} <b className="pas-plus">+{totals.added}</b> <b className="pas-minus">−{totals.removed}</b></span></>}
@@ -1290,6 +1348,7 @@ export function ChatPane({
     isVisible,
     changesOpen,
     latestPendingPermissionId,
+    stateKind,
     scrollFeedToBottom,
   ]);
 
@@ -1934,6 +1993,7 @@ export function ChatPane({
             const isLastTurn = idx === turns.length - 1;
             const hasTaskCard =
               Boolean(turn.plan) ||
+              turn.items.some((item) => item.kind === "thought") ||
               turn.tools.length > 0 ||
               turn.diffs.length > 0;
             return (
@@ -1953,8 +2013,8 @@ export function ChatPane({
                 {hasTaskCard && (
                   <TaskCard
                     turn={turn}
-                    isTurnRunning={isLastTurn && stateKind === "running"}
-                    turnClock={formatTurnDuration(turn.createdAtMs ?? stateChangedAt, nowMs)}
+                    isTurnRunning={isLastTurn && isRunning}
+                    turnClock={finishedTurnClock(turn)}
                     checkpoint={checkpoints.find((cp) => cp.seq === turn.index && !cp.is_redo)}
                     onUndoCheckpoint={(checkpoint) => void openRestoreDialog(checkpoint.seq)}
                     onOpenFile={(rawPath, line) =>
@@ -1995,7 +2055,7 @@ export function ChatPane({
                     </span>
                   </div>
                 ))}
-                {turn.permissions.map((item) => (
+                {visiblePermissions(turn).map((item) => (
                   <PermissionCard
                     key={item.key}
                     item={item}
@@ -2005,6 +2065,9 @@ export function ChatPane({
                     }
                   />
                 ))}
+                {isLastTurn && stateKind === "running" && (
+                  <TurnActivity turn={turn} clock={formatTurnDuration(turn.createdAtMs ?? stateChangedAt, nowMs)} />
+                )}
               </div>
             );
           })

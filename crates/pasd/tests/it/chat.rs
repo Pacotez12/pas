@@ -1475,3 +1475,79 @@ fn old_history_without_plan_loads() {
         serde_json::from_value(old_session_json).expect("SessionInfo viejo debería cargar");
     assert_eq!(info.state_changed_at, 0);
 }
+
+/// agy manda su razonamiento y un `rawInput` en objeto: el chat guarda el razonamiento, muestra el permiso
+/// legible y la sesión vuelve a "trabajando" después de aprobar.
+#[tokio::test]
+async fn agy_reasoning_and_permission_are_readable_and_state_returns_to_running() {
+    let dir = tempdir().unwrap();
+    let mgr = Manager::new(150);
+    let mut events_rx = mgr.subscribe_events();
+    let script = json!([
+        { "type": "thought", "text": "Reviso la fecha." },
+        {
+            "type": "permission",
+            "id": "perm-1",
+            "title": "sleep 3; date",
+            "name": "run_command",
+            "detail": { "CommandLine": "sleep 3; date", "WaitMsBeforeAsync": 6000, "toolSummary": "Ver la fecha" }
+        },
+        { "type": "sleep", "ms": 1500 },
+        { "type": "text", "text": "Listo" }
+    ])
+    .to_string();
+    let r = dispatch(
+        &mgr,
+        req(
+            METHOD_SESSION_CREATE,
+            json!({
+                "mode": "chat", "command": [fake_acp_agent_bin()], "cwd": dir.path(),
+                "env": { "FAKE_ACP_SCRIPT": script },
+            }),
+        ),
+    )
+    .await;
+    let created: CreateResult = serde_json::from_value(r.result.unwrap()).unwrap();
+    wait_for_state(&mgr, &created.id, SessionState::Idle).await;
+    let r = dispatch(
+        &mgr,
+        req("chat.prompt", json!({ "id": created.id, "text": "dale" })),
+    )
+    .await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+
+    let mut thought = None;
+    let perm = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let notif = events_rx.recv().await.unwrap();
+            if notif.method != "chat.event" {
+                continue;
+            }
+            let ev = notif.params["event"].clone();
+            match ev["type"].as_str() {
+                Some("thought_chunk") => thought = ev["text"].as_str().map(str::to_string),
+                Some("permission_request") => break ev,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("timeout esperando el permiso");
+    assert_eq!(thought.as_deref(), Some("Reviso la fecha."));
+    assert_eq!(perm["title"], "Ver la fecha");
+    assert_eq!(perm["detail"], "sleep 3; date");
+
+    wait_for_state(&mgr, &created.id, SessionState::Waiting).await;
+    let r = dispatch(
+        &mgr,
+        req(
+            "chat.permission",
+            json!({ "id": created.id, "request_id": "perm-1", "choice": "allow" }),
+        ),
+    )
+    .await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    wait_for_state(&mgr, &created.id, SessionState::Running).await;
+    wait_for_state(&mgr, &created.id, SessionState::Idle).await;
+    dispatch(&mgr, req(METHOD_SESSION_KILL, json!({ "id": created.id }))).await;
+}

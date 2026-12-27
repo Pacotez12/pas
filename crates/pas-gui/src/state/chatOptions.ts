@@ -30,6 +30,7 @@ export function modeTone(id: string): ModeTone {
     case "default":
       return "ask";
     case "acceptEdits":
+    case "accept-edits":
       return "edit";
     case "plan":
       return "plan";

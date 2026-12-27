@@ -560,7 +560,7 @@ describe("pas-gui e2e", () => {
       await browser1.waitUntil(
         async () => {
           const permResolved =
-            (await browser1.$(".pas-chat-perm").getAttribute("data-resolution")) === "allow";
+            !(await browser1.$(".pas-chat-perm").isExisting());
           const feedText = await readTextContent(browser1, ".pas-chat-feed");
           const filesText = feedText;
           const frameExists = await browser1.$(".pas-chat-vis-frame").isExisting();
@@ -625,7 +625,7 @@ describe("pas-gui e2e", () => {
         async () => {
           const feedText = await readTextContent(browser2, ".pas-chat-feed");
           const permResolved =
-            (await browser2.$(".pas-chat-perm").getAttribute("data-resolution")) === "allow";
+            !(await browser2.$(".pas-chat-perm").isExisting());
           const taskFilesCount = (await browser2.execute(() => Array.from(document.querySelectorAll(".pas-chat-feed button")).filter((e) => (e.textContent ?? "").trim() === "Ver cambios").length)) as number;
           const visCount = (await browser2.$$(".pas-chat-vis-frame")).length;
           const userCount = (await browser2.$$(".pas-chat-me")).length;

@@ -311,6 +311,7 @@ export interface PlanEntry {
 export type ChatEvent =
   | { type: "user_message"; text: string }
   | { type: "agent_chunk"; text: string }
+  | { type: "thought_chunk"; text: string }
   | { type: "agent_message_end" }
   | {
       type: "tool_call";

@@ -1,8 +1,9 @@
 import type { ChatEvent, PermissionChoice, PlanEntry, SessionInfo, SessionState } from "../api/pas";
 
-export type ChatItem =
+export type ChatItem = { /** Fin del turno, en el último ítem que lo cierra en vivo. */ endedAtMs?: number } & (
   | { kind: "user"; key: string; text: string; eventIds?: number[]; createdAtMs?: number }
   | { kind: "agent"; key: string; text: string; streaming: boolean; eventIds?: number[]; createdAtMs?: number }
+  | { kind: "thought"; key: string; text: string; streaming: boolean; eventIds?: number[]; createdAtMs?: number }
   | {
       kind: "tool";
       key: string;
@@ -35,7 +36,8 @@ export type ChatItem =
     }
   | { kind: "visual"; key: string; file: string; eventIds?: number[]; createdAtMs?: number }
   | { kind: "plan"; key: string; entries: PlanEntry[]; eventIds?: number[]; createdAtMs?: number }
-  | { kind: "error"; key: string; message: string; eventIds?: number[]; createdAtMs?: number };
+  | { kind: "error"; key: string; message: string; eventIds?: number[]; createdAtMs?: number }
+);
 
 export interface ChatTimelineState {
   items: ChatItem[];
@@ -46,10 +48,11 @@ export function createInitialChatState(): ChatTimelineState {
   return { items: [], seq: 0 };
 }
 
+/** Cierra el texto o razonamiento que todavía se estaba escribiendo. */
 function closeOpenAgentMessage(items: ChatItem[]): ChatItem[] {
   if (items.length === 0) return items;
   const last = items[items.length - 1];
-  if (last.kind === "agent" && last.streaming) {
+  if ((last.kind === "agent" || last.kind === "thought") && last.streaming) {
     return [...items.slice(0, -1), { ...last, streaming: false }];
   }
   return items;
@@ -97,12 +100,14 @@ export function reduceChatEvent(
       };
     }
 
+    case "thought_chunk":
     case "agent_chunk": {
+      const kind = event.type === "thought_chunk" ? "thought" : "agent";
       if (event.text.length === 0) {
         return { ...state, seq: nextSeq };
       }
       const last = state.items[state.items.length - 1];
-      if (last && last.kind === "agent" && last.streaming) {
+      if (last && last.kind === kind && last.streaming) {
         return {
           seq: nextSeq,
           items: [
@@ -118,10 +123,10 @@ export function reduceChatEvent(
       return {
         seq: nextSeq,
         items: [
-          ...state.items,
+          ...closeOpenAgentMessage(state.items),
           {
-            kind: "agent",
-            key: `a-${nextSeq}`,
+            kind,
+            key: `${kind === "thought" ? "th" : "a"}-${nextSeq}`,
             text: event.text,
             streaming: true,
             eventIds: [eventIndex],
@@ -132,9 +137,12 @@ export function reduceChatEvent(
     }
 
     case "agent_message_end": {
+      const items = closeOpenAgentMessage(state.items);
+      const last = items[items.length - 1];
       return {
         seq: nextSeq,
-        items: closeOpenAgentMessage(state.items),
+        items:
+          last && nowMs !== undefined ? [...items.slice(0, -1), { ...last, endedAtMs: nowMs }] : items,
       };
     }
 
@@ -430,6 +438,24 @@ export function summarizeTurnActivity(
   if (reads > 0) parts.push(`Leyó ${countLabel(reads, "archivo", "archivos")}`);
   if (searches > 0) parts.push(`buscó ${countLabel(searches, "vez", "veces")}`);
   return parts.join(" · ");
+}
+
+/** Permisos que siguen como tarjeta: uno ya aprobado se ve en la fila de su herramienta, no se repite. */
+export function visiblePermissions(turn: Turn): Turn["permissions"] {
+  return turn.permissions.filter(
+    (perm) =>
+      perm.resolution === null ||
+      perm.resolution === "deny" ||
+      !turn.tools.some((tool) => tool.id === perm.requestId),
+  );
+}
+
+/** Duración de un turno cerrado; null si no se vio en vivo (el historial no guarda horas). */
+export function finishedTurnClock(turn: Turn): string | null {
+  const endedAtMs = turn.items[turn.items.length - 1]?.endedAtMs;
+  return turn.createdAtMs !== undefined && endedAtMs !== undefined
+    ? formatTurnDuration(turn.createdAtMs, endedAtMs)
+    : null;
 }
 
 export function formatTurnDuration(startMs: number, endMs: number): string {
