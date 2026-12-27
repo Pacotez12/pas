@@ -279,7 +279,9 @@ export class E2EContext {
     const now = Date.now();
     for (let day = 0; day < 30; day++) {
       // Horas y tamaños variados para que el mapa de horas y las barras no queden uniformes.
-      const ts = new Date(now - day * 86_400_000 - ((day * 5) % 14) * 3_600_000);
+      // La hora se fija dentro de cada día: restar horas a "ahora" juntaba días al correr de mañana.
+      const ts = new Date(now - day * 86_400_000 - 120_000);
+      if (day > 0) ts.setHours(21 - ((day * 5) % 14));
       lines.push(JSON.stringify({ type: "USER_INPUT", created_at: ts.toISOString() }));
       const answer = new Date(ts.getTime() + 60_000).toISOString();
       lines.push(
