@@ -23,7 +23,7 @@ describe("Chat · actividad del turno", () => {
 
       await b.waitUntil(async () => (await texto(sigue)).includes("Pensando…"), { timeout: 10_000, timeoutMsg: "no dice Pensando…" });
       expect(await rectDeTexto(b, "Primero miro la fecha"), "el razonamiento no se ve mientras llega").not.toBeNull();
-      expect(await rectDeTexto(b, "Terminó")).toBeNull();
+      expect(await rectDeTexto(b, "Trabajó")).toBeNull();
       await b.setWindowSize(760, 800);
       await b.pause(300);
       const caja = (await b.execute((s: string) => {

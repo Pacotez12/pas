@@ -458,6 +458,95 @@ export function finishedTurnClock(turn: Turn): string | null {
     : null;
 }
 
+/** Separa el proceso plegable de un turno y la clave de su respuesta final (último texto del agente). */
+export function splitTurnWork(turn: Turn): {
+  hidden: ChatItem[];
+  answerKey: string | null;
+} {
+  let answerKey: string | null = null;
+  for (let i = turn.items.length - 1; i >= 0; i -= 1) {
+    const item = turn.items[i];
+    if (item.kind === "agent") {
+      answerKey = item.key;
+      break;
+    }
+  }
+  const hidden: ChatItem[] = [];
+  for (const item of turn.items) {
+    if (
+      item.kind === "thought" ||
+      item.kind === "plan" ||
+      item.kind === "tool" ||
+      item.kind === "diff" ||
+      (item.kind === "agent" && item.key !== answerKey)
+    ) {
+      hidden.push(item);
+    }
+  }
+  return { hidden, answerKey };
+}
+
+/** Decide si el trabajo plegable de un turno se muestra abierto. */
+export function isTurnWorkOpen(params: {
+  running: boolean;
+  choice: boolean | null;
+  keptOpen: boolean;
+}): boolean {
+  if (params.running) return true;
+  if (params.choice !== null) return params.choice;
+  return params.keptOpen;
+}
+
+/** Detecta si un turno terminó (por pausa o porque arrancó el siguiente en cola) y si debe quedar abierto. */
+export function findFinishedTurnToKeepOpen(params: {
+  prevRunningTurn: number | null;
+  running: boolean;
+  lastTurnIndex: number | null;
+  pinnedToBottom: boolean;
+}): { nextRunningTurn: number | null; keepOpenTurn: number | null } {
+  const { prevRunningTurn, running, lastTurnIndex, pinnedToBottom } = params;
+  const finished =
+    prevRunningTurn !== null &&
+    (!running || (lastTurnIndex !== null && lastTurnIndex !== prevRunningTurn));
+  const keepOpenTurn = finished && !pinnedToBottom ? prevRunningTurn : null;
+  const nextRunningTurn = running ? lastTurnIndex : null;
+  return { nextRunningTurn, keepOpenTurn };
+}
+
+/** Devuelve el índice del turno que contiene la clave dada (usuario o ítem del turno). */
+export function findTurnIndexForItemKey(
+  turns: readonly Turn[],
+  itemKey: string,
+): number | null {
+  for (const turn of turns) {
+    if (turn.user?.key === itemKey) return turn.index;
+    if (turn.items.some((item) => item.key === itemKey)) return turn.index;
+  }
+  return null;
+}
+
+/** Decide si hay que desplegar el turno al llegar a una coincidencia de búsqueda (solo una vez por llegada). */
+export function shouldOpenTurnForFindArrival(params: {
+  findArrivalKey: string | null;
+  lastOpenedKey: string | null;
+}): boolean {
+  return params.findArrivalKey !== null && params.findArrivalKey !== params.lastOpenedKey;
+}
+
+/** Calcula cuánto empuja hacia abajo el renglón insertado al terminar un turno que queda abierto. */
+export function measureInsertedToggleOffset(
+  toggleTop: number,
+  nextSiblingTop: number | null,
+  toggleHeight: number,
+  rowGap: number,
+): number {
+  if (nextSiblingTop !== null) {
+    const delta = nextSiblingTop - toggleTop;
+    if (Number.isFinite(delta) && delta > 0) return delta;
+  }
+  return Math.max(0, toggleHeight + Math.max(0, rowGap));
+}
+
 export function formatTurnDuration(startMs: number, endMs: number): string {
   const seconds = Math.max(0, Math.round((endMs - startMs) / 1000));
   const minutes = Math.floor(seconds / 60);

@@ -76,7 +76,6 @@ describe("guardia de traducciones de ChatPane y sus componentes", () => {
       expect(sources[file], `${file} todavía hardcodea ${literal}`).not.toContain(literal);
     }
 
-    expect(es.chat.turnFinished("4 s")).toBe("Terminó en 4 s");
     expect(es.chat.undoTurn).toBe("Deshacer turno");
     expect(es.chat.viewChanges).toBe("Ver cambios");
     expect(es.chat.hideChanges).toBe("Ocultar cambios");

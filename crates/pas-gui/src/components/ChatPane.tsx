@@ -41,14 +41,20 @@ import {
   buildVisualSrcDoc,
   createInitialChatState,
   diffTotals,
+  findFinishedTurnToKeepOpen,
+  findTurnIndexForItemKey,
   groupTurns,
   hydrateChatHistory,
   isChatConnecting,
+  isTurnWorkOpen,
   matchToolDiffStats,
+  measureInsertedToggleOffset,
   reduceChatEvent,
   resolveQueuedChatAction,
   resolveSessionBranch,
+  shouldOpenTurnForFindArrival,
   splitActivityCommand,
+  splitTurnWork,
   finishedTurnClock,
   visiblePermissions,
   formatTurnDuration,
@@ -598,6 +604,9 @@ export function TaskCard({
   turn,
   isTurnRunning,
   turnClock,
+  workOpen = false,
+  animateReveal = false,
+  onToggleWork,
   checkpoint,
   onUndoCheckpoint,
   onOpenFile,
@@ -608,6 +617,9 @@ export function TaskCard({
   turn: Turn;
   isTurnRunning: boolean;
   turnClock: string | null;
+  workOpen?: boolean;
+  animateReveal?: boolean;
+  onToggleWork?: () => void;
   checkpoint?: CheckpointInfo;
   onUndoCheckpoint?: (checkpoint: CheckpointInfo) => void;
   onOpenFile: (rawPath: string, line?: number) => void;
@@ -617,11 +629,18 @@ export function TaskCard({
 }) {
   const [showDiff, setShowDiff] = useState(false);
 
+  const { hidden, answerKey } = splitTurnWork(turn);
+  const showFoldToggle = !isTurnRunning && hidden.length > 0;
+  const effectiveOpen = isTurnRunning || !showFoldToggle || workOpen;
+  const showReveal = !isTurnRunning && showFoldToggle && effectiveOpen && animateReveal;
+
   const plan = turn.plan;
   const doneCount = plan?.filter((entry) => entry.status === "completed").length ?? 0;
   const totalCount = plan?.length ?? 0;
   const hasDiffs = turn.diffs.length > 0;
   const totals = hasDiffs ? diffTotals(turn.diffs) : null;
+  const canUndo = Boolean(checkpoint && canUndoTurnCheckpoint(checkpoint, isTurnRunning) && onUndoCheckpoint);
+  const showTurnEnd = !isTurnRunning && (hasDiffs || canUndo);
   const hiddenTools = turn.tools.filter((tool) => /^(Leyó|Leyeron|Read|Reading|Buscó|Buscando|Buscado|Searched|Searching)(?:\s|$)/i.test(tool.title.trim()));
   const fileStats = new Map<string, { additions: number; deletions: number; diff: Extract<ChatItem, { kind: "diff" }> }>();
   for (const diff of turn.diffs) {
@@ -654,7 +673,7 @@ export function TaskCard({
   for (const item of turn.items) {
     if (item.kind === "plan") {
       flushTools();
-      if (renderedPlan || !plan) continue;
+      if (!effectiveOpen || renderedPlan || !plan) continue;
       renderedPlan = true;
       renderedBlocks.push(
         <div key={item.key} className="pas-todo-card">
@@ -669,8 +688,10 @@ export function TaskCard({
     }
     if (item.kind === "agent") {
       flushTools();
+      const isAnswer = item.key === answerKey;
+      if (!effectiveOpen && !isAnswer) continue;
       renderedBlocks.push(
-        <div key={item.key} className={`pas-chat-ai${item.streaming ? " is-streaming" : ""}`}>
+        <div key={item.key} className={`pas-chat-ai${item.streaming ? " is-streaming" : ""}${isAnswer ? " is-turn-answer" : ""}`}>
           <ChatMarkdown text={item.text} onOpenFile={onOpenFile} onOpenUrl={onOpenUrl} highlights={findHighlightsByKey?.get(item.key)} currentHitIndex={findCurrent} />
         </div>,
       );
@@ -678,12 +699,14 @@ export function TaskCard({
     }
     if (item.kind === "thought") {
       flushTools();
+      if (!effectiveOpen) continue;
       renderedBlocks.push(
         <ThoughtRow key={item.key} item={item} live={isTurnRunning && item.streaming} onOpenFile={onOpenFile} onOpenUrl={onOpenUrl} />,
       );
       continue;
     }
     if (item.kind === "tool") {
+      if (!effectiveOpen) continue;
       const isHidden = hiddenTools.includes(item);
       if (isHidden) {
         flushTools();
@@ -703,7 +726,7 @@ export function TaskCard({
     }
     if (item.kind === "diff") {
       flushTools();
-      if (renderedFiles.has(item.path)) continue;
+      if (!effectiveOpen || renderedFiles.has(item.path)) continue;
       renderedFiles.add(item.path);
       const stats = fileStats.get(item.path)!;
       renderedBlocks.push(
@@ -714,16 +737,48 @@ export function TaskCard({
   flushTools();
 
   return (
-    <div className="pas-chat-thread-work" data-turn-index={turn.index}>
+    <div
+      className={`pas-chat-thread-work${showReveal ? " is-work-revealed" : ""}`}
+      data-turn-index={turn.index}
+    >
+      {showFoldToggle && (
+        <button
+          type="button"
+          className="pas-chat-work-toggle"
+          data-testid="turn-work-toggle"
+          aria-expanded={effectiveOpen}
+          onClick={onToggleWork}
+        >
+          <span>{es.chat.turnWorked(turnClock)}</span>
+          {effectiveOpen ? <CaretDown size={11} aria-hidden="true" /> : <CaretRight size={11} aria-hidden="true" />}
+        </button>
+      )}
       {renderedBlocks}
-      {!isTurnRunning && (turn.tools.length > 0 || hasDiffs || plan) && <div className="pas-chat-turn-end">
-        <Check size={14} weight="bold" className="pas-turn-check" aria-hidden="true" />
-        <span>{es.chat.turnFinished(turnClock)}</span>
-        {totals && <><span>·</span><span>{es.chat.turnFilesCount(totals.files)} <b className="pas-plus">+{totals.added}</b> <b className="pas-minus">−{totals.removed}</b></span></>}
-        <span className="pas-spacer" />
-        {checkpoint && canUndoTurnCheckpoint(checkpoint, isTurnRunning) && onUndoCheckpoint && <button type="button" className="pas-chat-undo-turn" onClick={() => onUndoCheckpoint(checkpoint)}>{es.chat.undoTurn}</button>}
-        {hasDiffs && <button type="button" className="pas-chat-view-changes" aria-expanded={showDiff} onClick={() => setShowDiff((value) => !value)}>{showDiff ? es.chat.hideChanges : es.chat.viewChanges}</button>}
-      </div>}
+      {showTurnEnd && (
+        <div className="pas-chat-turn-end">
+          {totals && (
+            <>
+              <FileText size={14} aria-hidden="true" />
+              <span>
+                {es.chat.turnFilesCount(totals.files)}{" "}
+                <b className="pas-plus">+{totals.added}</b>{" "}
+                <b className="pas-minus">−{totals.removed}</b>
+              </span>
+            </>
+          )}
+          <span className="pas-spacer" />
+          {canUndo && checkpoint && onUndoCheckpoint && (
+            <button type="button" className="pas-chat-undo-turn" onClick={() => onUndoCheckpoint(checkpoint)}>
+              {es.chat.undoTurn}
+            </button>
+          )}
+          {hasDiffs && (
+            <button type="button" className="pas-chat-view-changes" aria-expanded={showDiff} onClick={() => setShowDiff((value) => !value)}>
+              {showDiff ? es.chat.hideChanges : es.chat.viewChanges}
+            </button>
+          )}
+        </div>
+      )}
       {showDiff && <div className="pas-task-diffs">{Array.from(fileStats.values()).map(({ diff }) => <DiffCard key={diff.key} item={diff} onOpenFile={onOpenFile} />)}</div>}
     </div>
   );
@@ -919,6 +974,14 @@ export function ChatPane({
   const prevVisibleRef = useRef(isVisible && !changesOpen);
   const pendingTargetItemIdRef = useRef<number | null>(null);
   const lastPendingFindSeqRef = useRef<number>(0);
+  const [workChoiceByTurn, setWorkChoiceByTurn] = useState<ReadonlyMap<number, boolean>>(() => new Map());
+  const [keptOpenTurns, setKeptOpenTurns] = useState<ReadonlySet<number>>(() => new Set());
+  const [manuallyExpandedTurns, setManuallyExpandedTurns] = useState<ReadonlySet<number>>(() => new Set());
+  const [trackedRunningTurn, setTrackedRunningTurn] = useState<number | null>(null);
+  const pendingCompensateTurnsRef = useRef<number[]>([]);
+  const lastOpenedFindArrivalRef = useRef<string | null>(null);
+  const pendingScrollToFindArrivalRef = useRef<string | null>(null);
+  const recalcPinnedAfterToggleRef = useRef(false);
 
   useEffect(() => {
     if (
@@ -1007,10 +1070,21 @@ export function ChatPane({
     if (!findOpen || findCount === 0) return;
     const el = feedRef.current?.querySelector<HTMLElement>("mark.pas-find-hit.is-current");
     if (el) {
+      pendingScrollToFindArrivalRef.current = null;
       pinnedToBottomRef.current = false;
       el.scrollIntoView({ block: "center" });
     }
   }, [findOpen, findCount, findCurrent, findQuery, findWho]);
+
+  useEffect(() => {
+    if (!findOpen || !pendingScrollToFindArrivalRef.current) return;
+    const el = feedRef.current?.querySelector<HTMLElement>("mark.pas-find-hit.is-current");
+    if (el) {
+      pendingScrollToFindArrivalRef.current = null;
+      pinnedToBottomRef.current = false;
+      el.scrollIntoView({ block: "center" });
+    }
+  }, [findOpen, workChoiceByTurn]);
 
   const stateKind = session?.state.state ?? "idle";
   const isWaitingPermission =
@@ -1050,6 +1124,131 @@ export function ChatPane({
   );
   const hasRunningHandoff = childHandoffs.some((c) => c.state.state === "running");
   const timelineEntries = interleaveTurnsAndHandoffs(turns, childHandoffs);
+  const lastTurnIndex = turns.length > 0 ? turns[turns.length - 1].index : null;
+
+  const currentFindOcc = findOpen ? findMatches.occurrences[findCurrent] ?? null : null;
+  const currentFindTurnIndex = currentFindOcc
+    ? findTurnIndexForItemKey(turns, currentFindOcc.itemKey)
+    : null;
+  const findArrivalKey =
+    findOpen && currentFindOcc
+      ? `${findQuery}\0${findWho}\0${currentFindOcc.id}`
+      : null;
+
+  // Ajuste de estado durante el render: si el turno terminó (o avanzó a uno en cola)
+  // mientras el usuario leía más arriba, queda abierto sin ningún commit plegado ni remontaje.
+  const { nextRunningTurn, keepOpenTurn } = findFinishedTurnToKeepOpen({
+    prevRunningTurn: trackedRunningTurn,
+    running: isRunning,
+    lastTurnIndex,
+    pinnedToBottom: pinnedToBottomRef.current,
+  });
+  let effectiveKeptOpenTurns = keptOpenTurns;
+  if (keepOpenTurn !== null && !keptOpenTurns.has(keepOpenTurn)) {
+    const next = new Set(keptOpenTurns);
+    next.add(keepOpenTurn);
+    effectiveKeptOpenTurns = next;
+    pendingCompensateTurnsRef.current.push(keepOpenTurn);
+    setKeptOpenTurns(next);
+  }
+  if (nextRunningTurn !== trackedRunningTurn) {
+    setTrackedRunningTurn(nextRunningTurn);
+  }
+
+  useLayoutEffect(() => {
+    if (!findArrivalKey) {
+      lastOpenedFindArrivalRef.current = null;
+      pendingScrollToFindArrivalRef.current = null;
+      return;
+    }
+    if (
+      !shouldOpenTurnForFindArrival({
+        findArrivalKey,
+        lastOpenedKey: lastOpenedFindArrivalRef.current,
+      })
+    ) {
+      return;
+    }
+    lastOpenedFindArrivalRef.current = findArrivalKey;
+    if (!currentFindOcc || currentFindTurnIndex === null) return;
+    const targetTurn = turns.find((t) => t.index === currentFindTurnIndex);
+    if (!targetTurn) return;
+    const { hidden } = splitTurnWork(targetTurn);
+    if (!hidden.some((i) => i.key === currentFindOcc.itemKey)) return;
+    pendingScrollToFindArrivalRef.current = findArrivalKey;
+    setWorkChoiceByTurn((prev) => {
+      if (prev.get(currentFindTurnIndex) === true) return prev;
+      const next = new Map(prev);
+      next.set(currentFindTurnIndex, true);
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [findArrivalKey]);
+
+  useLayoutEffect(() => {
+    const turnIndices = pendingCompensateTurnsRef.current;
+    if (turnIndices.length === 0) return;
+    pendingCompensateTurnsRef.current = [];
+    const feed = feedRef.current;
+    if (!feed || pinnedToBottomRef.current) return;
+    let totalOffset = 0;
+    for (const turnIdx of turnIndices) {
+      const workEl = feed.querySelector<HTMLElement>(
+        `.pas-chat-thread-work[data-turn-index="${turnIdx}"]`,
+      );
+      const toggleEl = workEl?.querySelector<HTMLElement>('[data-testid="turn-work-toggle"]');
+      if (!workEl || !toggleEl) continue;
+      const toggleRect = toggleEl.getBoundingClientRect();
+      const nextSibling = toggleEl.nextElementSibling as HTMLElement | null;
+      const nextRect = nextSibling?.getBoundingClientRect() ?? null;
+      const styles = window.getComputedStyle(workEl);
+      const rowGap = Number.parseFloat(styles.rowGap || styles.gap || "0") || 0;
+      totalOffset += measureInsertedToggleOffset(
+        toggleRect.top,
+        nextRect ? nextRect.top : null,
+        toggleRect.height,
+        rowGap,
+      );
+    }
+    if (totalOffset > 0) {
+      programmaticScrollRef.current = true;
+      feed.scrollTop += totalOffset;
+      window.requestAnimationFrame(() => {
+        programmaticScrollRef.current = false;
+      });
+    }
+  });
+
+  useEffect(() => {
+    if (!recalcPinnedAfterToggleRef.current) return;
+    recalcPinnedAfterToggleRef.current = false;
+    const frame = window.requestAnimationFrame(() => {
+      const el = feedRef.current;
+      if (!el || el.clientHeight === 0) return;
+      pinnedToBottomRef.current =
+        el.scrollHeight - el.scrollTop - el.clientHeight < 36;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [workChoiceByTurn]);
+
+  const handleToggleTurnWork = useCallback((turnIndex: number, currentlyOpen: boolean) => {
+    // Evita que ResizeObserver/MutationObserver baje el hilo durante el layout del toggle;
+    // luego se recalcula pinnedToBottomRef con la posición real.
+    pinnedToBottomRef.current = false;
+    recalcPinnedAfterToggleRef.current = true;
+    const nextOpen = !currentlyOpen;
+    setWorkChoiceByTurn((prev) => {
+      const next = new Map(prev);
+      next.set(turnIndex, nextOpen);
+      return next;
+    });
+    setManuallyExpandedTurns((prev) => {
+      const next = new Set(prev);
+      if (nextOpen) next.add(turnIndex);
+      else next.delete(turnIndex);
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -1177,6 +1376,13 @@ export function ChatPane({
     const buffered: ChatEvent[] = [];
 
     setTimeline(createInitialChatState());
+    setWorkChoiceByTurn(new Map());
+    setKeptOpenTurns(new Set());
+    setManuallyExpandedTurns(new Set());
+    setTrackedRunningTurn(null);
+    pendingCompensateTurnsRef.current = [];
+    lastOpenedFindArrivalRef.current = null;
+    pendingScrollToFindArrivalRef.current = null;
     setLocalError(null);
     pinnedToBottomRef.current = true;
     lastScrolledPermIdRef.current = null;
@@ -1991,11 +2197,14 @@ export function ChatPane({
             }
             const { turn, turnIdx: idx } = entry;
             const isLastTurn = idx === turns.length - 1;
-            const hasTaskCard =
-              Boolean(turn.plan) ||
-              turn.items.some((item) => item.kind === "thought") ||
-              turn.tools.length > 0 ||
-              turn.diffs.length > 0;
+            const turnRunning = isLastTurn && isRunning;
+            const { hidden: hiddenWorkItems } = splitTurnWork(turn);
+            const hasTaskCard = hiddenWorkItems.length > 0;
+            const workOpen = isTurnWorkOpen({
+              running: turnRunning,
+              choice: workChoiceByTurn.get(turn.index) ?? null,
+              keptOpen: effectiveKeptOpenTurns.has(turn.index),
+            });
             return (
               <div
                 key={turn.user?.key ?? `turn-${turn.index}`}
@@ -2013,8 +2222,11 @@ export function ChatPane({
                 {hasTaskCard && (
                   <TaskCard
                     turn={turn}
-                    isTurnRunning={isLastTurn && isRunning}
+                    isTurnRunning={turnRunning}
                     turnClock={finishedTurnClock(turn)}
+                    workOpen={workOpen}
+                    animateReveal={manuallyExpandedTurns.has(turn.index)}
+                    onToggleWork={() => handleToggleTurnWork(turn.index, workOpen)}
                     checkpoint={checkpoints.find((cp) => cp.seq === turn.index && !cp.is_redo)}
                     onUndoCheckpoint={(checkpoint) => void openRestoreDialog(checkpoint.seq)}
                     onOpenFile={(rawPath, line) =>

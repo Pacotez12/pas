@@ -2881,3 +2881,72 @@ html.pas-reduced-motion .pas-chat-stop {
   line-height: 1em;
   overflow: hidden;
 }
+
+.pas-chat-work-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  min-height: 28px;
+  padding: 0;
+  color: var(--mu);
+  font-size: 12px;
+  line-height: 1;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  transition: color 140ms ease;
+}
+
+.pas-chat-work-toggle:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pas-chat-work-toggle:hover {
+    color: var(--tx);
+  }
+}
+
+.pas-chat-work-toggle:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
+}
+
+.pas-chat-thread-work.is-work-revealed > :not(.pas-chat-work-toggle):not(.pas-chat-turn-end):not(.is-turn-answer) {
+  animation: pasWorkFadeIn 150ms var(--ease-out);
+}
+
+@keyframes pasWorkFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+html.pas-reduced-motion .pas-chat-thread-work.is-work-revealed > :not(.pas-chat-work-toggle):not(.pas-chat-turn-end):not(.is-turn-answer) {
+  animation: none;
+}
+
+html.pas-reduced-motion .pas-chat-work-toggle {
+  transition: none;
+}
+
+html.pas-reduced-motion .pas-chat-work-toggle:active {
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pas-chat-thread-work.is-work-revealed > :not(.pas-chat-work-toggle):not(.pas-chat-turn-end):not(.is-turn-answer) {
+    animation: none;
+  }
+  .pas-chat-work-toggle {
+    transition: none;
+  }
+  .pas-chat-work-toggle:active {
+    transform: none;
+  }
+}

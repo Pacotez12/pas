@@ -59,3 +59,11 @@ export async function boton(b: B, nombre: string) {
 export async function centroPanel(b: B): Promise<number> {
   return b.execute(() => { const r = document.querySelector(".pas-chat-pane")!.getBoundingClientRect(); return r.left + r.width / 2; }) as Promise<number>;
 }
+
+/** Al terminar, el proceso del turno queda plegado: espera el renglón y lo despliega. */
+export async function desplegarTurno(b: B) {
+  const renglon = b.$('[data-testid="turn-work-toggle"]');
+  await renglon.waitForDisplayed({ timeout: 20_000, timeoutMsg: "no aparece el renglón 'Trabajó durante…'" });
+  if ((await renglon.getAttribute("aria-expanded")) === "false") await renglon.click();
+  await b.waitUntil(async () => (await renglon.getAttribute("aria-expanded")) === "true", { timeout: 3_000, timeoutMsg: "el renglón no despliega el turno" });
+}

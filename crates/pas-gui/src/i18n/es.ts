@@ -302,7 +302,7 @@ export const es = {
     thinking: "Pensando…",
     working: "Trabajando…",
     reasoning: "Razonamiento",
-    turnFinished: (clock: string | null) => (clock ? `Terminó en ${clock}` : "Terminó"),
+    turnWorked: (clock: string | null) => (clock ? `Trabajó durante ${clock}` : "Trabajó"),
     turnFilesCount: (n: number) => (n === 1 ? "1 archivo" : `${n} archivos`),
     undoTurn: "Deshacer turno",
     viewChanges: "Ver cambios",

@@ -4,17 +4,23 @@ import {
   buildVisualSrcDoc,
   createInitialChatState,
   diffTotals,
+  findFinishedTurnToKeepOpen,
+  findTurnIndexForItemKey,
   groupTurns,
   hydrateChatHistory,
   isChatConnecting,
+  isTurnWorkOpen,
   matchToolDiffStats,
+  measureInsertedToggleOffset,
   mergeCreatedSessions,
   reduceChatEvent,
   resolveQueuedChatAction,
   resolveSessionBranch,
+  shouldOpenTurnForFindArrival,
   formatTurnDuration,
   summarizeTurnActivity,
   splitActivityCommand,
+  splitTurnWork,
 } from "./chat";
 
 describe("state/chat", () => {
@@ -495,5 +501,98 @@ describe("state/chat", () => {
       additions: 3,
       deletions: 2,
     });
+  });
+
+  it("splitTurnWork pliega razonamiento, textos intermedios, herramientas, plan y diffs pero deja el último texto del agente", () => {
+    const turn = groupTurns([
+      { kind: "user", key: "u1", text: "Hacé el cambio" },
+      { kind: "thought", key: "th1", text: "Analizo...", streaming: false },
+      { kind: "agent", key: "a1", text: "Voy a revisar el archivo.", streaming: false },
+      { kind: "plan", key: "p1", entries: [{ content: "Paso 1", status: "completed" }] },
+      { kind: "tool", key: "t1", id: "c1", title: "Leyó src/a.ts", status: "completed" },
+      { kind: "agent", key: "a2", text: "Listo el cambio.", streaming: false },
+      { kind: "tool", key: "t2", id: "c2", title: "Corrió tests", status: "completed" },
+      { kind: "diff", key: "d1", path: "src/a.ts", unified: "+1\n-0", additions: 1, deletions: 0 },
+      { kind: "visual", key: "v1", file: "grafico.html" },
+      { kind: "error", key: "e1", message: "Advertencia" },
+      { kind: "permission", key: "pm1", requestId: "r1", title: "Permiso", detail: "ls", resolution: "deny" },
+    ])[0];
+
+    const split = splitTurnWork(turn);
+    expect(split.answerKey).toBe("a2");
+    expect(split.hidden.map((i) => i.key)).toEqual(["th1", "a1", "p1", "t1", "t2", "d1"]);
+  });
+
+  it("splitTurnWork no tiene nada para plegar si solo hay la respuesta final", () => {
+    const turn = groupTurns([
+      { kind: "user", key: "u1", text: "Hola" },
+      { kind: "agent", key: "a1", text: "Hola, ¿en qué te ayudo?", streaming: false },
+    ])[0];
+
+    expect(splitTurnWork(turn)).toEqual({ hidden: [], answerKey: "a1" });
+  });
+
+  it("isTurnWorkOpen respeta running, elección manual y keptOpen (sin hasFindMatch)", () => {
+    expect(isTurnWorkOpen({ running: true, choice: false, keptOpen: false })).toBe(true);
+    expect(isTurnWorkOpen({ running: false, choice: true, keptOpen: false })).toBe(true);
+    expect(isTurnWorkOpen({ running: false, choice: false, keptOpen: true })).toBe(false);
+    expect(isTurnWorkOpen({ running: false, choice: null, keptOpen: true })).toBe(true);
+    expect(isTurnWorkOpen({ running: false, choice: null, keptOpen: false })).toBe(false);
+  });
+
+  it("findFinishedTurnToKeepOpen detecta fin de turno y también avance de turno en cola", () => {
+    // Arranca turno 1
+    expect(
+      findFinishedTurnToKeepOpen({ prevRunningTurn: null, running: true, lastTurnIndex: 1, pinnedToBottom: false }),
+    ).toEqual({ nextRunningTurn: 1, keepOpenTurn: null });
+
+    // Termina turno 1 mientras lee más arriba -> queda abierto
+    expect(
+      findFinishedTurnToKeepOpen({ prevRunningTurn: 1, running: false, lastTurnIndex: 1, pinnedToBottom: false }),
+    ).toEqual({ nextRunningTurn: null, keepOpenTurn: 1 });
+
+    // Termina turno 1 pegado al final -> se pliega
+    expect(
+      findFinishedTurnToKeepOpen({ prevRunningTurn: 1, running: false, lastTurnIndex: 1, pinnedToBottom: true }),
+    ).toEqual({ nextRunningTurn: null, keepOpenTurn: null });
+
+    // Avanza a turno 2 en cola sin pasar por running=false -> evalúa turno 1
+    expect(
+      findFinishedTurnToKeepOpen({ prevRunningTurn: 1, running: true, lastTurnIndex: 2, pinnedToBottom: false }),
+    ).toEqual({ nextRunningTurn: 2, keepOpenTurn: 1 });
+
+    // Avanza a turno 2 en cola pegado al final -> turno 1 se pliega
+    expect(
+      findFinishedTurnToKeepOpen({ prevRunningTurn: 1, running: true, lastTurnIndex: 2, pinnedToBottom: true }),
+    ).toEqual({ nextRunningTurn: 2, keepOpenTurn: null });
+  });
+
+  it("findTurnIndexForItemKey encuentra el turno de un ítem o del mensaje de usuario", () => {
+    const turns = groupTurns([
+      { kind: "user", key: "u1", text: "Uno" },
+      { kind: "tool", key: "t1", id: "c1", title: "Corrió ls", status: "completed" },
+      { kind: "user", key: "u2", text: "Dos" },
+      { kind: "agent", key: "a2", text: "Listo", streaming: false },
+    ]);
+    expect(findTurnIndexForItemKey(turns, "u1")).toBe(1);
+    expect(findTurnIndexForItemKey(turns, "t1")).toBe(1);
+    expect(findTurnIndexForItemKey(turns, "a2")).toBe(2);
+    expect(findTurnIndexForItemKey(turns, "missing")).toBeNull();
+  });
+
+  it("shouldOpenTurnForFindArrival abre solo una vez al llegar a una coincidencia nueva", () => {
+    const key = "consulta\0any\0t1:0";
+    expect(shouldOpenTurnForFindArrival({ findArrivalKey: null, lastOpenedKey: null })).toBe(false);
+    expect(shouldOpenTurnForFindArrival({ findArrivalKey: key, lastOpenedKey: null })).toBe(true);
+    expect(shouldOpenTurnForFindArrival({ findArrivalKey: key, lastOpenedKey: key })).toBe(false);
+    expect(
+      shouldOpenTurnForFindArrival({ findArrivalKey: "consulta\0any\0t2:1", lastOpenedKey: key }),
+    ).toBe(true);
+  });
+
+  it("measureInsertedToggleOffset usa la distancia real al siguiente hermano o alto + gap", () => {
+    expect(measureInsertedToggleOffset(100, 135, 28, 7)).toBe(35);
+    expect(measureInsertedToggleOffset(100, null, 28, 7)).toBe(35);
+    expect(measureInsertedToggleOffset(100, 100, 28, 7)).toBe(35);
   });
 });

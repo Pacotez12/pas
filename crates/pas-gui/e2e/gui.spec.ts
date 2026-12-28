@@ -1,3 +1,4 @@
+import { desplegarTurno } from "./_chat-linear-comun";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -556,6 +557,9 @@ describe("pas-gui e2e", () => {
       // Aprobar permiso con el botón Permitir.
       await clickButtonByText(browser1, "Permitir una vez");
 
+      // Al terminar, el proceso queda plegado; se despliega para revisar el detalle.
+      await desplegarTurno(browser1);
+
       // Esperar permiso resuelto, resumen de archivos en la tarjeta de tarea y visual en iframe aislado.
       await browser1.waitUntil(
         async () => {
@@ -621,6 +625,7 @@ describe("pas-gui e2e", () => {
       const browser2 = await ctx.openApp();
 
       await browser2.$(".pas-chat-pane").waitForDisplayed({ timeout: 10_000 });
+      await desplegarTurno(browser2);
       await browser2.waitUntil(
         async () => {
           const feedText = await readTextContent(browser2, ".pas-chat-feed");

@@ -7,12 +7,13 @@
 //  - Comando que falla: fila fina con "falló".
 //  - El hilo respeta el orden en que pasaron las cosas: texto, pasos, archivo, comando, texto, fin del turno.
 //  - Cada archivo editado aparece en una sola fila.
-//  - Fin del turno: un renglón con "Terminó en" y un control "Ver cambios" (aria-expanded pasa a "true" al tocarlo).
+//  - Al terminar, el proceso se pliega bajo "Trabajó durante X" (2026-12-27); al desplegarlo queda arriba de todo.
+//  - Fin del turno: un renglón con los archivos y un control "Ver cambios" (aria-expanded pasa a "true" al tocarlo).
 //  - Permiso dentro del hilo: "Permitir una vez", "En esta sesión", "Rechazar"; solo el primero con fondo de acento,
 //    "Rechazar" sin fondo.
 import { describe, expect, it } from "vitest";
 import { E2EContext } from "./helpers";
-import { abrirChat, boton, centroPanel, rectDeTexto } from "./_chat-linear-comun";
+import { abrirChat, boton, centroPanel, desplegarTurno, rectDeTexto } from "./_chat-linear-comun";
 
 const HILO = [
   { type: "text", text: "Listo el plan. Voy a tocar un archivo." },
@@ -29,7 +30,7 @@ describe("Chat Linear · hilo", () => {
     try {
       const b = await abrirChat(ctx, HILO);
       await b.waitUntil(async () => (await rectDeTexto(b, "Quedó listo el orden por gasto.")) !== null, { timeout: 20_000, timeoutMsg: "no llegó el final del turno" });
-      await b.waitUntil(async () => (await rectDeTexto(b, "Terminó en")) !== null, { timeout: 10_000, timeoutMsg: "falta el renglón de fin de turno con 'Terminó en'" });
+      await desplegarTurno(b);
 
       // Columna centrada.
       const user = await rectDeTexto(b, "Ordená las categorías");
@@ -42,7 +43,7 @@ describe("Chat Linear · hilo", () => {
 
       // Orden cronológico.
       const top = async (t: string) => (await rectDeTexto(b, t))?.t ?? -1;
-      const orden = [await top("Listo el plan."), await top("Leyó"), await top("resumen_mensual.dart"), await top("flutter test"), await top("Quedó listo el orden"), await top("Terminó en")];
+      const orden = [await top("Trabajó durante"), await top("Listo el plan."), await top("Leyó"), await top("resumen_mensual.dart"), await top("flutter test"), await top("Quedó listo el orden"), await top("1 archivo")];
       for (let i = 1; i < orden.length; i++) expect(orden[i], `fuera de orden: ${JSON.stringify(orden)}`).toBeGreaterThan(orden[i - 1]);
       // Una sola fila por archivo.
       const filasArchivo = (await b.execute(() => {

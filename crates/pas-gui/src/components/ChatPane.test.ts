@@ -249,6 +249,7 @@ describe("item 4 · herramientas consecutivas agrupadas en lista compacta de 28p
         },
         isTurnRunning: false,
         turnClock: "4 s",
+        workOpen: true,
         onOpenFile: vi.fn(),
         onOpenUrl: vi.fn(),
       }),
