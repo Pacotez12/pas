@@ -645,6 +645,7 @@ async fn spawned_session_receives_pas_port_env() {
             account_id: None,
             mode: Mode::Terminal,
             worktree: None,
+            worktree_id: None,
             parent_id: None,
             auto_close: false,
         })

@@ -101,6 +101,47 @@ export type PresenceState = "working" | "blocked" | "waiting" | "done";
 
 export type WorktreeState = "active" | "merged" | "removed";
 
+export type WorktreeSource =
+  | {
+      kind: "branch";
+      branch?: string | null;
+      base?: string | null;
+      agent?: string | null;
+      title?: string | null;
+      remote?: string | null;
+    }
+  | { kind: "pr"; number: number }
+  | { kind: "issue"; number: number };
+
+export type WorktreeJobStepKind = "read_pr" | "read_issue" | "fetch" | "create";
+export type WorktreeJobStepState = "pending" | "running" | "done" | "failed" | "skipped";
+
+export interface WorktreeJobStep {
+  kind: WorktreeJobStepKind;
+  state: WorktreeJobStepState;
+  ms?: number | null;
+}
+
+export interface WorktreeJobProgress {
+  done: number;
+  total: number;
+}
+
+export type WorktreeJobOutcome =
+  | { state: "running" }
+  | { state: "done"; worktree: WorktreeInfo; first_message?: string | null }
+  | { state: "failed"; code: number; message: string; existing_worktree?: string | null }
+  | { state: "cancelled" };
+
+export interface WorktreeJob {
+  id: string;
+  project_id: string;
+  steps: WorktreeJobStep[];
+  progress?: WorktreeJobProgress | null;
+  log_tail: string[];
+  outcome: WorktreeJobOutcome;
+}
+
 export interface WorktreeInfo {
   id: string;
   project_id: string;
@@ -862,6 +903,7 @@ export const api = {
     rows?: number;
     mode?: SessionMode;
     worktree?: WorktreeRequest | null;
+    worktreeId?: string | null;
   }) =>
     invoke<{ id: string }>("create_session", {
       projectId: params.projectId,
@@ -873,6 +915,7 @@ export const api = {
       rows: params.rows ?? null,
       mode: params.mode ?? "terminal",
       worktree: params.worktree ?? null,
+      worktreeId: params.worktreeId ?? null,
     }),
   killSession: (id: string) => invoke<void>("kill_session", { id }),
   removeSession: (id: string) => invoke<void>("remove_session", { id }),
@@ -995,32 +1038,44 @@ export const api = {
     invoke<WorktreeBranchesResult>("worktree_branches", { projectId }),
   worktreeFetch: (projectId: string, remote: string) =>
     invoke<{ ok: boolean }>("pas_rpc", { method: "worktree.fetch", params: { project_id: projectId, remote } }),
-  worktreeCreate: (params: {
-    projectId: string;
-    branch?: string | null;
-    base?: string | null;
-    agent?: string | null;
-    title?: string | null;
-    remote?: string | null;
-  }) =>
-    invoke<WorktreeInfo>("worktree_create", {
-      projectId: params.projectId,
-      branch: params.branch ?? null,
-      base: params.base ?? null,
-      agent: params.agent ?? null,
-      title: params.title ?? null,
-      remote: params.remote ?? null,
-    }),
-  worktreeFromPr: (projectId: string, number: number) =>
-    invoke<WorktreeInfo>("pas_rpc", {
-      method: "worktree.from_pr",
-      params: { project_id: projectId, number },
-    }),
-  worktreeFromIssue: (projectId: string, number: number) =>
-    invoke<WorktreeFromIssueResult>("pas_rpc", {
-      method: "worktree.from_issue",
-      params: { project_id: projectId, number },
-    }),
+  worktreeStart: (
+    params: { project_id: string; source: WorktreeSource },
+    hostId?: string | null,
+  ) =>
+    hostId
+      ? invoke<{ job_id: string }>("pas_remote_rpc", {
+          host: hostId,
+          method: "worktree.start",
+          params,
+        })
+      : invoke<{ job_id: string }>("pas_rpc", {
+          method: "worktree.start",
+          params,
+        }),
+  worktreeJob: (jobId: string, hostId?: string | null) =>
+    hostId
+      ? invoke<WorktreeJob>("pas_remote_rpc", {
+          host: hostId,
+          method: "worktree.job",
+          params: { job_id: jobId },
+        })
+      : invoke<WorktreeJob>("pas_rpc", {
+          method: "worktree.job",
+          params: { job_id: jobId },
+        }),
+  worktreeCancel: (jobId: string, hostId?: string | null) =>
+    hostId
+      ? invoke<Record<string, never>>("pas_remote_rpc", {
+          host: hostId,
+          method: "worktree.cancel",
+          params: { job_id: jobId },
+        })
+      : invoke<Record<string, never>>("pas_rpc", {
+          method: "worktree.cancel",
+          params: { job_id: jobId },
+        }),
+  onWorktreeJob: (cb: (ev: WorktreeJob & { host?: string }) => void): Promise<UnlistenFn> =>
+    listen<WorktreeJob & { host?: string }>("pas://worktree_job", (e) => cb(e.payload)),
   worktreeList: (projectId: string) =>
     invoke<WorktreeListItem[]>("worktree_list", { projectId }),
   worktreeMerge: (id: string) => invoke<WorktreeInfo>("worktree_merge", { id }),

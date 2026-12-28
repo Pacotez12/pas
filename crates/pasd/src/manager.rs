@@ -14,7 +14,7 @@ use pas_core::protocol::{
     ERR_ADAPTER_INSTALL_FAILED, ERR_ADAPTER_NOT_FOUND, ERR_CHAT_BUSY, ERR_DEPTH_LIMIT,
     ERR_INVALID_PARAMS, ERR_NO_CHECKPOINTS, ERR_NOT_A_GIT_REPO, ERR_PERMISSION_NOT_FOUND,
     ERR_SESSION_ACCOUNT_MISSING, ERR_SESSION_EXITED, ERR_SESSION_NOT_FOUND, ERR_SESSION_RUNNING,
-    ERR_SPAWN_FAILED, ERR_WAIT_TIMEOUT, ERR_WRONG_SESSION_MODE, EVENT_AGENTS_UPDATE_OUTPUT,
+    ERR_SPAWN_FAILED, ERR_WAIT_TIMEOUT, ERR_WORKTREE_NOT_FOUND, ERR_WRONG_SESSION_MODE, EVENT_AGENTS_UPDATE_OUTPUT,
     EVENT_CHECKPOINT_CHANGED, EVENT_NOTES_CHANGED, EVENT_POWER_CHANGED, EVENT_QUOTA_CHANGED,
     EVENT_QUOTA_WARNING, EVENT_SESSION_CREATED, EVENT_SESSION_FOCUS_REQUEST, EVENT_SESSION_REMOVED,
     EVENT_SESSION_STATE, GuiFocusParams, KeybindingsReadResult, Mode, NotesChangedEvent,
@@ -146,6 +146,7 @@ pub struct Manager {
     idle_ms: u64,
     sessions: RwLock<HashMap<String, Arc<Session>>>,
     events_tx: broadcast::Sender<Notification>,
+    worktree_jobs: Arc<crate::worktree_job::WorktreeJobManager>,
     store: Arc<Store>,
     accounts_dir: Option<PathBuf>,
     socket_path: Option<PathBuf>,
@@ -390,6 +391,7 @@ impl Manager {
         }
         let store = Arc::new(store);
         let (events_tx, _) = broadcast::channel(EVENTS_BROADCAST_CAPACITY);
+        let worktree_jobs = Arc::new(crate::worktree_job::WorktreeJobManager::new(events_tx.clone()));
         let ssh = crate::ssh::SshManager::new(Arc::clone(&store), events_tx.clone());
         ssh.set_pas_socket_path(socket_path.clone());
         let quotas = Arc::new(QuotaTracker::default());
@@ -429,6 +431,7 @@ impl Manager {
                 idle_ms,
                 sessions: RwLock::new(HashMap::new()),
                 events_tx,
+                worktree_jobs,
                 store,
                 accounts_dir,
                 socket_path,
@@ -2741,7 +2744,60 @@ impl Manager {
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| params.command.first().cloned().unwrap_or_default());
 
-        let mut created_worktree = if let Some(wt_req) = params.worktree.take() {
+        let mut worktree_owned = false;
+        let mut created_worktree = if let Some(wt_id) = params
+            .worktree_id
+            .take()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+        {
+            let wt = self
+                .store
+                .get_worktree(&wt_id)
+                .map_err(|_| RpcError {
+                    code: ERR_WORKTREE_NOT_FOUND,
+                    message: "No encontré ese worktree. Volvé a elegir un lugar y probá de nuevo."
+                        .into(),
+                })?;
+            if wt.state == pas_core::protocol::WorktreeState::Removed {
+                return Err(RpcError {
+                    code: ERR_WORKTREE_NOT_FOUND,
+                    message: "Ese worktree ya fue borrado. Creá uno nuevo y volvé a intentar."
+                        .into(),
+                });
+            }
+            {
+                let sessions_guard = self.sessions.read().expect("sessions lock poisoned");
+                if sessions_guard.values().any(|s| {
+                    let info = s.info();
+                    info.worktree.as_ref().is_some_and(|w| w.id == wt.id)
+                        && !matches!(
+                            info.state,
+                            SessionState::Exited { .. } | SessionState::Interrupted
+                        )
+                }) {
+                    return Err(RpcError {
+                        code: ERR_INVALID_PARAMS,
+                        message: "Ese worktree ya tiene una sesión abierta. Cerrala o abrí esa sesión.".into(),
+                    });
+                }
+            }
+            if let Some(req_pid) = params
+                .project_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                && req_pid != wt.project_id
+            {
+                return Err(RpcError {
+                    code: ERR_INVALID_PARAMS,
+                    message: "El proyecto indicado no coincide con el de ese worktree. Elegí el proyecto correcto y volvé a intentar.".into(),
+                });
+            }
+            params.project_id = Some(wt.project_id.clone());
+            params.cwd = wt.path.clone();
+            Some(wt)
+        } else if let Some(wt_req) = params.worktree.take() {
             let project_id = match params
                 .project_id
                 .as_deref()
@@ -2805,6 +2861,7 @@ impl Manager {
             )
             .map_err(worktree::worktree_error_to_rpc)?;
             params.cwd = wt.path.clone();
+            worktree_owned = true;
             Some(wt)
         } else {
             None
@@ -2837,7 +2894,9 @@ impl Manager {
                 let child_depth = parent_depth.saturating_add(1);
                 if child_depth > self.config.max_worker_depth {
                     drop(sessions);
-                    if let Some(wt) = created_worktree {
+                    if worktree_owned
+                        && let Some(wt) = created_worktree
+                    {
                         let _ = worktree::remove(&self.store, &wt.id, true);
                     }
                     return Err(RpcError {
@@ -2983,7 +3042,9 @@ impl Manager {
                     Ok(session) => session,
                     Err(err) => {
                         drop(sessions);
-                        if let Some(wt) = created_worktree {
+                        if worktree_owned
+                            && let Some(wt) = created_worktree
+                        {
                             let _ = worktree::remove(&self.store, &wt.id, true);
                         }
                         return Err(session_error_to_rpc(err));
@@ -3471,6 +3532,7 @@ impl Manager {
             account_id: info.account_id.clone(),
             mode: Mode::Chat,
             worktree: None,
+            worktree_id: None,
             parent_id: None,
             auto_close: false,
         })?;
@@ -3569,6 +3631,7 @@ impl Manager {
                     account_id: account_id.clone(),
                     mode: Mode::Chat,
                     worktree: None,
+                    worktree_id: None,
                     parent_id: None,
                     auto_close: false,
                 },
@@ -3609,6 +3672,7 @@ impl Manager {
                 account_id: account_id.clone(),
                 mode: info.mode,
                 worktree: None,
+                worktree_id: None,
                 parent_id: None,
                 auto_close: false,
             })?
@@ -3858,6 +3922,7 @@ impl Manager {
             account_id: None,
             mode: Mode::Terminal,
             worktree: None,
+            worktree_id: None,
             parent_id: None,
             auto_close: false,
         };
@@ -4027,6 +4092,7 @@ impl Manager {
             account_id: None,
             mode: Mode::Terminal,
             worktree: None,
+            worktree_id: None,
             parent_id: None,
             auto_close: false,
         })?;
@@ -4087,7 +4153,34 @@ impl Manager {
             .map_err(crate::ssh::ssh_error_to_rpc)
     }
 
+    pub fn start_worktree_job(
+        &self,
+        params: pas_core::protocol::WorktreeStartParams,
+    ) -> Result<pas_core::protocol::WorktreeStartResult, RpcError> {
+        let wt_dir = self.worktrees_dir();
+        let job_id = self
+            .worktree_jobs
+            .start(Arc::clone(&self.store), wt_dir, params)
+            .map_err(worktree::worktree_error_to_rpc)?;
+        Ok(pas_core::protocol::WorktreeStartResult { job_id })
+    }
+
+    pub fn get_worktree_job(
+        &self,
+        job_id: &str,
+    ) -> Result<pas_core::protocol::WorktreeJob, RpcError> {
+        self.worktree_jobs.get(job_id).ok_or_else(|| RpcError {
+            code: ERR_WORKTREE_NOT_FOUND,
+            message: "No encontré ese trabajo de worktree. Volvé a intentar crearlo.".into(),
+        })
+    }
+
+    pub fn cancel_worktree_job(&self, job_id: &str) {
+        self.worktree_jobs.cancel(job_id);
+    }
+
     pub async fn kill_all_async(&self) {
+        self.worktree_jobs.cancel_all();
         self.ssh.disconnect_all().await;
         let sessions: Vec<Arc<Session>> = {
             let guard = self.sessions.read().expect("sessions lock poisoned");
@@ -5482,6 +5575,7 @@ impl RunLauncher for ManagerRunLauncher {
                     account_id: spec.account_id,
                     mode: spec.mode,
                     worktree: None,
+                    worktree_id: None,
                     parent_id: None,
                     auto_close: spec.auto_close,
                 })

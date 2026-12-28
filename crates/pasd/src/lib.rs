@@ -43,6 +43,7 @@ pub mod termimport;
 pub mod terminal_history;
 pub mod usage;
 pub mod worktree;
+pub mod worktree_job;
 
 pub mod handoff;
 pub mod quota_exhausted;

@@ -173,6 +173,7 @@ async fn run(cli: Cli) -> Result<(), CoreError> {
                         account_id: None,
                         mode: pas_core::protocol::Mode::Terminal,
                         worktree,
+                        worktree_id: None,
                         parent_id,
                         auto_close,
                     },

@@ -291,7 +291,8 @@ export function App() {
 
   const [newSessionDialog, setNewSessionDialog] = useState(initialDialogState);
   const [pendingTrust, setPendingTrust] = useState<{
-    form: NewSessionFormResult;
+    form?: NewSessionFormResult;
+    onDone?: () => void;
     project: string;
     projectId: string;
     agent: AgentKind;
@@ -1781,6 +1782,7 @@ export function App() {
         rows: 40,
         mode: form.mode,
         worktree: form.worktree ?? null,
+        worktree_id: form.worktreeId ?? null,
       });
       if (form.firstMessage) {
         void sendFirstMessageAfterReady({
@@ -1829,6 +1831,7 @@ export function App() {
       cwd: form.cwd,
       mode: form.mode,
       worktree: form.worktree,
+      worktreeId: form.worktreeId ?? null,
     });
     if (form.firstMessage) {
       void sendFirstMessageAfterReady({
@@ -3103,7 +3106,25 @@ export function App() {
               setRecurringViewOpen(false);
               setLayout((prev) => openSessionTab(prev, sessionId));
             }}
-            suppressed={addProjectOpen}
+            suppressed={addProjectOpen || pendingTrust !== null}
+            onEnsureTrust={async ({ projectId, projectPath, agent, hostId }) => {
+              const decision = hostId
+                ? await api.remoteRpc<{ granted: boolean | null }>(hostId, "trust.get", {
+                    project_id: projectId,
+                    agent,
+                  })
+                : await api.trustGet(projectId, agent);
+              if (decision.granted !== null) return;
+              await new Promise<void>((resolve) => {
+                setPendingTrust({
+                  project: projectPath,
+                  projectId,
+                  agent,
+                  ...(hostId ? { remoteHostId: hostId } : {}),
+                  onDone: resolve,
+                });
+              });
+            }}
             canSplit={activeSessionId !== null}
             defaultOpenInSplit={newSessionSplit.enabled}
             defaultSplitDir={newSessionSplit.dir}
@@ -3139,8 +3160,17 @@ export function App() {
                 })
               : api.trustSet(request.projectId, request.agent, granted);
             void setTrust
-              .then(() => handleCreateSession(request.form))
-              .catch((error) => setErrorBanner(String(error)));
+              .then(() => {
+                if (request.onDone) {
+                  request.onDone();
+                } else if (request.form) {
+                  return handleCreateSession(request.form);
+                }
+              })
+              .catch((error) => {
+                setErrorBanner(String(error));
+                request.onDone?.();
+              });
           }}
         />
       )}

@@ -64,6 +64,7 @@ fn create_params(cmd: Vec<String>, parent_id: Option<String>, auto_close: bool) 
         account_id: None,
         mode: Mode::Terminal,
         worktree: None,
+        worktree_id: None,
         parent_id,
         auto_close,
     }

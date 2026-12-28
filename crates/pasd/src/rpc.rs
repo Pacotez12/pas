@@ -49,9 +49,10 @@ use pas_core::protocol::{
     METHOD_SSH_TUNNEL_STOP, METHOD_SSH_UPLOAD, METHOD_TERMINAL_IMPORT_APPLY,
     METHOD_TERMINAL_IMPORT_PREVIEW, METHOD_TERMINAL_SETTINGS, METHOD_USAGE_QUERY,
     METHOD_USAGE_RESCAN, METHOD_WORKER_AUTO_CLOSE, METHOD_WORKER_KEEP_OPEN,
-    METHOD_WORKTREE_BRANCHES, METHOD_WORKTREE_CREATE, METHOD_WORKTREE_FETCH,
-    METHOD_WORKTREE_FROM_ISSUE, METHOD_WORKTREE_FROM_PR, METHOD_WORKTREE_LIST,
-    METHOD_WORKTREE_MERGE, METHOD_WORKTREE_REMOVE, METHOD_WORKTREE_SUGGEST_BRANCH,
+    METHOD_WORKTREE_BRANCHES, METHOD_WORKTREE_CANCEL, METHOD_WORKTREE_CREATE,
+    METHOD_WORKTREE_FETCH, METHOD_WORKTREE_FROM_ISSUE, METHOD_WORKTREE_FROM_PR,
+    METHOD_WORKTREE_JOB, METHOD_WORKTREE_LIST, METHOD_WORKTREE_MERGE, METHOD_WORKTREE_REMOVE,
+    METHOD_WORKTREE_START, METHOD_WORKTREE_SUGGEST_BRANCH,
     NotesCreateParams, NotesDeleteSentParams, NotesIdParams, NotesListParams, NotesMarkSentParams,
     NotesUpdateParams, OpenExistsParams, OpenPathParams, PingResult, PortsGetParams,
     PortsSetParams, PortsUnwatchParams, PortsWatchParams, ProjectAddParams, ProjectCloneParams,
@@ -1544,6 +1545,21 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
                 worktree::fetch_project_remote(mgr.store(), &params.project_id, &params.remote)
                     .map_err(worktree::worktree_error_to_rpc)?;
             ok_json(json!({ "ok": ok }))
+        }
+        METHOD_WORKTREE_START => {
+            let params: pas_core::protocol::WorktreeStartParams = parse_params(req.params)?;
+            let res = mgr.start_worktree_job(params)?;
+            ok_json(res)
+        }
+        METHOD_WORKTREE_JOB => {
+            let params: pas_core::protocol::WorktreeJobParams = parse_params(req.params)?;
+            let job = mgr.get_worktree_job(&params.job_id)?;
+            ok_json(job)
+        }
+        METHOD_WORKTREE_CANCEL => {
+            let params: pas_core::protocol::WorktreeJobParams = parse_params(req.params)?;
+            mgr.cancel_worktree_job(&params.job_id);
+            ok_json(json!({}))
         }
         METHOD_WORKTREE_CREATE => {
             let params: WorktreeCreateParams = parse_params(req.params)?;

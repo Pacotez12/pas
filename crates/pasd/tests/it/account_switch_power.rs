@@ -182,6 +182,7 @@ async fn manager_starts_inhibitor_on_working_presence_and_stops_on_idle() {
             account_id: None,
             mode: Mode::Terminal,
             worktree: None,
+            worktree_id: None,
             parent_id: None,
             auto_close: false,
         })
@@ -271,6 +272,7 @@ async fn switch_account_kills_old_process_before_starting_new_account_and_resume
             account_id: Some("uno".into()),
             mode: Mode::Terminal,
             worktree: None,
+            worktree_id: None,
             parent_id: None,
             auto_close: false,
         })
@@ -347,6 +349,7 @@ async fn automatic_switch_can_be_cancelled_before_deadline() {
             account_id: Some("uno".into()),
             mode: Mode::Terminal,
             worktree: None,
+            worktree_id: None,
             parent_id: None,
             auto_close: false,
         })
@@ -422,6 +425,7 @@ async fn automatic_switch_reports_failure_in_spanish_when_resume_fails() {
             account_id: Some("uno".into()),
             mode: Mode::Terminal,
             worktree: None,
+            worktree_id: None,
             parent_id: None,
             auto_close: false,
         })
@@ -479,6 +483,7 @@ async fn automatic_switch_chain_does_not_repeat_accounts_and_stops_without_candi
             account_id: Some("uno".into()),
             mode: Mode::Terminal,
             worktree: None,
+            worktree_id: None,
             parent_id: None,
             auto_close: false,
         })

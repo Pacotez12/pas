@@ -50,6 +50,7 @@ fn make_create_params(title: &str, cwd: &Path) -> CreateParams {
         project_id: None,
         account_id: None,
         worktree: None,
+        worktree_id: None,
         mode: Mode::Terminal,
         env: Default::default(),
         cols: 80,

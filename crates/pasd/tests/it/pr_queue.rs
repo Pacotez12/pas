@@ -74,6 +74,7 @@ async fn running_session_receives_queued_messages_after_it_becomes_idle() {
             account_id: None,
             mode: Mode::Terminal,
             worktree: None,
+            worktree_id: None,
             parent_id: None,
             auto_close: false,
         })

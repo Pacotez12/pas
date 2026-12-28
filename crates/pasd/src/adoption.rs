@@ -287,6 +287,7 @@ pub fn adopt_external(
         account_id: Some(validated.account.id.clone()),
         mode,
         worktree: None,
+        worktree_id: None,
         parent_id: None,
         auto_close: false,
     })?;

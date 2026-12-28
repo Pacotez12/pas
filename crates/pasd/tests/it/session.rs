@@ -44,6 +44,7 @@ fn params_for(cmd: Vec<String>) -> CreateParams {
         account_id: None,
         mode: pas_core::protocol::Mode::Terminal,
         worktree: None,
+        worktree_id: None,
         parent_id: None,
         auto_close: false,
     }

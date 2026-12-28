@@ -81,6 +81,9 @@ pub const METHOD_WORKTREE_REMOVE: &str = "worktree.remove";
 pub const METHOD_WORKTREE_SUGGEST_BRANCH: &str = "worktree.suggest_branch";
 pub const METHOD_WORKTREE_BRANCHES: &str = "worktree.branches";
 pub const METHOD_WORKTREE_FETCH: &str = "worktree.fetch";
+pub const METHOD_WORKTREE_START: &str = "worktree.start";
+pub const METHOD_WORKTREE_JOB: &str = "worktree.job";
+pub const METHOD_WORKTREE_CANCEL: &str = "worktree.cancel";
 pub const METHOD_OPEN_PATH: &str = "open.path";
 pub const METHOD_OPEN_EXISTS: &str = "open.exists";
 pub const METHOD_PROJECT_DISCOVER: &str = "project.discover";
@@ -158,6 +161,7 @@ pub const EVENT_RESYNC: &str = "resync";
 pub const EVENT_SESSION_FOCUS_REQUEST: &str = "session.focus_request";
 pub const EVENT_QUOTA_CHANGED: &str = "quota.changed";
 pub const EVENT_QUOTA_WARNING: &str = "quota.warning";
+pub const EVENT_WORKTREE_JOB: &str = "worktree.job_changed";
 pub const EVENT_POWER_CHANGED: &str = "power.changed";
 pub const EVENT_ACCOUNT_SWITCH_PENDING: &str = "account_switch.pending";
 pub const EVENT_ACCOUNT_SWITCH_DONE: &str = "account_switch.done";
@@ -458,6 +462,8 @@ pub struct CreateParams {
     pub mode: Mode,
     #[serde(default)]
     pub worktree: Option<WorktreeRequest>,
+    #[serde(default)]
+    pub worktree_id: Option<String>,
     #[serde(default)]
     pub parent_id: Option<String>,
     #[serde(default)]
@@ -1269,6 +1275,98 @@ pub struct WorktreeBranch {
     pub worktree_path: Option<PathBuf>,
     #[serde(default)]
     pub last_commit_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeStartParams {
+    pub project_id: String,
+    pub source: WorktreeSource,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeStartResult {
+    pub job_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeJobParams {
+    pub job_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WorktreeSource {
+    Branch {
+        #[serde(default)]
+        branch: Option<String>,
+        #[serde(default)]
+        base: Option<String>,
+        #[serde(default)]
+        agent: Option<String>,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        remote: Option<String>,
+    },
+    Pr {
+        number: u64,
+    },
+    Issue {
+        number: u64,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorktreeJobStepKind {
+    ReadPr,
+    ReadIssue,
+    Fetch,
+    Create,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeJobStep {
+    pub kind: WorktreeJobStepKind,
+    pub state: SetupStepState,
+    #[serde(default)]
+    pub ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeJobProgress {
+    pub done: u64,
+    pub total: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum WorktreeJobOutcome {
+    Running,
+    Done {
+        worktree: WorktreeInfo,
+        #[serde(default)]
+        first_message: Option<String>,
+    },
+    Failed {
+        code: i32,
+        message: String,
+        #[serde(default)]
+        existing_worktree: Option<PathBuf>,
+    },
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeJob {
+    pub id: String,
+    pub project_id: String,
+    pub steps: Vec<WorktreeJobStep>,
+    #[serde(default)]
+    pub progress: Option<WorktreeJobProgress>,
+    #[serde(default)]
+    pub log_tail: Vec<String>,
+    pub outcome: WorktreeJobOutcome,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

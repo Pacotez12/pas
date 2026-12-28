@@ -104,6 +104,7 @@ async fn bridge_forwards_output_events() {
             account_id: None,
             mode: pas_core::protocol::Mode::Terminal,
             worktree: None,
+            worktree_id: None,
             parent_id: None,
             auto_close: false,
         })

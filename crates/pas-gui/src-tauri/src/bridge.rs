@@ -13,30 +13,30 @@ use pas_core::protocol::{
     DiscoveredAccount, DiscoveredProject, ERR_SESSION_NOT_FOUND, EVENT_ACCOUNT_SWITCH_DONE,
     EVENT_ACCOUNT_SWITCH_FAILED, EVENT_ACCOUNT_SWITCH_PENDING, EVENT_AGENTS_UPDATE_OUTPUT,
     EVENT_CHAT_EVENT, EVENT_CHECKPOINT_CHANGED, EVENT_NOTES_CHANGED, EVENT_PORTS_CHANGED,
-    EVENT_QUOTA_CHANGED, EVENT_QUOTA_WARNING, EVENT_POWER_CHANGED, EVENT_RECURRING_CHANGED, EVENT_RESYNC,
-    EVENT_SESSION_CREATED, EVENT_SESSION_FOCUS_REQUEST, EVENT_SESSION_OUTPUT,
+    EVENT_POWER_CHANGED, EVENT_QUOTA_CHANGED, EVENT_QUOTA_WARNING, EVENT_RECURRING_CHANGED,
+    EVENT_RESYNC, EVENT_SESSION_CREATED, EVENT_SESSION_FOCUS_REQUEST, EVENT_SESSION_OUTPUT,
     EVENT_SESSION_REMOVED, EVENT_SESSION_STATE, EVENT_SSH_PROMPT, EVENT_SSH_STATE,
-    EVENT_SSH_TUNNELS, GroupCreateParams, GroupInfo, GroupRenameParams, GuiFocusParams, IdParams,
-    InputParams, METHOD_ACCOUNT_ADD, METHOD_ACCOUNT_DISCOVER, METHOD_ACCOUNT_INSTALL_HOOKS,
-    METHOD_ACCOUNT_LIST, METHOD_ACCOUNT_REMOVE, METHOD_ACCOUNT_RENAME,
-    METHOD_ACCOUNT_UNINSTALL_HOOKS, METHOD_ACP_INSTALL, METHOD_ACP_STATUS, METHOD_CHAT_CANCEL,
-    METHOD_CHAT_HISTORY, METHOD_CHAT_PERMISSION, METHOD_CHAT_PROMPT, METHOD_CHAT_TERMINAL_COMMAND,
-    METHOD_CLAUDE_CONVERSATIONS, METHOD_GROUP_CREATE, METHOD_GROUP_LIST, METHOD_GROUP_RENAME,
-    METHOD_GUI_FOCUS, METHOD_NOTIFY_STATUS, METHOD_OPEN_EXISTS, METHOD_OPEN_PATH,
-    METHOD_PROJECT_ADD, METHOD_PROJECT_DISCOVER, METHOD_PROJECT_LIST, METHOD_PROJECT_MOVE,
-    METHOD_PROJECT_REMOVE, METHOD_PROJECT_RENAME, METHOD_PROJECT_UNPIN, METHOD_QUICK_LIST,
-    METHOD_QUICK_NEW, METHOD_QUICK_OPEN, METHOD_QUOTA_LIST, METHOD_QUOTA_REFRESH,
-    METHOD_SESSION_CREATE, METHOD_SESSION_INPUT, METHOD_SESSION_KEEP, METHOD_SESSION_KILL,
-    METHOD_SESSION_LIST, METHOD_SESSION_REMOVE, METHOD_SESSION_RESIZE, METHOD_SESSION_SNAPSHOT,
-    METHOD_SESSION_SUBSCRIBE, METHOD_SESSION_SUBSCRIBE_ALL, METHOD_SESSION_UNSUBSCRIBE,
-    METHOD_WORKTREE_BRANCHES, METHOD_WORKTREE_CREATE, METHOD_WORKTREE_LIST, METHOD_WORKTREE_MERGE,
-    METHOD_WORKTREE_REMOVE, METHOD_WORKTREE_SUGGEST_BRANCH, Notification, OpenExistsParams,
-    OpenExistsResult, OpenPathParams, OpenTarget, PermissionChoice, ProjectAddParams, ProjectInfo,
-    ProjectMoveParams, ProjectRenameParams, QuickInfo, QuickListParams, QuickOpenResult,
-    QuickPlaceParams, ResizeParams, SessionInfo, SessionRemovedEvent, SnapshotResult,
-    WorktreeBranchesParams, WorktreeBranchesResult, WorktreeCreateParams, WorktreeInfo,
-    WorktreeListItem, WorktreeListParams, WorktreeRemoveParams, WorktreeSuggestBranchParams,
-    WorktreeSuggestBranchResult,
+    EVENT_SSH_TUNNELS, EVENT_WORKTREE_JOB, GroupCreateParams, GroupInfo, GroupRenameParams,
+    GuiFocusParams, IdParams, InputParams, METHOD_ACCOUNT_ADD, METHOD_ACCOUNT_DISCOVER,
+    METHOD_ACCOUNT_INSTALL_HOOKS, METHOD_ACCOUNT_LIST, METHOD_ACCOUNT_REMOVE,
+    METHOD_ACCOUNT_RENAME, METHOD_ACCOUNT_UNINSTALL_HOOKS, METHOD_ACP_INSTALL, METHOD_ACP_STATUS,
+    METHOD_CHAT_CANCEL, METHOD_CHAT_HISTORY, METHOD_CHAT_PERMISSION, METHOD_CHAT_PROMPT,
+    METHOD_CHAT_TERMINAL_COMMAND, METHOD_CLAUDE_CONVERSATIONS, METHOD_GROUP_CREATE,
+    METHOD_GROUP_LIST, METHOD_GROUP_RENAME, METHOD_GUI_FOCUS, METHOD_NOTIFY_STATUS,
+    METHOD_OPEN_EXISTS, METHOD_OPEN_PATH, METHOD_PROJECT_ADD, METHOD_PROJECT_DISCOVER,
+    METHOD_PROJECT_LIST, METHOD_PROJECT_MOVE, METHOD_PROJECT_REMOVE, METHOD_PROJECT_RENAME,
+    METHOD_PROJECT_UNPIN, METHOD_QUICK_LIST, METHOD_QUICK_NEW, METHOD_QUICK_OPEN,
+    METHOD_QUOTA_LIST, METHOD_QUOTA_REFRESH, METHOD_SESSION_CREATE, METHOD_SESSION_INPUT,
+    METHOD_SESSION_KEEP, METHOD_SESSION_KILL, METHOD_SESSION_LIST, METHOD_SESSION_REMOVE,
+    METHOD_SESSION_RESIZE, METHOD_SESSION_SNAPSHOT, METHOD_SESSION_SUBSCRIBE,
+    METHOD_SESSION_SUBSCRIBE_ALL, METHOD_SESSION_UNSUBSCRIBE, METHOD_WORKTREE_BRANCHES,
+    METHOD_WORKTREE_LIST, METHOD_WORKTREE_MERGE, METHOD_WORKTREE_REMOVE,
+    METHOD_WORKTREE_SUGGEST_BRANCH, Notification, OpenExistsParams, OpenExistsResult,
+    OpenPathParams, OpenTarget, PermissionChoice, ProjectAddParams, ProjectInfo, ProjectMoveParams,
+    ProjectRenameParams, QuickInfo, QuickListParams, QuickOpenResult, QuickPlaceParams,
+    ResizeParams, SessionInfo, SessionRemovedEvent, SnapshotResult, WorktreeBranchesParams,
+    WorktreeBranchesResult, WorktreeInfo, WorktreeListItem, WorktreeListParams,
+    WorktreeRemoveParams, WorktreeSuggestBranchParams, WorktreeSuggestBranchResult,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -67,6 +67,7 @@ pub const FRONTEND_EVENT_RECURRING_CHANGED: &str = "pas://recurring_changed";
 pub const FRONTEND_EVENT_SSH_PROMPT: &str = "pas://ssh_prompt";
 pub const FRONTEND_EVENT_SSH_STATE: &str = "pas://ssh_state";
 pub const FRONTEND_EVENT_SSH_TUNNELS: &str = "pas://ssh_tunnels";
+pub const FRONTEND_EVENT_WORKTREE_JOB: &str = "pas://worktree_job";
 pub const FRONTEND_EVENT_CONNECTION: &str = "pas://connection";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -763,13 +764,6 @@ impl Bridge {
         .await
     }
 
-    pub async fn worktree_create(
-        &self,
-        params: WorktreeCreateParams,
-    ) -> Result<WorktreeInfo, CoreError> {
-        self.call(METHOD_WORKTREE_CREATE, params).await
-    }
-
     pub async fn worktree_list(
         &self,
         project_id: String,
@@ -1295,9 +1289,15 @@ fn forward_notification(
         EVENT_QUOTA_CHANGED => sink.emit(FRONTEND_EVENT_QUOTA_CHANGED, payload(notif.params)),
         EVENT_QUOTA_WARNING => sink.emit(FRONTEND_EVENT_QUOTA_WARNING, payload(notif.params)),
         EVENT_POWER_CHANGED => sink.emit(FRONTEND_EVENT_POWER_CHANGED, payload(notif.params)),
-        EVENT_ACCOUNT_SWITCH_PENDING => sink.emit(FRONTEND_EVENT_ACCOUNT_SWITCH_PENDING, payload(notif.params)),
-        EVENT_ACCOUNT_SWITCH_DONE => sink.emit(FRONTEND_EVENT_ACCOUNT_SWITCH_DONE, payload(notif.params)),
-        EVENT_ACCOUNT_SWITCH_FAILED => sink.emit(FRONTEND_EVENT_ACCOUNT_SWITCH_FAILED, payload(notif.params)),
+        EVENT_ACCOUNT_SWITCH_PENDING => {
+            sink.emit(FRONTEND_EVENT_ACCOUNT_SWITCH_PENDING, payload(notif.params))
+        }
+        EVENT_ACCOUNT_SWITCH_DONE => {
+            sink.emit(FRONTEND_EVENT_ACCOUNT_SWITCH_DONE, payload(notif.params))
+        }
+        EVENT_ACCOUNT_SWITCH_FAILED => {
+            sink.emit(FRONTEND_EVENT_ACCOUNT_SWITCH_FAILED, payload(notif.params))
+        }
         EVENT_CHAT_EVENT => sink.emit(FRONTEND_EVENT_CHAT, payload(notif.params)),
         EVENT_RESYNC => sink.emit(FRONTEND_EVENT_RESYNC, payload(notif.params)),
         EVENT_AGENTS_UPDATE_OUTPUT => {
@@ -1315,6 +1315,7 @@ fn forward_notification(
         EVENT_SSH_PROMPT => sink.emit(FRONTEND_EVENT_SSH_PROMPT, payload(notif.params)),
         EVENT_SSH_STATE => sink.emit(FRONTEND_EVENT_SSH_STATE, payload(notif.params)),
         EVENT_SSH_TUNNELS => sink.emit(FRONTEND_EVENT_SSH_TUNNELS, payload(notif.params)),
+        EVENT_WORKTREE_JOB => sink.emit(FRONTEND_EVENT_WORKTREE_JOB, payload(notif.params)),
         "pr.changed" => sink.emit("pas://pr_changed", notif.params),
         "pr.queue_warning" => sink.emit("pas://pr_queue_warning", notif.params),
         other => {

@@ -30,8 +30,20 @@ pub enum WorktreeError {
     )]
     DetachedHead,
 
+    #[error(
+        "La carpeta {} ya existe y está ocupada. Movela, borrala o elegí otro nombre de rama.",
+        .path.display()
+    )]
+    TargetPathOccupied { path: PathBuf },
+
     #[error("La rama `{branch}` ya existe. Elegí otro nombre de rama.")]
     BranchAlreadyExists { branch: String },
+
+    #[error(
+        "La rama `{branch}` ya está abierta en {}. Abrí ese worktree o elegí otro nombre de rama.",
+        .path.display()
+    )]
+    BranchAlreadyCheckedOut { branch: String, path: PathBuf },
 
     #[error(
         "El nombre de rama `{branch}` no es válido para git. Usá letras, números, guiones o barras."
@@ -82,8 +94,10 @@ pub fn worktree_error_to_rpc(err: WorktreeError) -> RpcError {
                 WorktreeError::NoWorktreesDir
                 | WorktreeError::DetachedHead
                 | WorktreeError::InvalidBranchName { .. }
-                | WorktreeError::BaseNotFound { .. } => ERR_INVALID_PARAMS,
-                WorktreeError::BranchAlreadyExists { .. } => ERR_WORKTREE_BRANCH_EXISTS,
+                | WorktreeError::BaseNotFound { .. }
+                | WorktreeError::TargetPathOccupied { .. } => ERR_INVALID_PARAMS,
+                WorktreeError::BranchAlreadyExists { .. }
+                | WorktreeError::BranchAlreadyCheckedOut { .. } => ERR_WORKTREE_BRANCH_EXISTS,
                 WorktreeError::WrongBaseBranch { .. } => ERR_WORKTREE_WRONG_BASE,
                 WorktreeError::DirtyMainRepo { .. } => ERR_WORKTREE_DIRTY_MAIN,
                 WorktreeError::MergeConflict { .. } => ERR_WORKTREE_MERGE_CONFLICT,
@@ -302,7 +316,7 @@ pub fn fetch_project_remote(
     ))
 }
 
-fn git_worktree_paths(repo: &Path) -> std::collections::HashMap<String, PathBuf> {
+pub(crate) fn git_worktree_paths(repo: &Path) -> std::collections::HashMap<String, PathBuf> {
     let Ok(output) = Command::new("git")
         .arg("-C")
         .arg(repo)
@@ -331,6 +345,18 @@ pub fn create(
     worktrees_dir: Option<&Path>,
     params: WorktreeCreateParams,
 ) -> Result<WorktreeInfo, WorktreeError> {
+    create_with_runner(store, worktrees_dir, params, run_git)
+}
+
+pub fn create_with_runner<F>(
+    store: &Store,
+    worktrees_dir: Option<&Path>,
+    params: WorktreeCreateParams,
+    mut run_cmd: F,
+) -> Result<WorktreeInfo, WorktreeError>
+where
+    F: FnMut(&Path, &[&str], &'static str) -> Result<String, WorktreeError>,
+{
     let worktrees_dir = worktrees_dir.ok_or(WorktreeError::NoWorktreesDir)?;
     let project = store.get_project(&params.project_id)?;
 
@@ -375,13 +401,25 @@ pub fn create(
         }
     };
 
+    if local_exists && let Some(existing) = git_worktree_paths(&project.path).get(&branch) {
+        return Err(WorktreeError::BranchAlreadyCheckedOut {
+            branch,
+            path: existing.clone(),
+        });
+    }
+
+    if target_path.exists() {
+        return Err(WorktreeError::TargetPathOccupied { path: target_path });
+    }
+
     if let Some(parent) = target_path.parent() {
         fs::create_dir_all(parent)?;
     }
 
     let remote_ref = params.remote.as_deref().filter(|v| !v.trim().is_empty());
     let mut args = vec!["worktree", "add"];
-    if remote_ref.is_some() {
+    // `--track` solo es válido al crear una rama nueva (`-b`).
+    if remote_ref.is_some() && !local_exists {
         args.push("--track");
     }
     let target_path_text = target_path.to_string_lossy().into_owned();
@@ -395,7 +433,7 @@ pub fn create(
             remote_ref.unwrap_or(&base),
         ]);
     }
-    run_git(&project.path, &args, "worktree add")?;
+    run_cmd(&project.path, &args, "worktree add")?;
 
     let info = store.insert_worktree(&project.id, &branch, &base, &target_path, None)?;
     Ok(info)
@@ -706,7 +744,7 @@ fn sanitize_dir_component(name: &str) -> String {
     }
 }
 
-fn worktree_path(worktrees_dir: &Path, project_name: &str, branch: &str) -> PathBuf {
+pub(crate) fn worktree_path(worktrees_dir: &Path, project_name: &str, branch: &str) -> PathBuf {
     let project_dir = sanitize_dir_component(project_name);
     let branch_dir = branch.replace(['/', '\\'], "-");
     worktrees_dir.join(project_dir).join(branch_dir)
@@ -746,7 +784,7 @@ fn current_branch(repo: &Path) -> Result<String, WorktreeError> {
     Ok(branch)
 }
 
-fn local_branch_exists(repo: &Path, branch: &str) -> bool {
+pub(crate) fn local_branch_exists(repo: &Path, branch: &str) -> bool {
     let ref_name = format!("refs/heads/{branch}");
     Command::new("git")
         .arg("-C")
@@ -757,7 +795,7 @@ fn local_branch_exists(repo: &Path, branch: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn ref_exists(repo: &Path, rev: &str) -> bool {
+pub(crate) fn ref_exists(repo: &Path, rev: &str) -> bool {
     Command::new("git")
         .arg("-C")
         .arg(repo)
@@ -767,7 +805,21 @@ fn ref_exists(repo: &Path, rev: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn is_valid_branch_name(repo: &Path, branch: &str) -> bool {
+pub(crate) fn rev_parse_commit(repo: &Path, rev: &str) -> Option<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["rev-parse", "--verify", rev])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let sha = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if sha.is_empty() { None } else { Some(sha) }
+}
+
+pub(crate) fn is_valid_branch_name(repo: &Path, branch: &str) -> bool {
     Command::new("git")
         .arg("-C")
         .arg(repo)

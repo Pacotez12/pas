@@ -12,10 +12,12 @@ import {
   type SessionInfo,
   type SessionMode,
   type WorktreeBranch,
-  type WorktreeFromIssueResult,
   type WorktreeInfo,
   type WorktreeRequest,
+  type WorktreeSource,
 } from "../api/pas";
+import { useWorktreeJob } from "./newSession/useWorktreeJob";
+import { WorktreeProgress } from "./newSession/WorktreeProgress";
 import { es } from "../i18n/es";
 import { type AddProjectTab } from "../state/addProject";
 import { filterAccountsByAgent } from "../state/accounts";
@@ -66,6 +68,7 @@ export interface NewSessionFormResult {
   cwd: string;
   mode: SessionMode;
   worktree: WorktreeRequest | null;
+  worktreeId?: string | null;
   openInSplit: boolean;
   splitDir: SplitDir;
   firstMessage?: string | null;
@@ -90,6 +93,12 @@ export interface NewSessionDialogProps {
   onRequestAddProject: (hostId: string | null, tab?: AddProjectTab) => void;
   onManageProjects?: () => void;
   onGoToSession?: (sessionId: string) => void;
+  onEnsureTrust?: (params: {
+    projectId: string;
+    projectPath: string;
+    agent: AgentKind;
+    hostId: string | null;
+  }) => Promise<void>;
   suppressed?: boolean;
   canSplit: boolean;
   defaultOpenInSplit: boolean;
@@ -165,6 +174,7 @@ export function NewSessionDialog({
   onRequestAddProject,
   onManageProjects,
   onGoToSession,
+  onEnsureTrust,
   suppressed = false,
   canSplit,
   defaultOpenInSplit,
@@ -260,7 +270,47 @@ export function NewSessionDialog({
   const [submitting, setSubmitting] = useState(false);
 
   const cardRef = useRef<HTMLFormElement | null>(null);
+  const submitBtnRef = useRef<HTMLButtonElement | null>(null);
   const wasOpenRef = useRef(false);
+
+  function finishAfterCreateSuccess() {
+    if (createAnother) {
+      const next = resetForCreateAnother({
+        title,
+        titleTouched,
+        firstMessage,
+        wtBranch,
+        wtBranchTouched,
+      });
+      setTitle(next.title);
+      setTitleTouched(next.titleTouched);
+      setFirstMessage(next.firstMessage);
+      setWtBranch(next.wtBranch);
+      setWtBranchTouched(next.wtBranchTouched);
+      setAutoInput("");
+      setSelectedRemoteBranch(null);
+      setGithubState((prev) => ({ ...prev, selected: null }));
+      setError(null);
+      setCreatedNotice(es.newSessionDialog.createdAnotherNotice);
+    } else {
+      onClose();
+    }
+  }
+
+  const worktreeJob = useWorktreeJob({
+    open,
+    onSubmitSession: onSubmit,
+    onSuccess: finishAfterCreateSuccess,
+    onFormError: (message) => setError(message),
+    onSelectExistingWorktree: (wt) => {
+      setFolderMode("existing-worktree");
+      setSelectedExistingWorktreeId(wt.id);
+    },
+    onFocusSubmit: () => {
+      window.requestAnimationFrame(() => submitBtnRef.current?.focus());
+    },
+    setSubmitting,
+  });
 
   const activeHostId = selectedHostId;
   const activeRemoteRuntime = activeHostId ? remoteHostsData?.get(activeHostId) ?? null : null;
@@ -816,7 +866,16 @@ export function NewSessionDialog({
       } else if (action === "close-dialog") {
         e.preventDefault();
         e.stopPropagation();
-        onClose();
+        if (worktreeJob.isOpening) {
+          return;
+        }
+        if (worktreeJob.hasError) {
+          worktreeJob.backToForm();
+        } else if (worktreeJob.showPanel || worktreeJob.isActive) {
+          worktreeJob.cancel(true);
+        } else {
+          onClose();
+        }
       }
     };
     window.addEventListener("keydown", onKey, true);
@@ -953,15 +1012,32 @@ export function NewSessionDialog({
       return;
     }
 
-    let worktree: WorktreeRequest | null = null;
-    let resolvedFirstMessage: string | null = firstMessage.trim() || null;
+    const selectedAccount =
+      agentAccounts.find((a) => a.id === accountId) ?? null;
+    const effectiveTitle = title.trim() || null;
+    const resolvedFirstMessage: string | null = firstMessage.trim() || null;
+
+    const draftForm: NewSessionFormResult = {
+      projectId: selectedProject ? selectedProject.id : null,
+      accountId:
+        agent === "none" || agent === "custom" ? null : selectedAccount?.id ?? null,
+      command,
+      title: effectiveTitle,
+      cwd,
+      mode: effectiveMode,
+      worktree: null,
+      openInSplit: canSplit && openInSplit,
+      splitDir: defaultSplitDir,
+      firstMessage: resolvedFirstMessage,
+      remoteHostId: activeHostId,
+    };
 
     if (selectedProject && folderMode === "existing-worktree") {
       if (!activeExistingWorktree) {
         setError(es.newSessionDialog.existingWorktreeSelectError);
         return;
       }
-      cwd = activeExistingWorktree.path;
+      draftForm.cwd = activeExistingWorktree.path;
     } else if (selectedProject && folderMode === "new-worktree") {
       let githubTarget: GithubSelection | null = null;
       if (createFromTab === "github") {
@@ -996,38 +1072,20 @@ export function NewSessionDialog({
         }
       }
 
+      let source: WorktreeSource | null = null;
+      let targetLabel: string | null = null;
+      let prNumber: number | null = null;
+      let issueNumber: number | null = null;
+
       if (githubTarget) {
-        setSubmitting(true);
-        try {
-          if (githubTarget.kind === "pr") {
-            const wt = activeHostId
-              ? await api.remoteRpc<WorktreeInfo>(activeHostId, "worktree.from_pr", {
-                  project_id: selectedProject.id,
-                  number: githubTarget.number,
-                })
-              : await api.worktreeFromPr(selectedProject.id, githubTarget.number);
-            cwd = wt.path;
-          } else {
-            const res = activeHostId
-              ? await api.remoteRpc<WorktreeFromIssueResult>(
-                  activeHostId,
-                  "worktree.from_issue",
-                  {
-                    project_id: selectedProject.id,
-                    number: githubTarget.number,
-                  },
-                )
-              : await api.worktreeFromIssue(selectedProject.id, githubTarget.number);
-            cwd = res.worktree.path;
-            if (!resolvedFirstMessage) {
-              resolvedFirstMessage = res.first_message;
-              setFirstMessage(res.first_message);
-            }
-          }
-        } catch (err) {
-          setError(extractErrorText(err));
-          setSubmitting(false);
-          return;
+        if (githubTarget.kind === "pr") {
+          source = { kind: "pr", number: githubTarget.number };
+          targetLabel = `PR nº ${githubTarget.number}`;
+          prNumber = githubTarget.number;
+        } else {
+          source = { kind: "issue", number: githubTarget.number };
+          targetLabel = `issue nº ${githubTarget.number}`;
+          issueNumber = githubTarget.number;
         }
       } else if (createFromTab === "branches") {
         if (!selectedRemoteBranch) {
@@ -1035,29 +1093,21 @@ export function NewSessionDialog({
           return;
         }
         if (selectedRemoteBranch.worktree_path) {
-          cwd = selectedRemoteBranch.worktree_path;
+          draftForm.cwd = selectedRemoteBranch.worktree_path;
         } else if (selectedRemoteBranch.remote) {
-          setSubmitting(true);
-          try {
-            const wt = activeHostId
-              ? await api.remoteRpc<WorktreeInfo>(activeHostId, "worktree.create", {
-                  project_id: selectedProject.id,
-                  branch: selectedRemoteBranch.name,
-                  remote: `${selectedRemoteBranch.remote}/${selectedRemoteBranch.name}`,
-                })
-              : await api.worktreeCreate({
-                  projectId: selectedProject.id,
-                  branch: selectedRemoteBranch.name,
-                  remote: `${selectedRemoteBranch.remote}/${selectedRemoteBranch.name}`,
-                });
-            cwd = wt.path;
-          } catch (err) {
-            setError(formatWorktreeBranchError(err));
-            setSubmitting(false);
-            return;
-          }
+          source = {
+            kind: "branch",
+            branch: selectedRemoteBranch.name,
+            remote: `${selectedRemoteBranch.remote}/${selectedRemoteBranch.name}`,
+          };
+          targetLabel = selectedRemoteBranch.name;
         } else {
-          worktree = { branch: selectedRemoteBranch.name, base: null };
+          source = {
+            kind: "branch",
+            branch: selectedRemoteBranch.name,
+            base: null,
+          };
+          targetLabel = selectedRemoteBranch.name;
         }
       } else if (createFromTab === "auto") {
         const resolved = resolveAutoWorktreeTarget(autoInput, wtBranchDetails);
@@ -1066,94 +1116,86 @@ export function NewSessionDialog({
           return;
         }
         if (resolved.kind === "existing-worktree" && resolved.branch.worktree_path) {
-          cwd = resolved.branch.worktree_path;
+          draftForm.cwd = resolved.branch.worktree_path;
         } else if (resolved.kind === "existing-branch") {
           if (resolved.branch.remote) {
-            setSubmitting(true);
-            try {
-              const wt = activeHostId
-                ? await api.remoteRpc<WorktreeInfo>(activeHostId, "worktree.create", {
-                    project_id: selectedProject.id,
-                    branch: resolved.branch.name,
-                    remote: `${resolved.branch.remote}/${resolved.branch.name}`,
-                  })
-                : await api.worktreeCreate({
-                    projectId: selectedProject.id,
-                    branch: resolved.branch.name,
-                    remote: `${resolved.branch.remote}/${resolved.branch.name}`,
-                  });
-              cwd = wt.path;
-            } catch (err) {
-              setError(formatWorktreeBranchError(err));
-              setSubmitting(false);
-              return;
-            }
+            source = {
+              kind: "branch",
+              branch: resolved.branch.name,
+              remote: `${resolved.branch.remote}/${resolved.branch.name}`,
+            };
           } else {
-            worktree = { branch: resolved.branch.name, base: null };
+            source = {
+              kind: "branch",
+              branch: resolved.branch.name,
+              base: null,
+            };
           }
+          targetLabel = resolved.branch.name;
         } else if (resolved.kind === "new-branch") {
-          worktree = {
-            branch: wtBranchTouched
-              ? wtBranch.trim() || resolved.branchName
-              : resolved.branchName,
+          const branchName = wtBranchTouched
+            ? wtBranch.trim() || resolved.branchName
+            : resolved.branchName;
+          source = {
+            kind: "branch",
+            branch: branchName,
             base: wtBase.trim() || null,
           };
+          targetLabel = branchName;
         } else {
-          worktree = {
-            branch: wtBranch.trim() || null,
+          const branchName = wtBranch.trim() || null;
+          source = {
+            kind: "branch",
+            branch: branchName,
             base: wtBase.trim() || null,
           };
+          targetLabel = branchName;
         }
       } else {
-        worktree = {
-          branch: wtBranch.trim() || null,
+        const branchName = wtBranch.trim() || null;
+        source = {
+          kind: "branch",
+          branch: branchName,
           base: wtBase.trim() || null,
         };
+        targetLabel = branchName;
+      }
+
+      if (source) {
+        const branchNameForView =
+          source.kind === "branch" ? source.branch ?? null : null;
+        await worktreeJob.start({
+          projectId: selectedProject.id,
+          projectName: selectedProject.name,
+          projectPath: selectedProject.path,
+          agent,
+          source,
+          targetLabel,
+          branchName: branchNameForView,
+          prNumber,
+          issueNumber,
+          draftForm,
+          hostId: activeHostId,
+          ensureTrust:
+            onEnsureTrust &&
+            (agent === "claude" || agent === "codex" || agent === "agy")
+              ? () =>
+                  onEnsureTrust({
+                    projectId: selectedProject.id,
+                    projectPath: selectedProject.path,
+                    agent,
+                    hostId: activeHostId,
+                  })
+              : undefined,
+        });
+        return;
       }
     }
 
-    const selectedAccount =
-      agentAccounts.find((a) => a.id === accountId) ?? null;
-    const effectiveTitle = title.trim() || (titleTouched ? null : null);
-
     setSubmitting(true);
     try {
-      await onSubmit({
-        projectId: selectedProject ? selectedProject.id : null,
-        accountId:
-          agent === "none" || agent === "custom" ? null : selectedAccount?.id ?? null,
-        command,
-        title: effectiveTitle,
-        cwd,
-        mode: effectiveMode,
-        worktree,
-        openInSplit: canSplit && openInSplit,
-        splitDir: defaultSplitDir,
-        firstMessage: resolvedFirstMessage,
-        remoteHostId: activeHostId,
-      });
-
-      if (createAnother) {
-        const next = resetForCreateAnother({
-          title,
-          titleTouched,
-          firstMessage,
-          wtBranch,
-          wtBranchTouched,
-        });
-        setTitle(next.title);
-        setTitleTouched(next.titleTouched);
-        setFirstMessage(next.firstMessage);
-        setWtBranch(next.wtBranch);
-        setWtBranchTouched(next.wtBranchTouched);
-        setAutoInput("");
-        setSelectedRemoteBranch(null);
-        setGithubState((prev) => ({ ...prev, selected: null }));
-        setError(null);
-        setCreatedNotice(es.newSessionDialog.createdAnotherNotice);
-      } else {
-        onClose();
-      }
+      await onSubmit(draftForm);
+      finishAfterCreateSuccess();
     } catch (err) {
       const msg = String(err);
       setError(
@@ -1180,7 +1222,16 @@ export function NewSessionDialog({
       aria-modal="true"
       aria-labelledby="new-session-title"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !suppressed) onClose();
+        if (e.target === e.currentTarget && !suppressed) {
+          if (worktreeJob.isOpening) return;
+          if (worktreeJob.hasError) {
+            worktreeJob.backToForm();
+          } else if (worktreeJob.showPanel || worktreeJob.isActive) {
+            worktreeJob.cancel(true);
+          } else {
+            onClose();
+          }
+        }
       }}
     >
       <form
@@ -1200,11 +1251,46 @@ export function NewSessionDialog({
             type="button"
             className="pas-ns-x"
             aria-label={es.newSessionDialog.close}
-            onClick={onClose}
+            disabled={worktreeJob.isOpening}
+            onClick={() => {
+              if (worktreeJob.isOpening) return;
+              if (worktreeJob.hasError) {
+                worktreeJob.backToForm();
+              } else if (worktreeJob.showPanel || worktreeJob.isActive) {
+                worktreeJob.cancel(true);
+              } else {
+                onClose();
+              }
+            }}
           >
             <X size={16} aria-hidden="true" />
           </button>
         </div>
+
+        {worktreeJob.showPanel && worktreeJob.state && worktreeJob.state.job ? (
+          <WorktreeProgress
+            projectName={worktreeJob.state.projectName}
+            projectPath={worktreeJob.state.projectPath}
+            agent={worktreeJob.state.agent}
+            targetLabel={worktreeJob.state.targetLabel}
+            branchName={worktreeJob.state.branchName}
+            prNumber={worktreeJob.state.prNumber}
+            issueNumber={worktreeJob.state.issueNumber}
+            steps={worktreeJob.steps}
+            progress={worktreeJob.state.job.progress}
+            logTail={worktreeJob.state.job.log_tail}
+            errorTitle={worktreeJob.state.errorTitle}
+            errorMessage={worktreeJob.state.errorMessage}
+            existingWorktreePath={worktreeJob.state.existingWorktreePath}
+            stepStartedAtMs={worktreeJob.state.stepStartedAtMs}
+            busy={worktreeJob.busy}
+            onCancel={() => worktreeJob.cancel(true)}
+            onBackToForm={() => worktreeJob.backToForm()}
+            onRetry={() => worktreeJob.retry()}
+            onOpenExisting={(existingPath) => worktreeJob.openExisting(existingPath)}
+          />
+        ) : (
+        <>
 
         <div className="pas-ns-g2">
           <ProjectCombobox
@@ -1530,6 +1616,7 @@ export function NewSessionDialog({
             {es.newSessionDialog.cancel}
           </button>
           <button
+            ref={submitBtnRef}
             type="submit"
             className="pas-btn is-primary"
             disabled={submitting || installingAdapter || (mode === "chat" && adapterMissing)}
@@ -1540,6 +1627,8 @@ export function NewSessionDialog({
             <kbd>{es.newSessionDialog.shortcutCtrlEnter}</kbd>
           </button>
         </div>
+        </>
+        )}
       </form>
     </div>
   );

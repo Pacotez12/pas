@@ -440,6 +440,7 @@ fn make_create_params(
             branch: Some(branch.into()),
             base: Some("main".into()),
         }),
+        worktree_id: None,
         parent_id: None,
         auto_close: false,
     }

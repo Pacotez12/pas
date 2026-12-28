@@ -5,7 +5,7 @@ use pas_core::protocol::{
     AccountInfo, AccountQuota, AcpAdapterStatus, AgentKind, ChatEvent, ClaudeConversation,
     CreateParams, CreateResult, DiscoveredAccount, DiscoveredProject, GroupInfo, Mode,
     OpenExistsResult, OpenTarget, PermissionChoice, ProjectInfo, SessionInfo, SnapshotResult,
-    WorktreeBranchesResult, WorktreeCreateParams, WorktreeInfo, WorktreeListItem, WorktreeRequest,
+    WorktreeBranchesResult, WorktreeInfo, WorktreeListItem, WorktreeRequest,
     WorktreeSuggestBranchParams, WorktreeSuggestBranchResult,
 };
 use tauri::State;
@@ -188,6 +188,7 @@ pub async fn create_session(
     rows: Option<u16>,
     mode: Option<Mode>,
     worktree: Option<WorktreeRequest>,
+    worktree_id: Option<String>,
 ) -> Result<CreateResult, String> {
     bridge
         .create_session(CreateParams {
@@ -201,6 +202,7 @@ pub async fn create_session(
             account_id,
             mode: mode.unwrap_or(Mode::Terminal),
             worktree,
+            worktree_id,
             parent_id: None,
             auto_close: false,
         })
@@ -468,29 +470,6 @@ pub async fn worktree_branches(
 ) -> Result<WorktreeBranchesResult, String> {
     bridge
         .worktree_branches(project_id)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn worktree_create(
-    bridge: State<'_, Bridge>,
-    project_id: String,
-    branch: Option<String>,
-    base: Option<String>,
-    agent: Option<String>,
-    title: Option<String>,
-    remote: Option<String>,
-) -> Result<WorktreeInfo, String> {
-    bridge
-        .worktree_create(WorktreeCreateParams {
-            project_id,
-            branch,
-            base,
-            agent,
-            title,
-            remote,
-        })
         .await
         .map_err(|e| e.to_string())
 }

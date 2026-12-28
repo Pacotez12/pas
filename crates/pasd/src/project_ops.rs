@@ -8,6 +8,7 @@ use pas_core::protocol::{
 
 use crate::store::{Store, StoreError};
 use crate::worktree;
+use crate::worktree_job::CommandRunner;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectOpsError {
@@ -241,24 +242,73 @@ pub fn github_list(
         .collect())
 }
 
-pub fn worktree_from_pr(
-    store: &Store,
-    worktrees_dir: Option<&Path>,
-    project_id: &str,
+fn run_gh_with_runner(
+    cwd: &Path,
+    args: &[&str],
+    runner: &mut dyn CommandRunner,
+) -> Result<String, ProjectOpsError> {
+    let program = std::env::var("PAS_GH_BIN").unwrap_or_else(|_| "gh".into());
+    let out = runner.run(&program, cwd, args).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            ProjectOpsError::Gh(
+                "No encontré gh. Instalalo y corré gh auth login; después volvé a intentar.".into(),
+            )
+        } else {
+            ProjectOpsError::Gh(format!(
+                "No pude ejecutar gh: {e}. Revisá la instalación y volvé a intentar."
+            ))
+        }
+    })?;
+    if out.cancelled {
+        return Err(ProjectOpsError::Gh("Operación cancelada.".into()));
+    }
+    if out.success {
+        Ok(out.stdout)
+    } else {
+        let detail = out.stderr.trim();
+        let lower = detail.to_ascii_lowercase();
+        let needs_auth = detail.is_empty()
+            || lower.contains("auth login")
+            || lower.contains("not logged into")
+            || lower.contains("authentication")
+            || lower.contains("no oauth token")
+            || lower.contains("gh auth")
+            || lower.contains("http 401");
+        Err(ProjectOpsError::Gh(if needs_auth {
+            "Necesitás iniciar sesión en GitHub con gh auth login. Iniciá sesión y reintentá."
+                .into()
+        } else {
+            "GitHub (gh) no pudo completar la consulta. Mirá el detalle y reintentá.".into()
+        }))
+    }
+}
+
+pub(crate) fn read_pr_branch_with_runner(
+    project_path: &Path,
     number: u64,
-) -> Result<WorktreeInfo, ProjectOpsError> {
-    let project = store.get_project(project_id)?;
-    let branch = match run_gh(
-        &project.path,
-        &["pr", "view", &number.to_string(), "--json", "headRefName"],
+    runner: &mut dyn CommandRunner,
+) -> Result<String, ProjectOpsError> {
+    let number_s = number.to_string();
+    match run_gh_with_runner(
+        project_path,
+        &[
+            "pr",
+            "view",
+            &number_s,
+            "--json",
+            "headRefName,isCrossRepository",
+        ],
+        runner,
     ) {
-        Ok(output) => {
-            let value: serde_json::Value =
-                serde_json::from_slice(&output.stdout).map_err(|_| {
-                    ProjectOpsError::Gh(
-                        "gh devolvió un PR inválido. Actualizá gh y volvé a intentar.".into(),
-                    )
-                })?;
+        Ok(stdout) => {
+            let value: serde_json::Value = serde_json::from_str(&stdout).map_err(|_| {
+                ProjectOpsError::Gh(
+                    "gh devolvió un PR inválido. Actualizá gh y volvé a intentar.".into(),
+                )
+            })?;
+            if value["isCrossRepository"].as_bool() == Some(true) {
+                return Ok(format!("pas/pr-{number}"));
+            }
             value["headRefName"]
                 .as_str()
                 .filter(|name| !name.trim().is_empty())
@@ -267,19 +317,109 @@ pub fn worktree_from_pr(
                     ProjectOpsError::Gh(
                         "El PR no informa su rama. Revisá el PR y volvé a intentar.".into(),
                     )
-                })?
+                })
         }
         Err(ProjectOpsError::Gh(message)) if message.starts_with("No encontré gh") => {
-            format!("pas/pr-{number}")
+            Ok(format!("pas/pr-{number}"))
         }
-        Err(error) => return Err(error),
-    };
-    let remote = format!("refs/remotes/origin/pas-pr-{number}");
-    git(
-        Some(&project.path),
-        &["fetch", "origin", &format!("pull/{number}/head:{remote}")],
-        "fetch del PR",
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) fn fetch_pr_ref_with_runner(
+    project_path: &Path,
+    number: u64,
+    remote: &str,
+    runner: &mut dyn CommandRunner,
+) -> Result<(), ProjectOpsError> {
+    let refspec = format!("+pull/{number}/head:{remote}");
+    let out = runner
+        .run("git", project_path, &["fetch", "origin", &refspec])
+        .map_err(|e| ProjectOpsError::Git {
+            action: "fetch del PR",
+            detail: e.to_string(),
+        })?;
+    if out.cancelled {
+        return Err(ProjectOpsError::Git {
+            action: "fetch del PR",
+            detail: "cancelado".into(),
+        });
+    }
+    if out.success {
+        Ok(())
+    } else {
+        Err(ProjectOpsError::Git {
+            action: "fetch del PR",
+            detail: out.stderr.trim().to_owned(),
+        })
+    }
+}
+
+pub(crate) fn read_issue_with_runner(
+    project_path: &Path,
+    number: u64,
+    runner: &mut dyn CommandRunner,
+) -> Result<(String, String), ProjectOpsError> {
+    let number_s = number.to_string();
+    let stdout = run_gh_with_runner(
+        project_path,
+        &["issue", "view", &number_s, "--json", "title,body"],
+        runner,
     )?;
+    let item: serde_json::Value = serde_json::from_str(&stdout).map_err(|_| {
+        ProjectOpsError::Gh(
+            "gh devolvió un issue inválido. Actualizá gh y volvé a intentar.".into(),
+        )
+    })?;
+    let title = item["title"].as_str().unwrap_or_default().to_owned();
+    let body = item["body"].as_str().unwrap_or_default().to_owned();
+    Ok((title, body))
+}
+
+pub(crate) fn issue_branch_name(number: u64, title: &str) -> String {
+    let slug = title
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .take(6)
+        .collect::<Vec<_>>()
+        .join("-");
+    format!("{number}-{slug}")
+}
+
+struct SyncCommandRunner;
+
+impl CommandRunner for SyncCommandRunner {
+    fn run(
+        &mut self,
+        program: &str,
+        cwd: &Path,
+        args: &[&str],
+    ) -> std::io::Result<crate::worktree_job::CmdOutput> {
+        let out = Command::new(program).current_dir(cwd).args(args).output()?;
+        Ok(crate::worktree_job::CmdOutput {
+            success: out.status.success(),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            cancelled: false,
+        })
+    }
+}
+
+pub fn worktree_from_pr(
+    store: &Store,
+    worktrees_dir: Option<&Path>,
+    project_id: &str,
+    number: u64,
+) -> Result<WorktreeInfo, ProjectOpsError> {
+    let project = store.get_project(project_id)?;
+    let mut runner = SyncCommandRunner;
+    let branch = read_pr_branch_with_runner(&project.path, number, &mut runner)?;
+    let remote = format!("refs/remotes/origin/pas-pr-{number}");
+    fetch_pr_ref_with_runner(&project.path, number, &remote, &mut runner)?;
     worktree::create(
         store,
         worktrees_dir,
@@ -306,28 +446,9 @@ pub fn worktree_from_issue(
     number: u64,
 ) -> Result<WorktreeFromIssueResult, ProjectOpsError> {
     let project = store.get_project(project_id)?;
-    let out = run_gh(
-        &project.path,
-        &["issue", "view", &number.to_string(), "--json", "title,body"],
-    )?;
-    let item: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|_| {
-        ProjectOpsError::Gh(
-            "gh devolvió un issue inválido. Actualizá gh y volvé a intentar.".into(),
-        )
-    })?;
-    let title = item["title"].as_str().unwrap_or_default().to_owned();
-    let body = item["body"].as_str().unwrap_or_default().to_owned();
-    let slug = title
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect::<String>()
-        .split('-')
-        .filter(|s| !s.is_empty())
-        .take(6)
-        .collect::<Vec<_>>()
-        .join("-");
-    let branch = format!("{number}-{slug}");
+    let mut runner = SyncCommandRunner;
+    let (title, body) = read_issue_with_runner(&project.path, number, &mut runner)?;
+    let branch = issue_branch_name(number, &title);
     let wt = worktree::create(
         store,
         worktrees_dir,

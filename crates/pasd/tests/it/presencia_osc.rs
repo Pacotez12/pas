@@ -16,6 +16,7 @@ fn params_for(script: &str) -> CreateParams {
         account_id: None,
         mode: Mode::Terminal,
         worktree: None,
+        worktree_id: None,
         parent_id: None,
         auto_close: false,
     }
