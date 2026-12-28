@@ -1366,10 +1366,14 @@ describe("pas-gui e2e", () => {
         { timeout: 10_000 },
       );
 
-      // Aprobar "Permitir una vez" desde la tarjeta la saca de Te necesita.
-      await browser
-        .$('[data-overview-col="needs"] .pas-ov-card .pas-ov-btn.is-primary')
-        .click();
+      // La tarjeta lleva a la Bandeja; aprobar ahí la saca de Te necesita.
+      await browser.$('[data-testid="overview-answer-in-inbox"]').click();
+      await browser.$('[data-testid="inbox-detail"] .pas-chat-perm-actions .pas-btn').click();
+      await browser.waitUntil(
+        async () => browser.execute(() => !document.querySelector('[data-testid="inbox-row"][data-group="waiting"]')),
+        { timeout: 10_000, timeoutMsg: "el permiso respondido sigue en la Bandeja" },
+      );
+      await browser.$(".pas-nav-item*=Todos").click();
       await browser.waitUntil(
         async () =>
           !(await browser

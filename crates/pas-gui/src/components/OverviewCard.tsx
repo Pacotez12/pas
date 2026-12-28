@@ -21,6 +21,7 @@ interface OverviewCardProps {
     choice: PermissionChoice,
   ) => void;
   onReopen: (sessionId: string) => void;
+  onAnswerInInbox?: (sessionId: string) => void;
 }
 
 export function OverviewCard({
@@ -29,6 +30,7 @@ export function OverviewCard({
   onOpen,
   onPermission,
   onReopen,
+  onAnswerInInbox,
 }: OverviewCardProps) {
   const isNeed = card.session.state.state === "waiting";
   const isInterrupted = card.session.state.state === "interrupted";
@@ -123,40 +125,53 @@ export function OverviewCard({
             <code className="pas-ov-code">{card.summary.command}</code>
           )}
           <div className="pas-ov-acts" onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              className="pas-ov-btn is-primary"
-              onClick={() =>
-                onPermission(card.sessionId, card.summary.kind === "permission" ? card.summary.requestId : "", "allow")
-              }
-            >
-              Permitir una vez
-            </button>
-            <button
-              type="button"
-              className="pas-ov-btn"
-              onClick={() =>
-                onPermission(card.sessionId, card.summary.kind === "permission" ? card.summary.requestId : "", "allow_session")
-              }
-            >
-              En esta sesión
-            </button>
-            <button
-              type="button"
-              className="pas-ov-btn"
-              onClick={() =>
-                onPermission(card.sessionId, card.summary.kind === "permission" ? card.summary.requestId : "", "deny")
-              }
-            >
-              Rechazar
-            </button>
-            <button
-              type="button"
-              className="pas-ov-btn is-ghost"
-              onClick={() => onOpen(card.sessionId)}
-            >
-              Abrir
-            </button>
+            {onAnswerInInbox ? (
+              <button
+                type="button"
+                className="pas-ov-btn is-primary"
+                data-testid="overview-answer-in-inbox"
+                onClick={() => onAnswerInInbox(card.sessionId)}
+              >
+                {es.inbox.answerInInbox}
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="pas-ov-btn is-primary"
+                  onClick={() =>
+                    onPermission(card.sessionId, card.summary.kind === "permission" ? card.summary.requestId : "", "allow")
+                  }
+                >
+                  Permitir una vez
+                </button>
+                <button
+                  type="button"
+                  className="pas-ov-btn"
+                  onClick={() =>
+                    onPermission(card.sessionId, card.summary.kind === "permission" ? card.summary.requestId : "", "allow_session")
+                  }
+                >
+                  En esta sesión
+                </button>
+                <button
+                  type="button"
+                  className="pas-ov-btn"
+                  onClick={() =>
+                    onPermission(card.sessionId, card.summary.kind === "permission" ? card.summary.requestId : "", "deny")
+                  }
+                >
+                  Rechazar
+                </button>
+                <button
+                  type="button"
+                  className="pas-ov-btn is-ghost"
+                  onClick={() => onOpen(card.sessionId)}
+                >
+                  Abrir
+                </button>
+              </>
+            )}
           </div>
         </>
       ) : card.summary.kind === "ask" ? (

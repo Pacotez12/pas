@@ -94,6 +94,16 @@ export function markSeen(
   return next;
 }
 
+export function unmarkSeen(
+  sessionId: string,
+  current?: Record<string, number>,
+): Record<string, number> {
+  const next = { ...(current ?? loadSeen()) };
+  delete next[sessionId];
+  saveSeen(next);
+  return next;
+}
+
 export function markAllSeen(
   sessionIds: readonly string[],
   now: number,

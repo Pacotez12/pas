@@ -12,8 +12,10 @@ import {
   loadSeen,
   markAllSeen,
   markSeen,
+  OVERVIEW_SEEN_KEY,
   paletteTabs,
   resumeOutsideConversation,
+  unmarkSeen,
 } from "./overview";
 
 function makeSession(
@@ -530,5 +532,26 @@ describe("overview state", () => {
     expect(summary.worktreeBranch).toBe("feat/cola");
     expect(summary.folderDisplay).toBe("~/worktrees/pas/feat-cola");
     expect(summary.lastMessage).toBe("Primera línea segunda línea");
+  });
+
+  it("unmarkSeen elimina la clave y persiste con OVERVIEW_SEEN_KEY", () => {
+    const store: Record<string, string> = {};
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (k: string) => store[k] ?? null,
+        setItem: (k: string, v: string) => {
+          store[k] = v;
+        },
+      },
+    });
+    try {
+      const initial = { s1: 100, s2: 200 };
+      const next = unmarkSeen("s1", initial);
+      expect(next).toEqual({ s2: 200 });
+      expect(initial).toEqual({ s1: 100, s2: 200 });
+      expect(JSON.parse(store[OVERVIEW_SEEN_KEY])).toEqual({ s2: 200 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

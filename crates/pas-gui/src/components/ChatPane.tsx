@@ -535,7 +535,7 @@ function DiffCard({
   );
 }
 
-function PermissionCard({
+export function PermissionCard({
   item,
   busy,
   onResolve,

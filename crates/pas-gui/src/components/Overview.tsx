@@ -49,6 +49,7 @@ interface OverviewProps {
   onMarkAllSeen: (sessionIds: string[]) => void;
   onNewSession: () => void;
   onOpenWindow?: (kind: "todos" | "mini") => void;
+  onAnswerInInbox?: (sessionId: string) => void;
 }
 
 export function Overview({
@@ -67,6 +68,7 @@ export function Overview({
   onMarkAllSeen,
   onNewSession,
   onOpenWindow,
+  onAnswerInInbox,
 }: OverviewProps) {
   const [now, setNow] = useState<number>(() => Date.now());
   const [inactiveOpen, setInactiveOpen] = useState(false);
@@ -305,6 +307,7 @@ export function Overview({
                         onOpen={onOpenSession}
                         onPermission={onPermission}
                         onReopen={onReopenSession}
+                        onAnswerInInbox={!isDetachedWindow ? onAnswerInInbox : undefined}
                       />
                     ))
                   )}
@@ -342,6 +345,7 @@ export function Overview({
                   onOpen={onOpenSession}
                   onPermission={onPermission}
                   onReopen={onReopenSession}
+                  onAnswerInInbox={!isDetachedWindow ? onAnswerInInbox : undefined}
                 />
               ))}
             </div>

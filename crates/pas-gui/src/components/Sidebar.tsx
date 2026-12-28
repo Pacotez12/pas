@@ -30,6 +30,7 @@ import {
   TerminalWindow,
   DotsThreeVertical,
   Trash,
+  Tray,
   UserCircle,
   Wrench,
   X,
@@ -100,6 +101,9 @@ interface SidebarProps {
   activeSessionId: string | null;
   viewMode: SidebarViewMode;
   onChangeViewMode: (mode: SidebarViewMode) => void;
+  inboxOpen?: boolean;
+  inboxPendingCount?: number;
+  onOpenInbox?: () => void;
   overviewOpen: boolean;
   onOpenOverview: () => void;
   paletteOpen: boolean;
@@ -519,6 +523,9 @@ export function Sidebar({
   activeSessionId,
   viewMode,
   onChangeViewMode,
+  inboxOpen = false,
+  inboxPendingCount = 0,
+  onOpenInbox = () => {},
   overviewOpen,
   onOpenOverview,
   paletteOpen,
@@ -1108,6 +1115,27 @@ export function Sidebar({
 
         <button
           type="button"
+          className={`pas-rail-btn${inboxOpen ? " is-active" : ""}`}
+          data-testid="nav-inbox"
+          aria-label={es.inbox.title}
+          aria-pressed={inboxOpen}
+          title={es.inbox.title}
+          onClick={onOpenInbox}
+        >
+          <Tray
+            size={16}
+            weight={inboxOpen ? "fill" : "regular"}
+            aria-hidden="true"
+          />
+          {inboxPendingCount > 0 && (
+            <span className="pas-rail-cnt" data-testid="nav-inbox-count" aria-hidden="true">
+              {inboxPendingCount}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
           className={`pas-rail-btn${overviewOpen ? " is-active" : ""}`}
           aria-label={es.sidebar.all}
           aria-pressed={overviewOpen}
@@ -1357,6 +1385,26 @@ export function Sidebar({
           </button>
         </div>
       </div>
+
+      <button
+        type="button"
+        className={`pas-nav-item${inboxOpen ? " is-active" : ""}`}
+        data-testid="nav-inbox"
+        aria-pressed={inboxOpen}
+        onClick={onOpenInbox}
+      >
+        <Tray
+          size={16}
+          weight={inboxOpen ? "fill" : "regular"}
+          aria-hidden="true"
+        />
+        <span>{es.inbox.title}</span>
+        {inboxPendingCount > 0 && (
+          <span className="pas-nav-cnt" data-testid="nav-inbox-count">
+            <span>{inboxPendingCount}</span>
+          </span>
+        )}
+      </button>
 
       <button
         type="button"

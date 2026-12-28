@@ -34,6 +34,7 @@ import {
   NewSessionDialog,
   type NewSessionFormResult,
 } from "./components/NewSessionDialog";
+import { Inbox } from "./components/Inbox";
 import { Overview } from "./components/Overview";
 import { PortsSettings } from "./components/PortsSettings";
 import { ProjectSetupView } from "./components/ProjectSetupView";
@@ -103,7 +104,13 @@ import {
   markAllSeen,
   markSeen,
   OVERVIEW_SEEN_KEY,
+  unmarkSeen,
 } from "./state/overview";
+import {
+  buildInbox,
+  inboxPendingCount,
+  shouldAutoMarkSessionSeen,
+} from "./state/inbox";
 import {
   applySessionStateEvent,
   extractLastChatActivity,
@@ -306,10 +313,16 @@ export function App() {
     seq: number;
   } | null>(null);
   const [overviewOpen, setOverviewOpenRaw] = useState(false);
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const [inboxSelectedSessionId, setInboxSelectedSessionId] = useState<string | null>(null);
   // Toda navegación (Todos, sesiones, Cuentas, Ajustes) pasa por acá: también cierra Skills y MCP.
   const setOverviewOpen = useCallback((v: SetStateAction<boolean>) => {
     setExtensionsViewOpen(false);
-    setOverviewOpenRaw(v);
+    setOverviewOpenRaw((prev) => {
+      const next = typeof v === "function" ? v(prev) : v;
+      if (next) setInboxOpen(false);
+      return next;
+    });
   }, []);
   const [seenAt, setSeenAt] = useState<Record<string, number>>(() => loadSeen());
   const chatTimelinesRef = useRef<Map<string, ChatTimelineState>>(new Map());
@@ -625,6 +638,17 @@ export function App() {
   const activeSessionId = activeTab?.focusedSessionId ?? null;
   const activeSessionIdRef = useRef<string | null>(activeSessionId);
   activeSessionIdRef.current = activeSessionId;
+  const sessionsAreaVisible = !(
+    inboxOpen ||
+    overviewOpen ||
+    accountsViewOpen ||
+    settingsViewOpen ||
+    extensionsViewOpen ||
+    usageViewOpen ||
+    recurringViewOpen
+  );
+  const sessionsAreaVisibleRef = useRef(sessionsAreaVisible);
+  sessionsAreaVisibleRef.current = sessionsAreaVisible;
 
   const refreshQuotaStates = useCallback(async () => {
     try {
@@ -929,6 +953,7 @@ export function App() {
         }
       });
       const u2 = await api.onState((ev) => {
+        const changedNow = Date.now();
         if (ev.host) {
           const hostId = ev.host;
           setRemoteHostsData((prev) => {
@@ -938,7 +963,7 @@ export function App() {
             next.set(hostId, {
               ...existing,
               sessions: existing.sessions.map((s) =>
-                s.id === ev.id ? applySessionStateEvent(s, ev) : s,
+                s.id === ev.id ? applySessionStateEvent(s, ev, changedNow) : s,
               ),
             });
             return next;
@@ -946,8 +971,18 @@ export function App() {
           return;
         }
         setSessions((prev) =>
-          prev.map((s) => (s.id === ev.id ? applySessionStateEvent(s, ev) : s)),
+          prev.map((s) => (s.id === ev.id ? applySessionStateEvent(s, ev, changedNow) : s)),
         );
+        if (
+          shouldAutoMarkSessionSeen({
+            sessionId: ev.id,
+            activeSessionId: activeSessionIdRef.current,
+            sessionsAreaVisible: sessionsAreaVisibleRef.current,
+            windowFocused: typeof document !== "undefined" ? document.hasFocus() : false,
+          })
+        ) {
+          setSeenAt((prev) => markSeen(ev.id, changedNow, prev));
+        }
         // Reconcile the full record as well: hook-driven transitions can
         // update metadata that is not part of the optimistic event payload.
         void refreshState(false);
@@ -1014,6 +1049,7 @@ export function App() {
       });
       const u5 = await api.onFocusRequest((ev) => {
         setAccountsViewOpen(false);
+        setInboxOpen(false);
         setLayout((prev) => openSessionTab(prev, ev.id));
         setExtraFocusTick((n) => n + 1);
       });
@@ -1061,6 +1097,7 @@ export function App() {
 
       const u8 = await api.onFocusSession((sessionId) => {
         setAccountsViewOpen(false);
+        setInboxOpen(false);
         setOverviewOpen(false);
         if (sessionId) {
           setSeenAt((prev) => markSeen(sessionId, Date.now(), prev));
@@ -1529,6 +1566,7 @@ export function App() {
   const handleJumpNextWaiting = useCallback(() => {
     const targetId = nextWaitingSessionId(sessions, activeSessionId);
     if (!targetId) return;
+    setInboxOpen(false);
     setOverviewOpen(false);
     setAccountsViewOpen(false);
     setSettingsViewOpen(false);
@@ -1589,6 +1627,9 @@ export function App() {
         setAccountsViewOpen(false);
         setSettingsViewOpen(false);
         setExtensionsViewOpen(false);
+        setUsageViewOpen(false);
+        setRecurringViewOpen(false);
+        setInboxOpen(false);
         setOverviewOpen((prev) => !prev);
       } else if (!inTerminal && matchesBinding(e, keybindings["toggle-sidebar"])) {
         // Ctrl+B dentro de una terminal es del shell/tmux.
@@ -1610,12 +1651,13 @@ export function App() {
         }
       } else if (
         e.key === "Escape" &&
-        (overviewOpen || settingsViewOpen || extensionsViewOpen) &&
+        (inboxOpen || overviewOpen || settingsViewOpen || extensionsViewOpen) &&
         !paletteOpen &&
         !newSessionDialog.open &&
         !addProjectOpen
       ) {
         e.preventDefault();
+        setInboxOpen(false);
         setOverviewOpen(false);
         setSettingsViewOpen(false);
         setExtensionsViewOpen(false);
@@ -1634,10 +1676,13 @@ export function App() {
             if (!target) return prev;
             return { ...prev, activeTabId: target.id };
           });
+          setInboxOpen(false);
           setOverviewOpen(false);
           setAccountsViewOpen(false);
           setSettingsViewOpen(false);
           setExtensionsViewOpen(false);
+          setUsageViewOpen(false);
+          setRecurringViewOpen(false);
         }
       }
     };
@@ -1654,6 +1699,7 @@ export function App() {
     quickVisible,
     openNewSessionModal,
     handleOpenPath,
+    inboxOpen,
     overviewOpen,
     settingsViewOpen,
     extensionsViewOpen,
@@ -1673,10 +1719,10 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!overviewOpen && !accountsViewOpen && activeSessionId) {
+    if (sessionsAreaVisible && activeSessionId) {
       setSeenAt((prev) => markSeen(activeSessionId, Date.now(), prev));
     }
-  }, [overviewOpen, accountsViewOpen, activeSessionId]);
+  }, [sessionsAreaVisible, activeSessionId]);
 
   useEffect(() => {
     for (const s of allSessions) {
@@ -1754,6 +1800,8 @@ export function App() {
       }
       await refreshRemoteHostData(hostId);
       setAccountsViewOpen(false);
+      setInboxOpen(false);
+      setOverviewOpen(false);
 
       const targetId = newSessionSplit.targetSessionId ?? activeSessionId;
       if (form.openInSplit && targetId) {
@@ -1804,6 +1852,8 @@ export function App() {
       void refreshProjectWorktrees(form.projectId).catch(() => {});
     }
     setAccountsViewOpen(false);
+    setInboxOpen(false);
+    setOverviewOpen(false);
 
     const targetId = newSessionSplit.targetSessionId ?? activeSessionId;
     if (form.openInSplit && targetId) {
@@ -2294,6 +2344,7 @@ export function App() {
       setSessions((prev) => mergeCreatedSessions(prev, nextSessions));
       setSshHosts(nextHosts);
       setAccountsViewOpen(false);
+      setInboxOpen(false);
       setOverviewOpen(false);
       setSettingsViewOpen(false);
       setUsageViewOpen(false);
@@ -2307,6 +2358,7 @@ export function App() {
 
   const handleSidebarSelectSession = useCallback((sessionId: string) => {
     setAccountsViewOpen(false);
+    setInboxOpen(false);
     setOverviewOpen(false);
     setSettingsViewOpen(false);
     setExtensionsViewOpen(false);
@@ -2328,6 +2380,14 @@ export function App() {
 
   const isDisconnected = connection === "disconnected";
   const statusGroups = groupByState(sessions);
+  const inboxItems = useMemo(
+    () => buildInbox({ sessions, chatBySession, seenAt }),
+    [sessions, chatBySession, seenAt],
+  );
+  const inboxPending = useMemo(
+    () => inboxPendingCount(inboxItems),
+    [inboxItems],
+  );
   const nextWaitingShortcut = formatBindingText(keybindings["next-waiting"]);
   const quotaPrefs = useMemo(
     () => resolveQuotaAppearance(appearanceSettings),
@@ -2354,9 +2414,21 @@ export function App() {
               setSidebarViewMode(next);
               saveSidebarViewMode(next);
             }}
+            inboxOpen={inboxOpen}
+            inboxPendingCount={inboxPending}
+            onOpenInbox={() => {
+              setAccountsViewOpen(false);
+              setOverviewOpen(false);
+              setSettingsViewOpen(false);
+              setExtensionsViewOpen(false);
+              setUsageViewOpen(false);
+              setRecurringViewOpen(false);
+              setInboxOpen(true);
+            }}
             overviewOpen={overviewOpen}
             onOpenOverview={() => {
               setAccountsViewOpen(false);
+              setInboxOpen(false);
               setSettingsViewOpen(false);
               setExtensionsViewOpen(false);
               setUsageViewOpen(false);
@@ -2372,6 +2444,7 @@ export function App() {
             onKeepSession={(id) => void api.keepSession(id)}
             onOpenPalette={() => setPaletteOpen((prev) => !prev)}
             onOpenAccounts={() => {
+              setInboxOpen(false);
               setOverviewOpen(false);
               setSettingsViewOpen(false);
               setExtensionsViewOpen(false);
@@ -2388,6 +2461,7 @@ export function App() {
               });
             }}
             onOpenSettings={() => {
+              setInboxOpen(false);
               setOverviewOpen(false);
               setAccountsViewOpen(false);
               setExtensionsViewOpen(false);
@@ -2396,6 +2470,7 @@ export function App() {
               setSettingsViewOpen(true);
             }}
             onOpenUsage={() => {
+              setInboxOpen(false);
               setOverviewOpen(false);
               setAccountsViewOpen(false);
               setSettingsViewOpen(false);
@@ -2404,6 +2479,7 @@ export function App() {
               setUsageViewOpen((prev) => !prev);
             }}
             onOpenRecurring={() => {
+              setInboxOpen(false);
               setOverviewOpen(false);
               setAccountsViewOpen(false);
               setSettingsViewOpen(false);
@@ -2411,7 +2487,7 @@ export function App() {
               setUsageViewOpen(false);
               setRecurringViewOpen((prev) => !prev);
             }}
-            onOpenExtensions={() => { setAccountsViewOpen(false); setOverviewOpen(false); setSettingsViewOpen(false); setUsageViewOpen(false); setRecurringViewOpen(false); setExtensionsViewOpen((prev) => !prev); }}
+            onOpenExtensions={() => { setAccountsViewOpen(false); setInboxOpen(false); setOverviewOpen(false); setSettingsViewOpen(false); setUsageViewOpen(false); setRecurringViewOpen(false); setExtensionsViewOpen((prev) => !prev); }}
             onNewSession={() => openNewSessionModal()}
             onNewSessionForProject={handleNewSessionForProject}
             onSelectSession={handleSidebarSelectSession}
@@ -2626,6 +2702,7 @@ export function App() {
               sessions={sessions}
               onOpenSession={(sessionId) => {
                 setUsageViewOpen(false);
+                setInboxOpen(false);
                 setSeenAt((prev) => markSeen(sessionId, Date.now(), prev));
                 setLayout((prev) => openSessionTab(prev, sessionId));
               }}
@@ -2640,8 +2717,81 @@ export function App() {
               onTasksChange={setRecurringTasks}
               onOpenSession={(sessionId) => {
                 setRecurringViewOpen(false);
+                setInboxOpen(false);
                 setSeenAt((prev) => markSeen(sessionId, Date.now(), prev));
                 setLayout((prev) => openSessionTab(prev, sessionId));
+              }}
+            />
+          ) : inboxOpen ? (
+            <Inbox
+              items={inboxItems}
+              selectedSessionId={inboxSelectedSessionId}
+              projectsById={projectsById}
+              accountsById={accountsById}
+              chatBySession={chatBySession}
+              modalOpen={
+                paletteOpen ||
+                newSessionDialog.open ||
+                addProjectOpen ||
+                textPrompt !== null ||
+                pendingCloseSession !== null ||
+                worktreesDialogProjectId !== null ||
+                portsSettingsProjectId !== null ||
+                setupProject !== null ||
+                pendingTrust !== null ||
+                associateRepoProject !== null ||
+                sshSettingsState.open ||
+                remoteInstallPrompt !== null
+              }
+              onSelectSession={setInboxSelectedSessionId}
+              onOpenSession={(sessionId, seenKey) => {
+                setInboxOpen(false);
+                if (seenKey) {
+                  setSeenAt((prev) => markSeen(seenKey, Date.now(), prev));
+                }
+                setLayout((prev) => openSessionTab(prev, sessionId));
+                setExtraFocusTick((n) => n + 1);
+              }}
+              onPermission={async (sessionId, requestId, choice: PermissionChoice) => {
+                try {
+                  await api.chatPermission(sessionId, requestId, choice);
+                } catch (err) {
+                  setErrorBanner(
+                    es.errors.actionFailed("responder el permiso", String(err)),
+                  );
+                }
+              }}
+              onMarkSeen={(seenKey, markAsSeen) => {
+                setSeenAt((prev) =>
+                  markAsSeen
+                    ? markSeen(seenKey, Date.now(), prev)
+                    : unmarkSeen(seenKey, prev),
+                );
+              }}
+              onMarkAllSeen={(seenKeys) => {
+                setSeenAt((prev) => markAllSeen(seenKeys, Date.now(), prev));
+              }}
+              onOpenFile={(sessionId, rawPath, line) => {
+                const sessionFolder = sessionsById.get(sessionId)?.cwd ?? "";
+                if (!sessionFolder) {
+                  void handleOpenPath(rawPath, "editor", line ?? null);
+                  return;
+                }
+                void api
+                  .openExists(sessionFolder, rawPath)
+                  .then((check) => {
+                    void handleOpenPath(
+                      check.exists && check.resolved ? check.resolved : rawPath,
+                      "editor",
+                      line ?? null,
+                    );
+                  })
+                  .catch(() => {
+                    void handleOpenPath(rawPath, "editor", line ?? null);
+                  });
+              }}
+              onOpenUrl={(url) => {
+                void handleOpenUrl(url);
               }}
             />
           ) : overviewOpen ? (
@@ -2659,6 +2809,7 @@ export function App() {
               }}
               onOpenSession={(sessionId) => {
                 setOverviewOpen(false);
+                setInboxOpen(false);
                 setSeenAt((prev) => markSeen(sessionId, Date.now(), prev));
                 setLayout((prev) => openSessionTab(prev, sessionId));
                 setExtraFocusTick((n) => n + 1);
@@ -2682,13 +2833,18 @@ export function App() {
                   );
                 });
               }}
+              onAnswerInInbox={(sessionId) => {
+                setInboxSelectedSessionId(sessionId);
+                setOverviewOpen(false);
+                setInboxOpen(true);
+              }}
             />
           ) : null}
 
           <div
             style={{
               display:
-                overviewOpen || accountsViewOpen || settingsViewOpen || extensionsViewOpen || usageViewOpen || recurringViewOpen ? "none" : "flex",
+                inboxOpen || overviewOpen || accountsViewOpen || settingsViewOpen || extensionsViewOpen || usageViewOpen || recurringViewOpen ? "none" : "flex",
               flexDirection: "column",
               flex: 1,
               minWidth: 0,
@@ -2758,6 +2914,7 @@ export function App() {
                     projects={allProjects}
                     onSwitchToSession={(targetId) => {
                       setAccountsViewOpen(false);
+                      setInboxOpen(false);
                       setOverviewOpen(false);
                       setLayout((prev) => openSessionTab(prev, targetId));
                       setExtraFocusTick((n) => n + 1);
@@ -2789,6 +2946,7 @@ export function App() {
                     onReopenSession={handleReopenSession}
                     onResumeInterrupted={(id, accountId) => handleResumeInterrupted(id, accountId)}
                     onOpenAccounts={() => {
+                      setInboxOpen(false);
                       setOverviewOpen(false);
                       setSettingsViewOpen(false);
                       setExtensionsViewOpen(false);
@@ -2858,6 +3016,7 @@ export function App() {
             quotaWarnPercent={quotaPrefs.quota_warn_percent}
             powerStatus={powerStatus}
             onOpenAccounts={() => {
+              setInboxOpen(false);
               setOverviewOpen(false);
               setSettingsViewOpen(false);
               setExtensionsViewOpen(false);
@@ -2936,6 +3095,7 @@ export function App() {
             }}
             onGoToSession={(sessionId) => {
               setAccountsViewOpen(false);
+              setInboxOpen(false);
               setOverviewOpen(false);
               setSettingsViewOpen(false);
               setExtensionsViewOpen(false);
@@ -3003,6 +3163,8 @@ export function App() {
         onGoToSession={(sessionId) => {
           setWorktreesDialogProjectId(null);
           setAccountsViewOpen(false);
+          setInboxOpen(false);
+          setOverviewOpen(false);
           setLayout((prev) => openSessionTab(prev, sessionId));
           setExtraFocusTick((n) => n + 1);
         }}
@@ -3131,6 +3293,7 @@ export function App() {
         }}
         onSelectSession={(session) => {
           setAccountsViewOpen(false);
+          setInboxOpen(false);
           setOverviewOpen(false);
           setSeenAt((prev) => markSeen(session.id, Date.now(), prev));
           setLayout((prev) => openSessionTab(prev, session.id));
@@ -3138,6 +3301,7 @@ export function App() {
         }}
         onOpenConversationHit={(session, itemId, q) => {
           setAccountsViewOpen(false);
+          setInboxOpen(false);
           setOverviewOpen(false);
           setSeenAt((prev) => markSeen(session.id, Date.now(), prev));
           setLayout((prev) => openSessionTab(prev, session.id));
@@ -3151,6 +3315,7 @@ export function App() {
         }}
         onNewSessionForProject={(project) => {
           setAccountsViewOpen(false);
+          setInboxOpen(false);
           setOverviewOpen(false);
           handleNewSessionForProject(project);
         }}
@@ -3161,6 +3326,7 @@ export function App() {
           if (actionId === "overview") {
             setAccountsViewOpen(false);
             setSettingsViewOpen(false);
+            setInboxOpen(false);
             setOverviewOpen(true);
           } else if (actionId === "new-session") {
             openNewSessionModal();
@@ -3174,11 +3340,13 @@ export function App() {
           } else if (actionId === "refresh-ssh-hosts") {
             void handleRefreshSshHostsFromConfig();
           } else if (actionId === "accounts") {
+            setInboxOpen(false);
             setOverviewOpen(false);
             setSettingsViewOpen(false);
             setAccountsViewOpen(true);
             void refreshAccountsAndQuotas().catch(() => {});
           } else if (actionId === "settings") {
+            setInboxOpen(false);
             setOverviewOpen(false);
             setAccountsViewOpen(false);
             setSettingsViewOpen(true);
@@ -3253,6 +3421,7 @@ export function App() {
         }}
         onSelectSession={(sessionId) => {
           setAccountsViewOpen(false);
+          setInboxOpen(false);
           setOverviewOpen(false);
           setSettingsViewOpen(false);
           setExtensionsViewOpen(false);
