@@ -93,3 +93,4 @@ mod usage_rpc;
 mod uso_aceptacion;
 mod worktree;
 mod worktree_job;
+mod worktree_safe_remove;

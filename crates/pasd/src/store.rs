@@ -935,6 +935,7 @@ impl Store {
         base: &str,
         path: &Path,
         session_id: Option<&str>,
+        branch_owned: bool,
     ) -> Result<WorktreeInfo, StoreError> {
         let path_str = path.to_string_lossy().into_owned();
         let created_at = now_unix_secs();
@@ -949,9 +950,19 @@ impl Store {
         )?;
         let id = unique_id(&tx, "worktrees")?;
         tx.execute(
-            "INSERT INTO worktrees (id, project_id, branch, base, path, session_id, state, created_at, place_index)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'active', ?7, ?8)",
-            params![&id, project_id, branch, base, &path_str, session_id, created_at, next_index],
+            "INSERT INTO worktrees (id, project_id, branch, base, path, session_id, state, created_at, place_index, branch_owned)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'active', ?7, ?8, ?9)",
+            params![
+                &id,
+                project_id,
+                branch,
+                base,
+                &path_str,
+                session_id,
+                created_at,
+                next_index,
+                i64::from(branch_owned)
+            ],
         )?;
         tx.commit()?;
 
@@ -965,13 +976,14 @@ impl Store {
             state: WorktreeState::Active,
             created_at: created_at.max(0) as u64,
             place_index: next_index.max(1) as u32,
+            branch_owned,
         })
     }
 
     pub fn get_worktree(&self, id: &str) -> Result<WorktreeInfo, StoreError> {
         let conn = self.conn.lock().expect("store lock poisoned");
         conn.query_row(
-            "SELECT id, project_id, branch, base, path, session_id, state, created_at, place_index
+            "SELECT id, project_id, branch, base, path, session_id, state, created_at, place_index, branch_owned
              FROM worktrees
              WHERE id = ?1",
             params![id],
@@ -984,7 +996,7 @@ impl Store {
     pub fn list_worktrees(&self, project_id: &str) -> Result<Vec<WorktreeInfo>, StoreError> {
         let conn = self.conn.lock().expect("store lock poisoned");
         let mut stmt = conn.prepare(
-            "SELECT id, project_id, branch, base, path, session_id, state, created_at, place_index
+            "SELECT id, project_id, branch, base, path, session_id, state, created_at, place_index, branch_owned
              FROM worktrees
              WHERE project_id = ?1 AND state != 'removed'
              ORDER BY created_at ASC, id ASC",
@@ -1012,7 +1024,7 @@ impl Store {
             return Err(StoreError::WorktreeNotFound);
         }
         let info = tx.query_row(
-            "SELECT id, project_id, branch, base, path, session_id, state, created_at, place_index
+            "SELECT id, project_id, branch, base, path, session_id, state, created_at, place_index, branch_owned
              FROM worktrees
              WHERE id = ?1",
             params![id],
@@ -1037,7 +1049,7 @@ impl Store {
             return Err(StoreError::WorktreeNotFound);
         }
         let info = tx.query_row(
-            "SELECT id, project_id, branch, base, path, session_id, state, created_at, place_index
+            "SELECT id, project_id, branch, base, path, session_id, state, created_at, place_index, branch_owned
              FROM worktrees
              WHERE id = ?1",
             params![id],
@@ -1570,6 +1582,21 @@ fn init_connection(conn: &Connection) -> Result<(), StoreError> {
         }
         conn.execute_batch("PRAGMA user_version = 21;")?;
     }
+    if version < 22 {
+        let has_worktrees: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='worktrees')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(false);
+        if has_worktrees && !table_has_column(conn, "worktrees", "branch_owned")? {
+            conn.execute_batch(
+                "ALTER TABLE worktrees ADD COLUMN branch_owned INTEGER NOT NULL DEFAULT 0;",
+            )?;
+        }
+        conn.execute_batch("PRAGMA user_version = 22;")?;
+    }
     Ok(())
 }
 
@@ -1596,6 +1623,7 @@ fn map_worktree_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<WorktreeInfo> {
     })?;
     let created_at: i64 = row.get(7)?;
     let place_index: i64 = row.get(8)?;
+    let branch_owned: i64 = row.get(9)?;
     Ok(WorktreeInfo {
         id: row.get(0)?,
         project_id: row.get(1)?,
@@ -1606,6 +1634,7 @@ fn map_worktree_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<WorktreeInfo> {
         state,
         created_at: created_at.max(0) as u64,
         place_index: place_index.max(0) as u32,
+        branch_owned: branch_owned != 0,
     })
 }
 

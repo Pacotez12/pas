@@ -152,6 +152,7 @@ export interface WorktreeInfo {
   state: WorktreeState;
   created_at: number;
   place_index?: number;
+  branch_owned?: boolean;
 }
 
 export type SessionKind = "agent" | "quick";
@@ -176,6 +177,10 @@ export interface WorktreeStatus {
   ahead: number;
   merged: boolean;
   missing: boolean;
+  ignored_files?: string[];
+  detached_commits?: number;
+  check_error?: string | null;
+  at_risk?: boolean;
 }
 
 export interface WorktreeListItem extends WorktreeInfo {

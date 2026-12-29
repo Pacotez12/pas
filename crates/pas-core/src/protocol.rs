@@ -1172,6 +1172,8 @@ pub struct WorktreeInfo {
     pub created_at: u64,
     #[serde(default)]
     pub place_index: u32,
+    #[serde(default)]
+    pub branch_owned: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1180,6 +1182,14 @@ pub struct WorktreeStatus {
     pub ahead: u32,
     pub merged: bool,
     pub missing: bool,
+    #[serde(default)]
+    pub ignored_files: Vec<String>,
+    #[serde(default)]
+    pub detached_commits: u32,
+    #[serde(default)]
+    pub check_error: Option<String>,
+    #[serde(default)]
+    pub at_risk: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

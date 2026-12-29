@@ -614,6 +614,18 @@ export const es = {
       "Entiendo que este trabajo se pierde y no se puede recuperar",
     confirmRemoveCancel: "Cancelar",
     confirmRemoveSubmit: "Borrar igual",
+    confirmRemoveCloseQuick: "Cerrar y borrar",
+    confirmRemoveQuickRunning: (cmd?: string | null) =>
+      `Su terminal rápida tiene un proceso corriendo${cmd ? `: ${cmd}` : ""}. Se va a cerrar junto con el worktree.`,
+    ignoredFilesLabel: (count: number) =>
+      count === 1
+        ? "1 archivo que git ignora y no está igual en el proyecto"
+        : `${count} archivos que git ignora y no están iguales en el proyecto`,
+    detachedCommitsLabel: (count: number) =>
+      count === 1
+        ? "1 commit que no está en ninguna rama"
+        : `${count} commits que no están en ninguna rama`,
+    branchPreservedNote: "La rama se conserva: no la creó pas.",
     mergeErrorTitle: (branch: string) => `No se pudo mergear ${branch}`,
     mergeErrorConflictHint: (base: string) =>
       `Resolvé el conflicto a mano en el worktree (por ejemplo pidiéndole al agente que haga rebase sobre ${base}) y volvé a intentar.`,

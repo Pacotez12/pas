@@ -4,6 +4,7 @@ import type {
   WorktreeState,
   WorktreeStatus,
 } from "../api/pas";
+import { es } from "../i18n/es";
 
 export interface ExitedWorktreeActions {
   showReopen: boolean;
@@ -31,6 +32,14 @@ export interface WorktreeLossDetails {
   unmergedLabel: string | null;
 }
 
+export interface WorktreeExtendedLossDetails extends WorktreeLossDetails {
+  hasRisk: boolean;
+  ignoredLabel: string | null;
+  ignoredFiles: string[];
+  detachedLabel: string | null;
+  checkError: string | null;
+}
+
 function filesLabel(count: number): string {
   return count === 1
     ? "1 archivo sin commitear"
@@ -47,10 +56,23 @@ function unmergedCommitsLabel(count: number): string {
     : `${count} commits sin mergear`;
 }
 
+function ignoredFilesLabel(count: number): string {
+  return es.worktrees.ignoredFilesLabel(count);
+}
+
+function detachedCommitsLabel(count: number): string {
+  return es.worktrees.detachedCommitsLabel(count);
+}
+
 export function worktreeHasLoss(status: WorktreeStatus): boolean {
+  if (typeof status.at_risk === "boolean") {
+    return status.at_risk;
+  }
   const hasUncommitted = status.uncommitted.length > 0;
   const hasUnmerged = status.ahead > 0 && !status.merged;
-  return hasUncommitted || hasUnmerged;
+  const hasIgnored = (status.ignored_files?.length ?? 0) > 0;
+  const hasDetached = (status.detached_commits ?? 0) > 0;
+  return hasUncommitted || hasUnmerged || hasIgnored || hasDetached || Boolean(status.check_error);
 }
 
 export function formatWorktreeBranchSummary(
@@ -171,7 +193,11 @@ export function getWorktreeTableActions(
   item: WorktreeListItem,
   session: SessionInfo | undefined,
 ): WorktreeTableActions {
-  const isSessionAlive = Boolean(session && session.state.state !== "exited");
+  const isSessionAlive = Boolean(
+    session &&
+      session.state.state !== "exited" &&
+      session.state.state !== "interrupted",
+  );
   if (isSessionAlive) {
     return {
       showGoToSession: true,
@@ -217,6 +243,27 @@ export function formatLossDetails(
     unmergedLabel: hasUnmerged
       ? `${commitsLabel(status.ahead)} ${verb} ${base}`
       : null,
+  };
+}
+
+export function formatExtendedLossDetails(
+  base: string,
+  status: WorktreeStatus,
+  branchOwned?: boolean,
+): WorktreeExtendedLossDetails {
+  const baseDetails = formatLossDetails(base, status);
+  const ignoredFiles = status.ignored_files ? [...status.ignored_files] : [];
+  const detachedCount = status.detached_commits ?? 0;
+  return {
+    ...baseDetails,
+    unmergedLabel: branchOwned === false ? null : baseDetails.unmergedLabel,
+    hasRisk: worktreeHasLoss(status),
+    ignoredLabel:
+      ignoredFiles.length > 0 ? ignoredFilesLabel(ignoredFiles.length) : null,
+    ignoredFiles,
+    detachedLabel:
+      detachedCount > 0 ? detachedCommitsLabel(detachedCount) : null,
+    checkError: status.check_error ?? null,
   };
 }
 

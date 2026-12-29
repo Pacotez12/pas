@@ -2115,13 +2115,13 @@ export function App() {
     }
   }
 
-  async function handleConfirmRemoveWorktree() {
+  async function handleConfirmRemoveWorktree(confirmLoss: boolean) {
     if (!confirmRemoveTarget) return;
     const { item, exitedSessionId } = confirmRemoveTarget;
     setConfirmRemoveSubmitting(true);
     setConfirmRemoveError(null);
     try {
-      await api.worktreeRemove(item.id, true);
+      await api.worktreeRemove(item.id, confirmLoss);
       if (exitedSessionId) {
         await api.removeSession(exitedSessionId).catch(() => {});
       }
@@ -2129,7 +2129,15 @@ export function App() {
       setConfirmRemoveQuickItems([]);
       await refreshProjectWorktrees(item.project_id).catch(() => {});
     } catch (err) {
-      setConfirmRemoveError(String(err));
+      const msg = String(err);
+      setConfirmRemoveError(msg);
+      if (isConfirmLossError(msg)) {
+        const refreshed = await refreshProjectWorktrees(item.project_id).catch(() => null);
+        const latest = refreshed?.find((w) => w.id === item.id);
+        if (latest) {
+          setConfirmRemoveTarget({ ...confirmRemoveTarget, item: latest });
+        }
+      }
     } finally {
       setConfirmRemoveSubmitting(false);
     }

@@ -14,16 +14,16 @@ use pas_core::protocol::{
     ERR_ADAPTER_INSTALL_FAILED, ERR_ADAPTER_NOT_FOUND, ERR_CHAT_BUSY, ERR_DEPTH_LIMIT,
     ERR_INVALID_PARAMS, ERR_NO_CHECKPOINTS, ERR_NOT_A_GIT_REPO, ERR_PERMISSION_NOT_FOUND,
     ERR_SESSION_ACCOUNT_MISSING, ERR_SESSION_EXITED, ERR_SESSION_NOT_FOUND, ERR_SESSION_RUNNING,
-    ERR_SPAWN_FAILED, ERR_WAIT_TIMEOUT, ERR_WORKTREE_NOT_FOUND, ERR_WRONG_SESSION_MODE, EVENT_AGENTS_UPDATE_OUTPUT,
-    EVENT_CHECKPOINT_CHANGED, EVENT_NOTES_CHANGED, EVENT_POWER_CHANGED, EVENT_QUOTA_CHANGED,
-    EVENT_QUOTA_WARNING, EVENT_SESSION_CREATED, EVENT_SESSION_FOCUS_REQUEST, EVENT_SESSION_REMOVED,
-    EVENT_SESSION_STATE, GuiFocusParams, KeybindingsReadResult, Mode, NotesChangedEvent,
-    NotesCreateParams, NotesUpdateParams, Notification, NotifyStatusResult, PlaceRef, QuickInfo,
-    QuickOpenResult, QuotaAccountError, QuotaRefreshNowResult, QuotaReportParams, RpcError,
-    SessionCreatedEvent, SessionFocusRequestEvent, SessionInfo, SessionKind, SessionRemovedEvent,
-    SessionState, SessionStateEvent, SetupConfig, SetupGetParams, SetupGetResult, SetupRetryParams,
-    SetupSaveParams, SetupSessionParams, SetupSource, SetupState, SetupTrustParams,
-    SetupTrustRequired, WorkerControlParams, WorktreeCreateParams, WorktreeState,
+    ERR_SPAWN_FAILED, ERR_WAIT_TIMEOUT, ERR_WORKTREE_NOT_FOUND, ERR_WRONG_SESSION_MODE,
+    EVENT_AGENTS_UPDATE_OUTPUT, EVENT_CHECKPOINT_CHANGED, EVENT_NOTES_CHANGED, EVENT_POWER_CHANGED,
+    EVENT_QUOTA_CHANGED, EVENT_QUOTA_WARNING, EVENT_SESSION_CREATED, EVENT_SESSION_FOCUS_REQUEST,
+    EVENT_SESSION_REMOVED, EVENT_SESSION_STATE, GuiFocusParams, KeybindingsReadResult, Mode,
+    NotesChangedEvent, NotesCreateParams, NotesUpdateParams, Notification, NotifyStatusResult,
+    PlaceRef, QuickInfo, QuickOpenResult, QuotaAccountError, QuotaRefreshNowResult,
+    QuotaReportParams, RpcError, SessionCreatedEvent, SessionFocusRequestEvent, SessionInfo,
+    SessionKind, SessionRemovedEvent, SessionState, SessionStateEvent, SetupConfig, SetupGetParams,
+    SetupGetResult, SetupRetryParams, SetupSaveParams, SetupSessionParams, SetupSource, SetupState,
+    SetupTrustParams, SetupTrustRequired, WorkerControlParams, WorktreeCreateParams, WorktreeState,
 };
 use pas_core::socket::socket_path as default_socket_path;
 use serde::{Deserialize, Serialize};
@@ -391,7 +391,9 @@ impl Manager {
         }
         let store = Arc::new(store);
         let (events_tx, _) = broadcast::channel(EVENTS_BROADCAST_CAPACITY);
-        let worktree_jobs = Arc::new(crate::worktree_job::WorktreeJobManager::new(events_tx.clone()));
+        let worktree_jobs = Arc::new(crate::worktree_job::WorktreeJobManager::new(
+            events_tx.clone(),
+        ));
         let ssh = crate::ssh::SshManager::new(Arc::clone(&store), events_tx.clone());
         ssh.set_pas_socket_path(socket_path.clone());
         let quotas = Arc::new(QuotaTracker::default());
@@ -2751,14 +2753,11 @@ impl Manager {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
         {
-            let wt = self
-                .store
-                .get_worktree(&wt_id)
-                .map_err(|_| RpcError {
-                    code: ERR_WORKTREE_NOT_FOUND,
-                    message: "No encontré ese worktree. Volvé a elegir un lugar y probá de nuevo."
-                        .into(),
-                })?;
+            let wt = self.store.get_worktree(&wt_id).map_err(|_| RpcError {
+                code: ERR_WORKTREE_NOT_FOUND,
+                message: "No encontré ese worktree. Volvé a elegir un lugar y probá de nuevo."
+                    .into(),
+            })?;
             if wt.state == pas_core::protocol::WorktreeState::Removed {
                 return Err(RpcError {
                     code: ERR_WORKTREE_NOT_FOUND,
@@ -2778,7 +2777,9 @@ impl Manager {
                 }) {
                     return Err(RpcError {
                         code: ERR_INVALID_PARAMS,
-                        message: "Ese worktree ya tiene una sesión abierta. Cerrala o abrí esa sesión.".into(),
+                        message:
+                            "Ese worktree ya tiene una sesión abierta. Cerrala o abrí esa sesión."
+                                .into(),
                     });
                 }
             }
@@ -2894,9 +2895,7 @@ impl Manager {
                 let child_depth = parent_depth.saturating_add(1);
                 if child_depth > self.config.max_worker_depth {
                     drop(sessions);
-                    if worktree_owned
-                        && let Some(wt) = created_worktree
-                    {
+                    if worktree_owned && let Some(wt) = created_worktree {
                         let _ = worktree::remove(&self.store, &wt.id, true);
                     }
                     return Err(RpcError {
@@ -3042,9 +3041,7 @@ impl Manager {
                     Ok(session) => session,
                     Err(err) => {
                         drop(sessions);
-                        if worktree_owned
-                            && let Some(wt) = created_worktree
-                        {
+                        if worktree_owned && let Some(wt) = created_worktree {
                             let _ = worktree::remove(&self.store, &wt.id, true);
                         }
                         return Err(session_error_to_rpc(err));
@@ -3760,6 +3757,37 @@ impl Manager {
             .collect();
         list.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id)));
         list
+    }
+
+    pub fn live_session_in_worktree(
+        &self,
+        wt: &pas_core::protocol::WorktreeInfo,
+    ) -> Option<SessionInfo> {
+        let wt_canon = std::fs::canonicalize(&wt.path).unwrap_or_else(|_| wt.path.clone());
+        let guard = self.sessions.read().expect("sessions lock poisoned");
+        for session in guard.values() {
+            if session.session_kind() == SessionKind::Quick {
+                continue;
+            }
+            let info = session.info();
+            if matches!(
+                info.state,
+                SessionState::Exited { .. } | SessionState::Interrupted
+            ) {
+                continue;
+            }
+            let linked = session
+                .place()
+                .is_some_and(|p| p.worktree_id.as_deref() == Some(wt.id.as_str()));
+            if linked {
+                return Some(info);
+            }
+            let cwd_canon = std::fs::canonicalize(&info.cwd).unwrap_or_else(|_| info.cwd.clone());
+            if cwd_canon.starts_with(&wt_canon) {
+                return Some(info);
+            }
+        }
+        None
     }
 
     pub async fn close_quick_for_place(&self, project_id: &str, worktree_id: Option<&str>) {

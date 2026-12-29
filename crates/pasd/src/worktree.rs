@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use pas_core::protocol::{
     ERR_INVALID_PARAMS, ERR_WORKTREE_BRANCH_EXISTS, ERR_WORKTREE_CONFIRM_REQUIRED,
     ERR_WORKTREE_DIRTY_MAIN, ERR_WORKTREE_GIT_FAILED, ERR_WORKTREE_MERGE_CONFLICT,
-    ERR_WORKTREE_WRONG_BASE, RpcError, WorktreeBranch, WorktreeBranchesResult,
+    ERR_WORKTREE_WRONG_BASE, ProjectInfo, RpcError, WorktreeBranch, WorktreeBranchesResult,
     WorktreeCreateParams, WorktreeInfo, WorktreeListItem, WorktreeState, WorktreeStatus,
     WorktreeSuggestBranchParams, WorktreeSuggestBranchResult,
 };
@@ -435,7 +435,15 @@ where
     }
     run_cmd(&project.path, &args, "worktree add")?;
 
-    let info = store.insert_worktree(&project.id, &branch, &base, &target_path, None)?;
+    let branch_owned = !local_exists;
+    let info = store.insert_worktree(
+        &project.id,
+        &branch,
+        &base,
+        &target_path,
+        None,
+        branch_owned,
+    )?;
     Ok(info)
 }
 
@@ -502,7 +510,11 @@ pub fn merge(store: &Store, id: &str) -> Result<WorktreeInfo, WorktreeError> {
     Ok(updated)
 }
 
-pub fn remove(store: &Store, id: &str, confirm_loss: bool) -> Result<(), WorktreeError> {
+pub fn check_remove_allowed(
+    store: &Store,
+    id: &str,
+    confirm_loss: bool,
+) -> Result<(WorktreeInfo, ProjectInfo, WorktreeStatus), WorktreeError> {
     let wt = store.get_worktree(id)?;
     if wt.state == WorktreeState::Removed {
         return Err(WorktreeError::Store(StoreError::WorktreeNotFound));
@@ -510,21 +522,20 @@ pub fn remove(store: &Store, id: &str, confirm_loss: bool) -> Result<(), Worktre
     let project = store.get_project(&wt.project_id)?;
     let status = inspect_status(&project.path, &wt);
 
-    let uncommitted_count = status.uncommitted.len();
-    let has_uncommitted = uncommitted_count > 0;
-    let has_unmerged = status.ahead > 0 && !status.merged;
-
-    if !confirm_loss && (has_uncommitted || has_unmerged) {
-        let message = format_loss_confirmation_message(
-            &wt.branch,
-            &wt.base,
-            uncommitted_count,
-            status.ahead,
-            has_unmerged,
-        );
+    if !confirm_loss && status.at_risk {
+        let message = format_loss_confirmation_message(&wt, &status);
         return Err(WorktreeError::ConfirmLossRequired { message });
     }
+    Ok((wt, project, status))
+}
 
+pub fn perform_remove(
+    store: &Store,
+    wt: &WorktreeInfo,
+    project: &ProjectInfo,
+    status: &WorktreeStatus,
+    confirm_loss: bool,
+) -> Result<(), WorktreeError> {
     if status.missing {
         run_git(&project.path, &["worktree", "prune"], "worktree prune")?;
     } else if confirm_loss {
@@ -541,14 +552,76 @@ pub fn remove(store: &Store, id: &str, confirm_loss: bool) -> Result<(), Worktre
         )?;
     }
 
-    if local_branch_exists(&project.path, &wt.branch) {
+    if wt.branch_owned && local_branch_exists(&project.path, &wt.branch) {
         // Loss was already checked against the base above; `-d` would compare against
         // whatever the main repo has checked out and could fail after the folder is gone.
-        run_git(&project.path, &["branch", "-D", &wt.branch], "branch")?;
+        if let Err(err) = run_git(&project.path, &["branch", "-D", &wt.branch], "branch") {
+            tracing::warn!(
+                worktree_id = %wt.id,
+                branch = %wt.branch,
+                error = %err,
+                "la carpeta del worktree ya se borró, pero se conservó la rama"
+            );
+        }
     }
 
     store.set_worktree_state(&wt.id, WorktreeState::Removed)?;
     Ok(())
+}
+
+pub async fn run_teardown_if_needed(
+    store: &Store,
+    wt: &WorktreeInfo,
+    project: &ProjectInfo,
+    missing: bool,
+    confirm_loss: bool,
+) -> Result<(), WorktreeError> {
+    if missing {
+        return Ok(());
+    }
+    let local = store.get_setup_local(&project.id)?;
+    let local_teardown = local
+        .as_ref()
+        .map(|c| c.teardown.clone())
+        .unwrap_or_default();
+    if let Ok(resolved) = crate::setup_config::load_setup(&project.path, local) {
+        let trusted_repo = match resolved.repo_hash.as_deref() {
+            Some(hash) => store.get_setup_trust(&project.id)?.as_deref() == Some(hash),
+            None => true,
+        };
+        let teardown_cmds = if trusted_repo {
+            resolved.teardown
+        } else {
+            local_teardown
+        };
+        if !teardown_cmds.is_empty() {
+            let wt_name = wt
+                .path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&wt.branch);
+            if let Err(message) = crate::setup_run::run_teardown(
+                &wt.path,
+                &project.path,
+                &wt.branch,
+                wt_name,
+                &teardown_cmds,
+                crate::setup_run::DEFAULT_STEP_TIMEOUT,
+            )
+            .await
+            {
+                if !confirm_loss {
+                    return Err(WorktreeError::ConfirmLossRequired { message });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn remove(store: &Store, id: &str, confirm_loss: bool) -> Result<(), WorktreeError> {
+    let (wt, project, status) = check_remove_allowed(store, id, confirm_loss)?;
+    perform_remove(store, &wt, &project, &status, confirm_loss)
 }
 
 pub async fn remove_with_teardown(
@@ -556,131 +629,284 @@ pub async fn remove_with_teardown(
     id: &str,
     confirm_loss: bool,
 ) -> Result<(), WorktreeError> {
-    let wt = store.get_worktree(id)?;
-    if wt.state == WorktreeState::Removed {
-        return Err(WorktreeError::Store(StoreError::WorktreeNotFound));
+    let (wt, project, status) = check_remove_allowed(store, id, confirm_loss)?;
+    run_teardown_if_needed(store, &wt, &project, status.missing, confirm_loss).await?;
+    let (wt, project, status) = check_remove_allowed(store, id, confirm_loss)?;
+    perform_remove(store, &wt, &project, &status, confirm_loss)
+}
+
+fn format_loss_confirmation_message(wt: &WorktreeInfo, status: &WorktreeStatus) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let uncommitted = status.uncommitted.len();
+    if uncommitted > 0 {
+        parts.push(if uncommitted == 1 {
+            "1 archivo sin commitear".to_string()
+        } else {
+            format!("{uncommitted} archivos sin commitear")
+        });
     }
-    let project = store.get_project(&wt.project_id)?;
-    let status = inspect_status(&project.path, &wt);
-
-    let uncommitted_count = status.uncommitted.len();
-    let has_uncommitted = uncommitted_count > 0;
-    let has_unmerged = status.ahead > 0 && !status.merged;
-
-    if !confirm_loss && (has_uncommitted || has_unmerged) {
-        let message = format_loss_confirmation_message(
-            &wt.branch,
-            &wt.base,
-            uncommitted_count,
-            status.ahead,
-            has_unmerged,
-        );
-        return Err(WorktreeError::ConfirmLossRequired { message });
+    if wt.branch_owned && status.ahead > 0 && !status.merged {
+        parts.push(if status.ahead == 1 {
+            format!("1 commit sin mergear en {}", wt.base)
+        } else {
+            format!("{} commits sin mergear en {}", status.ahead, wt.base)
+        });
+    }
+    let ignored = status.ignored_files.len();
+    if ignored > 0 {
+        parts.push(if ignored == 1 {
+            "1 archivo que git ignora y no está igual en el proyecto".to_string()
+        } else {
+            format!("{ignored} archivos que git ignora y no están iguales en el proyecto")
+        });
+    }
+    if status.detached_commits > 0 {
+        parts.push(if status.detached_commits == 1 {
+            "1 commit que no está en ninguna rama".to_string()
+        } else {
+            format!(
+                "{} commits que no están en ninguna rama",
+                status.detached_commits
+            )
+        });
+    }
+    if let Some(ref err) = status.check_error {
+        parts.push(format!("error al revisar con git ({err})"));
     }
 
-    if !status.missing {
-        let local = store.get_setup_local(&project.id)?;
-        let local_teardown = local
-            .as_ref()
-            .map(|c| c.teardown.clone())
-            .unwrap_or_default();
-        if let Ok(resolved) = crate::setup_config::load_setup(&project.path, local) {
-            let trusted_repo = match resolved.repo_hash.as_deref() {
-                Some(hash) => store.get_setup_trust(&project.id)?.as_deref() == Some(hash),
-                None => true,
+    let detail = if parts.is_empty() {
+        "posible pérdida de datos".to_string()
+    } else {
+        parts.join(", ")
+    };
+    format!(
+        "No se puede borrar el worktree {}: tiene {detail}. Marcá la casilla para confirmar que se pierden o revisalo primero.",
+        wt.branch
+    )
+}
+
+const REGENERABLE_DIRS: &[&str] = &[
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    "out",
+    ".next",
+    ".nuxt",
+    ".turbo",
+    ".cache",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".gradle",
+    ".dart_tool",
+    "Pods",
+    "vendor",
+    "coverage",
+];
+
+const MAX_IGNORED_WALK_FILES: usize = 2000;
+
+fn is_regenerable_file_name(name: &str) -> bool {
+    name == ".DS_Store"
+        || name.ends_with(".log")
+        || name.ends_with(".pyc")
+        || name.ends_with(".tsbuildinfo")
+        || name.ends_with(".swp")
+}
+
+fn is_regenerable_path(rel: &str) -> bool {
+    let trimmed = rel.trim_end_matches('/');
+    let mut parts = trimmed.split('/').peekable();
+    while let Some(seg) = parts.next() {
+        if REGENERABLE_DIRS.contains(&seg) {
+            return true;
+        }
+        if parts.peek().is_none() && !rel.ends_with('/') && is_regenerable_file_name(seg) {
+            return true;
+        }
+    }
+    false
+}
+
+fn files_differ(a: &Path, b: &Path) -> bool {
+    let Ok(meta_a) = fs::symlink_metadata(a) else {
+        return true;
+    };
+    if meta_a.file_type().is_symlink() {
+        return false;
+    }
+    let Ok(meta_b) = fs::symlink_metadata(b) else {
+        return true;
+    };
+    if meta_b.file_type().is_symlink() || !meta_b.is_file() {
+        return true;
+    }
+    if meta_a.len() != meta_b.len() {
+        return true;
+    }
+    match (fs::read(a), fs::read(b)) {
+        (Ok(ba), Ok(bb)) => ba != bb,
+        _ => true,
+    }
+}
+
+fn dir_has_risky_ignored(wt_dir: &Path, repo_root: &Path, wt_root: &Path) -> bool {
+    let mut stack = vec![wt_dir.to_path_buf()];
+    let mut seen_files = 0usize;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            return true;
+        };
+        for entry in entries {
+            let Ok(entry) = entry else {
+                return true;
             };
-            let teardown_cmds = if trusted_repo {
-                resolved.teardown
-            } else {
-                local_teardown
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                return true;
             };
-            if !teardown_cmds.is_empty() {
-                let wt_name = wt
-                    .path
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or(&wt.branch);
-                if let Err(message) = crate::setup_run::run_teardown(
-                    &wt.path,
-                    &project.path,
-                    &wt.branch,
-                    wt_name,
-                    &teardown_cmds,
-                    crate::setup_run::DEFAULT_STEP_TIMEOUT,
-                )
-                .await
-                {
-                    if !confirm_loss {
-                        return Err(WorktreeError::ConfirmLossRequired { message });
-                    }
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if meta.is_dir() {
+                if REGENERABLE_DIRS.contains(&name.as_str()) {
+                    continue;
                 }
+                stack.push(path);
+                continue;
+            }
+            if !meta.is_file() || is_regenerable_file_name(&name) {
+                continue;
+            }
+            seen_files += 1;
+            if seen_files > MAX_IGNORED_WALK_FILES {
+                return true;
+            }
+            let Ok(rel) = path.strip_prefix(wt_root) else {
+                return true;
+            };
+            if files_differ(&path, &repo_root.join(rel)) {
+                return true;
             }
         }
     }
-
-    remove(store, id, confirm_loss)
+    false
 }
 
-fn format_loss_confirmation_message(
-    branch: &str,
-    base: &str,
-    uncommitted: usize,
-    ahead: u32,
-    has_unmerged: bool,
-) -> String {
-    let files_label = if uncommitted == 1 {
-        "1 archivo sin commitear".to_string()
-    } else {
-        format!("{uncommitted} archivos sin commitear")
-    };
-    let commits_label = if ahead == 1 {
-        "1 commit sin mergear".to_string()
-    } else {
-        format!("{ahead} commits sin mergear")
-    };
-
-    if uncommitted > 0 && has_unmerged {
-        format!(
-            "No se puede borrar el worktree {branch}: tiene {files_label} y {commits_label} en {base}. Marcá la casilla para confirmar que se pierden o commiteá y mergeá primero."
-        )
-    } else if uncommitted > 0 {
-        format!(
-            "No se puede borrar el worktree {branch}: tiene {files_label}. Marcá la casilla para confirmar que se pierden o commitealos primero."
-        )
-    } else {
-        format!(
-            "No se puede borrar el worktree {branch}: tiene {commits_label} en {base}. Marcá la casilla para confirmar que se pierden o mergeá la rama primero."
-        )
+fn collect_risky_ignored(repo: &Path, wt_root: &Path, raw_ignored: Vec<String>) -> Vec<String> {
+    let mut risky = Vec::new();
+    for entry in raw_ignored {
+        if is_regenerable_path(&entry) {
+            continue;
+        }
+        let trimmed = entry.trim_end_matches('/');
+        if trimmed.is_empty() {
+            continue;
+        }
+        let wt_path = wt_root.join(trimmed);
+        let Ok(meta) = fs::symlink_metadata(&wt_path) else {
+            risky.push(entry);
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            if dir_has_risky_ignored(&wt_path, repo, wt_root) {
+                risky.push(format!("{trimmed}/"));
+            }
+        } else if meta.is_file() && files_differ(&wt_path, &repo.join(trimmed)) {
+            risky.push(trimmed.to_string());
+        }
     }
+    risky
 }
 
 fn inspect_status(repo: &Path, wt: &WorktreeInfo) -> WorktreeStatus {
     let missing = !wt.path.exists();
-    let uncommitted = if missing {
-        Vec::new()
+    let mut errors: Vec<String> = Vec::new();
+
+    let (uncommitted, ignored_files) = if missing {
+        (Vec::new(), Vec::new())
     } else {
-        porcelain_files(&wt.path)
+        match porcelain_status_z(&wt.path) {
+            Ok((unc, raw_ignored)) => (unc, collect_risky_ignored(repo, &wt.path, raw_ignored)),
+            Err(err) => {
+                errors.push(err);
+                (Vec::new(), Vec::new())
+            }
+        }
     };
 
+    let base_exists = ref_exists(repo, &wt.base);
+    if wt.branch_owned && !base_exists {
+        errors.push(format!(
+            "No existe la rama base `{}`; no se puede saber si los commits ya están guardados.",
+            wt.base
+        ));
+    }
+
     let branch_exists = local_branch_exists(repo, &wt.branch);
-    let ahead = if branch_exists {
-        commits_ahead(repo, &wt.base, &wt.branch)
+    let ahead = if branch_exists && base_exists {
+        match commits_ahead_checked(repo, &wt.base, &wt.branch) {
+            Ok(n) => n,
+            Err(err) => {
+                errors.push(err);
+                0
+            }
+        }
     } else {
         0
     };
-    let merged = if wt.state == WorktreeState::Merged {
-        true
-    } else if branch_exists {
-        is_ancestor(repo, &wt.branch, &wt.base)
+
+    let merged = if branch_exists && base_exists {
+        if is_integrated(repo, &wt.branch, &wt.base) {
+            true
+        } else {
+            let upstream = format!("{}@{{upstream}}", wt.base);
+            ref_exists(repo, &upstream) && is_integrated(repo, &wt.branch, &upstream)
+        }
     } else {
         false
     };
+
+    let detached_commits = if missing {
+        0
+    } else {
+        match count_detached_commits(&wt.path) {
+            Ok(n) => n,
+            Err(err) => {
+                errors.push(err);
+                0
+            }
+        }
+    };
+
+    let check_error = if errors.is_empty() {
+        None
+    } else {
+        Some(errors.join(" "))
+    };
+    let at_risk = !uncommitted.is_empty()
+        || !ignored_files.is_empty()
+        || detached_commits > 0
+        || check_error.is_some()
+        || (wt.branch_owned && ahead > 0 && !merged);
 
     WorktreeStatus {
         uncommitted,
         ahead,
         merged,
         missing,
+        ignored_files,
+        detached_commits,
+        check_error,
+        at_risk,
     }
 }
 
@@ -830,27 +1056,50 @@ pub(crate) fn is_valid_branch_name(repo: &Path, branch: &str) -> bool {
 }
 
 fn porcelain_files(dir: &Path) -> Vec<String> {
-    let Ok(output) = Command::new("git")
+    porcelain_status_z(dir).map(|(u, _)| u).unwrap_or_default()
+}
+
+fn porcelain_status_z(dir: &Path) -> Result<(Vec<String>, Vec<String>), String> {
+    let output = Command::new("git")
         .arg("-C")
         .arg(dir)
-        .args(["status", "--porcelain"])
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args([
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--ignored",
+            "--untracked-files=normal",
+        ])
         .output()
-    else {
-        return Vec::new();
-    };
+        .map_err(|e| format!("No se pudo ejecutar git status ({e}). Revisá el repositorio."))?;
     if !output.status.success() {
-        return Vec::new();
+        return Err(format!(
+            "No se pudo revisar el estado con git status ({}).",
+            git_error_detail(&output)
+        ));
     }
-    let raw = String::from_utf8_lossy(&output.stdout);
-    raw.trim_end_matches(['\r', '\n'])
-        .lines()
-        .filter(|line| line.len() > 3)
-        .map(|line| {
-            let entry = &line[3..];
-            let entry = entry.split(" -> ").last().unwrap_or(entry);
-            entry.trim_matches('"').to_string()
-        })
-        .collect()
+
+    let mut uncommitted = Vec::new();
+    let mut ignored = Vec::new();
+    let mut iter = output.stdout.split(|b| *b == 0);
+    while let Some(raw) = iter.next() {
+        if raw.len() < 4 {
+            continue;
+        }
+        let status = &raw[..2];
+        let path = String::from_utf8_lossy(&raw[3..]).into_owned();
+        if status == b"!!" {
+            ignored.push(path);
+        } else {
+            if matches!(status[0], b'R' | b'C') || matches!(status[1], b'R' | b'C') {
+                // Con -z, renombres y copias traen el nombre original como siguiente registro.
+                let _ = iter.next();
+            }
+            uncommitted.push(path);
+        }
+    }
+    Ok((uncommitted, ignored))
 }
 
 fn conflicted_files(repo: &Path) -> Vec<String> {
@@ -873,23 +1122,81 @@ fn conflicted_files(repo: &Path) -> Vec<String> {
         .collect()
 }
 
-fn commits_ahead(repo: &Path, base: &str, branch: &str) -> u32 {
+fn commits_ahead_checked(repo: &Path, base: &str, branch: &str) -> Result<u32, String> {
     let range = format!("{base}..{branch}");
-    let Ok(output) = Command::new("git")
+    let output = Command::new("git")
         .arg("-C")
         .arg(repo)
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .args(["rev-list", "--count", &range])
         .output()
-    else {
-        return 0;
-    };
+        .map_err(|e| format!("No se pudo ejecutar git rev-list ({e})."))?;
     if !output.status.success() {
-        return 0;
+        return Err(format!(
+            "No se pudo contar commits respecto de {base} ({}).",
+            git_error_detail(&output)
+        ));
     }
     String::from_utf8_lossy(&output.stdout)
         .trim()
         .parse::<u32>()
-        .unwrap_or(0)
+        .map_err(|e| format!("Salida inválida de git rev-list ({e})."))
+}
+
+fn count_detached_commits(dir: &Path) -> Result<u32, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args([
+            "rev-list",
+            "--count",
+            "HEAD",
+            "--not",
+            "--branches",
+            "--remotes",
+            "--tags",
+        ])
+        .output()
+        .map_err(|e| format!("No se pudo ejecutar git rev-list para HEAD ({e})."))?;
+    if !output.status.success() {
+        return Err(format!(
+            "No se pudo revisar si hay commits sueltos en HEAD ({}).",
+            git_error_detail(&output)
+        ));
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse::<u32>()
+        .map_err(|e| format!("Salida inválida de git rev-list para HEAD ({e})."))
+}
+
+fn is_integrated(repo: &Path, branch: &str, target: &str) -> bool {
+    if is_ancestor(repo, branch, target) {
+        return true;
+    }
+    let Some(target_tree) = rev_parse_commit(repo, &format!("{target}^{{tree}}")) else {
+        return false;
+    };
+    let Ok(output) = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(["merge-tree", "--write-tree", target, branch])
+        .output()
+    else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    let merged_tree = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .next()
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    !merged_tree.is_empty() && merged_tree == target_tree
 }
 
 fn is_ancestor(repo: &Path, branch: &str, base: &str) -> bool {

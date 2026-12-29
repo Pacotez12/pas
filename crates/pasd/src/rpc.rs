@@ -52,10 +52,10 @@ use pas_core::protocol::{
     METHOD_WORKTREE_BRANCHES, METHOD_WORKTREE_CANCEL, METHOD_WORKTREE_CREATE,
     METHOD_WORKTREE_FETCH, METHOD_WORKTREE_FROM_ISSUE, METHOD_WORKTREE_FROM_PR,
     METHOD_WORKTREE_JOB, METHOD_WORKTREE_LIST, METHOD_WORKTREE_MERGE, METHOD_WORKTREE_REMOVE,
-    METHOD_WORKTREE_START, METHOD_WORKTREE_SUGGEST_BRANCH,
-    NotesCreateParams, NotesDeleteSentParams, NotesIdParams, NotesListParams, NotesMarkSentParams,
-    NotesUpdateParams, OpenExistsParams, OpenPathParams, PingResult, PortsGetParams,
-    PortsSetParams, PortsUnwatchParams, PortsWatchParams, ProjectAddParams, ProjectCloneParams,
+    METHOD_WORKTREE_START, METHOD_WORKTREE_SUGGEST_BRANCH, NotesCreateParams,
+    NotesDeleteSentParams, NotesIdParams, NotesListParams, NotesMarkSentParams, NotesUpdateParams,
+    OpenExistsParams, OpenPathParams, PingResult, PortsGetParams, PortsSetParams,
+    PortsUnwatchParams, PortsWatchParams, ProjectAddParams, ProjectCloneParams,
     ProjectCreateParams, ProjectMoveParams, ProjectRenameParams, QuickListParams, QuickPlaceParams,
     QuotaRefreshStateParams, QuotaReportParams, ReadParams, ReadResult, RepoAssociateParams,
     RepoGhReposParams, Request, ResizeParams, Response, ResumeParams, RpcError, SendParams,
@@ -1616,8 +1616,42 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
                 .store()
                 .get_worktree(&params.id)
                 .map_err(store_error_to_rpc)?;
+            if let Some(sess) = mgr.live_session_in_worktree(&wt) {
+                return Err(RpcError {
+                    code: pas_core::protocol::ERR_SESSION_RUNNING,
+                    message: format!(
+                        "No se puede borrar el worktree {}: la sesión {} sigue abierta ahí. Cerrala y volvé a intentar.",
+                        wt.branch, sess.title
+                    ),
+                });
+            }
+            let (wt, project, status) =
+                worktree::check_remove_allowed(mgr.store(), &params.id, params.confirm_loss)
+                    .map_err(worktree::worktree_error_to_rpc)?;
             mgr.close_quick_for_place(&wt.project_id, Some(&wt.id))
                 .await;
+            worktree::run_teardown_if_needed(
+                mgr.store(),
+                &wt,
+                &project,
+                status.missing,
+                params.confirm_loss,
+            )
+            .await
+            .map_err(worktree::worktree_error_to_rpc)?;
+            // Volver a revisar sesión viva y pérdida después del teardown.
+            if let Some(sess) = mgr.live_session_in_worktree(&wt) {
+                return Err(RpcError {
+                    code: pas_core::protocol::ERR_SESSION_RUNNING,
+                    message: format!(
+                        "No se puede borrar el worktree {}: la sesión {} sigue abierta ahí. Cerrala y volvé a intentar.",
+                        wt.branch, sess.title
+                    ),
+                });
+            }
+            let (wt, project, status) =
+                worktree::check_remove_allowed(mgr.store(), &params.id, params.confirm_loss)
+                    .map_err(worktree::worktree_error_to_rpc)?;
             if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
                 for (agent, account_dir) in [
                     (pas_core::protocol::AgentKind::Claude, home.clone()),
@@ -1631,8 +1665,7 @@ async fn handle(mgr: &Manager, req: Request) -> Result<Value, RpcError> {
                     }
                 }
             }
-            worktree::remove_with_teardown(mgr.store(), &params.id, params.confirm_loss)
-                .await
+            worktree::perform_remove(mgr.store(), &wt, &project, &status, params.confirm_loss)
                 .map_err(worktree::worktree_error_to_rpc)?;
             Ok(json!({}))
         }

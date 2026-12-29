@@ -10,9 +10,10 @@ import type {
 } from "../api/pas";
 import { es } from "../i18n/es";
 import {
-  formatLossDetails,
+  formatExtendedLossDetails,
   getWorktreeTableActions,
   getWorktreeTableStatusBadge,
+  isConfirmLossError,
 } from "../state/worktree";
 
 function sessionStateShort(state: SessionState): string {
@@ -28,7 +29,7 @@ interface WorktreeRemoveConfirmDialogProps {
   submitting: boolean;
   error: string | null;
   onCancel: () => void;
-  onConfirm: () => Promise<void>;
+  onConfirm: (confirmLoss: boolean) => Promise<void>;
 }
 
 export function WorktreeRemoveConfirmDialog({
@@ -61,7 +62,14 @@ export function WorktreeRemoveConfirmDialog({
 
   if (!visibleItem) return null;
 
-  const details = formatLossDetails(visibleItem.base, visibleItem.status);
+  const details = formatExtendedLossDetails(
+    visibleItem.base,
+    visibleItem.status,
+    visibleItem.branch_owned,
+  );
+  const errorNeedsConfirm = Boolean(error && isConfirmLossError(error));
+  const needsConfirm = details.hasRisk || errorNeedsConfirm;
+  const onlyQuick = quickItems.length > 0 && !needsConfirm;
 
   return (
     <div
@@ -93,24 +101,42 @@ export function WorktreeRemoveConfirmDialog({
               </>
             )}
             {details.unmergedLabel && <div>{details.unmergedLabel}</div>}
+            {details.ignoredLabel && (
+              <>
+                <div>{details.ignoredLabel}</div>
+                {details.ignoredFiles.map((file, idx) => (
+                  <div key={`ign-${file}-${idx}`} className="pas-wt-file-line">
+                    {file}
+                  </div>
+                ))}
+              </>
+            )}
+            {details.detachedLabel && <div>{details.detachedLabel}</div>}
+            {details.checkError && <div>{details.checkError}</div>}
             {quickItems.map((quick) => (
               <div key={quick.session_id}>
-                Su terminal rápida tiene un proceso corriendo{quick.child_cmd ? `: ${quick.child_cmd}` : ""}. Se va a cerrar junto con el worktree.
+                {es.worktrees.confirmRemoveQuickRunning(quick.child_cmd)}
               </div>
             ))}
           </div>
         </div>
 
-        {(details.uncommittedLabel || details.unmergedLabel) && <label className="pas-check" htmlFor="wt-confirm-loss">
-          <input
-            id="wt-confirm-loss"
-            type="checkbox"
-            checked={confirmed}
-            disabled={submitting}
-            onChange={(e) => setConfirmed(e.target.checked)}
-          />
-          <span>{es.worktrees.confirmRemoveCheckbox}</span>
-        </label>}
+        {visibleItem.branch_owned === false && (
+          <p className="pas-wt-dialog-note">{es.worktrees.branchPreservedNote}</p>
+        )}
+
+        {needsConfirm && (
+          <label className="pas-check" htmlFor="wt-confirm-loss">
+            <input
+              id="wt-confirm-loss"
+              type="checkbox"
+              checked={confirmed}
+              disabled={submitting}
+              onChange={(e) => setConfirmed(e.target.checked)}
+            />
+            <span>{es.worktrees.confirmRemoveCheckbox}</span>
+          </label>
+        )}
 
         {error && <p className="pas-field-error">{error}</p>}
 
@@ -126,16 +152,19 @@ export function WorktreeRemoveConfirmDialog({
           <button
             type="button"
             className="pas-btn is-danger"
-            disabled={((details.uncommittedLabel || details.unmergedLabel) ? !confirmed : quickItems.length === 0) || submitting}
+            disabled={
+              (needsConfirm ? !confirmed : quickItems.length === 0) ||
+              submitting
+            }
             onClick={() => {
-              if (!confirmed) return;
-              void onConfirm();
+              if (needsConfirm && !confirmed) return;
+              void onConfirm(confirmed);
             }}
           >
             {submitting
               ? es.worktrees.removing
-              : quickItems.length > 0 && !details.uncommittedLabel && !details.unmergedLabel
-                ? "Cerrar y borrar"
+              : onlyQuick
+                ? es.worktrees.confirmRemoveCloseQuick
                 : es.worktrees.confirmRemoveSubmit}
           </button>
         </div>
